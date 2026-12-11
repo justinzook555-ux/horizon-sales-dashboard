@@ -11,7 +11,7 @@ import { env } from "@/lib/env";
 export async function createSupabaseUserClient() {
   const url = env.supabaseUrl();
   const anon = env.supabaseAnonKey();
-  if (!url || !anon) throw new Error("Supabase is not configured (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY).");
+  if (!url || !anon) throw new Error("Supabase is not configured (SUPABASE_URL and SUPABASE_ANON_KEY or SUPABASE_PUBLISHABLE_KEY).");
   const store = await cookies();
   return createServerClient(url, anon, {
     cookies: {

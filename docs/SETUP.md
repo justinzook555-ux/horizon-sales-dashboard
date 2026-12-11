@@ -18,24 +18,30 @@ match.
 
 ## 1. Supabase (database, sign-in, history)
 
-**What you get:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
-`SUPABASE_SERVICE_ROLE_KEY`.
+**What you get:** `SUPABASE_URL`, `SUPABASE_ANON_KEY` (or
+`SUPABASE_PUBLISHABLE_KEY`), `SUPABASE_SERVICE_ROLE_KEY` (or
+`SUPABASE_SECRET_KEY`). The dashboard also accepts the `NEXT_PUBLIC_`
+versions of the first two.
 
-1. Go to https://supabase.com, sign in, and create a **new project** (choose
-   a US East region and a strong database password; store that password in
-   your company password manager, it is not needed by the app).
+1. **Create and connect the database (easiest through Vercel):** in the
+   Vercel project, **Storage → Create Database → Supabase**, Free plan, an
+   eastern US region, then connect it to the project with all environments.
+   Vercel fills in the settings above by itself, so no key is copied by
+   hand. Any "public prefix" it asks for doesn't matter: the dashboard only
+   talks to Supabase from the server. Then click **Open in Supabase** for
+   the steps below.
+   *(Alternative: create a project at https://supabase.com and copy the
+   Project URL, the anon/publishable key and the service_role/secret key
+   from Project Settings → API Keys into Vercel's Environment Variables
+   under the names above.)*
 2. Create the tables: open **SQL Editor**, and run each file in
-   `supabase/migrations/` **in order** (paste the file's contents, click
-   Run):
+   `supabase/migrations/` **in order** (open the file on GitHub, use **Copy
+   raw file**, paste it into a new query, click **Run**):
    1. `20261211000001_core_schema.sql`
    2. `20261211000002_row_level_security.sql`
    3. `20261211000003_seed_reference.sql`
-3. **Project Settings → API** (or **API Keys**):
-   - *Project URL* → `NEXT_PUBLIC_SUPABASE_URL`
-   - *anon / publishable* key → `NEXT_PUBLIC_SUPABASE_ANON_KEY` (safe for
-     the browser; row-level security limits it)
-   - *service_role / secret* key → `SUPABASE_SERVICE_ROLE_KEY` (**secret**:
-     full database access, server only)
+3. Redeploy in Vercel (Deployments → ⋯ → Redeploy) so the dashboard picks up
+   the connection.
 4. **Authentication → Sign In / Providers**: keep **Email** on, and turn
    **off** "Allow new users to sign up". Only people an administrator adds
    can sign in.

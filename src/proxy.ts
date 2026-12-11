@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { supabaseSettings } from "@/lib/supabase/settings";
 
 /**
  * Live mode: keeps the Supabase sign-in session fresh on every page request
@@ -12,8 +13,7 @@ const PUBLIC = ["/login", "/auth/", "/api/cron/", "/api/quickbooks/callback"];
 
 export async function proxy(request: NextRequest) {
   if (process.env.DATA_MODE !== "live") return NextResponse.next();
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const { url, publicKey: anon } = supabaseSettings();
   if (!url || !anon) return NextResponse.next(); // the app shows its setup screen
 
   let response = NextResponse.next({ request });

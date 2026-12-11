@@ -4,7 +4,7 @@
  *
  *   npm run setup:admin -- you@horizonstructures.com "Your Name"
  *
- * Needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env.local.
+ * Needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY) in .env.local.
  * No email is sent; the person then requests a sign-in link on /login.
  */
 import "./load-env";

@@ -1,4 +1,5 @@
 import "server-only";
+import { SUPABASE_PUBLIC_KEY_NAMES, SUPABASE_SERVER_KEY_NAMES, SUPABASE_URL_NAMES, firstSet, supabaseSettings } from "@/lib/supabase/settings";
 
 /**
  * Server-side configuration. Secrets are read from environment variables
@@ -17,9 +18,10 @@ export const env = {
   get dataMode(): DataMode {
     return str("DATA_MODE") === "live" ? "live" : "demo";
   },
-  supabaseUrl: () => str("NEXT_PUBLIC_SUPABASE_URL"),
-  supabaseAnonKey: () => str("NEXT_PUBLIC_SUPABASE_ANON_KEY"),
-  supabaseServiceKey: () => str("SUPABASE_SERVICE_ROLE_KEY"),
+  /** See src/lib/supabase/settings.ts for the accepted names. */
+  supabaseUrl: () => supabaseSettings().url,
+  supabaseAnonKey: () => supabaseSettings().publicKey,
+  supabaseServiceKey: () => supabaseSettings().serverKey,
 
   salesforceLoginUrl: () => str("SALESFORCE_LOGIN_URL"),
   salesforceClientId: () => str("SALESFORCE_CLIENT_ID"),
@@ -70,11 +72,12 @@ export interface EnvCheck {
 export function configurationChecklist(): EnvCheck[] {
   const has = (n: string) => str(n) !== null;
   const row = (name: string, needed: EnvCheck["needed"], purpose: string): EnvCheck => ({ name, set: has(name), needed, purpose });
+  const anyOf = (names: string[], needed: EnvCheck["needed"], purpose: string): EnvCheck => ({ name: names.join(" or "), set: firstSet(names) !== null, needed, purpose });
   return [
     row("DATA_MODE", "always", "\"live\" to show real data; anything else shows labelled demo data."),
-    row("NEXT_PUBLIC_SUPABASE_URL", "live", "Supabase project address."),
-    row("NEXT_PUBLIC_SUPABASE_ANON_KEY", "live", "Supabase public key used for sign-in (safe for the browser)."),
-    row("SUPABASE_SERVICE_ROLE_KEY", "live", "Supabase server key (secret)."),
+    anyOf(SUPABASE_URL_NAMES, "live", "Supabase project address (set automatically by Vercel's Supabase integration)."),
+    anyOf(SUPABASE_PUBLIC_KEY_NAMES, "live", "Supabase public key used for sign-in."),
+    anyOf(SUPABASE_SERVER_KEY_NAMES, "live", "Supabase server key (secret)."),
     row("APP_URL", "live", "The dashboard's web address, used in sign-in links."),
     row("CRON_SECRET", "live", "Protects the scheduled sync jobs."),
     row("SALESFORCE_LOGIN_URL", "salesforce", "Your Salesforce My Domain address."),

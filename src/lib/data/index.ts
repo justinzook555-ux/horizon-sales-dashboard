@@ -22,7 +22,7 @@ export function getRepository(): DataRepository {
   if (env.dataMode === "live") {
     if (!supabaseConfigured()) {
       throw new ConfigurationError(
-        "DATA_MODE is 'live' but Supabase is not fully configured. Set NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY.",
+        "DATA_MODE is 'live' but the Supabase database isn't connected yet. Connect it in Vercel (Storage → Supabase), or set SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY.",
       );
     }
     live ??= new SupabaseRepository();
