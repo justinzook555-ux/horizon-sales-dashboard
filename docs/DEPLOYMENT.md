@@ -1,7 +1,9 @@
 # Deployment (Vercel free plan + GitHub Actions)
 
-The dashboard is its own private GitHub repository,
-`justinzook555-ux/horizon-sales-dashboard`. Vercel builds and hosts it:
+The dashboard is its own **public** GitHub repository,
+`justinzook555-ux/horizon-sales-dashboard`. Anyone can read the code, so
+secrets and real data never go in it: they live in Vercel, Supabase and
+GitHub's encrypted Actions secrets. Vercel builds and hosts it:
 every push to `main` updates the live dashboard about a minute later. It has
 nothing to do with the shipping calculator (Netlify, separate repository).
 
@@ -10,7 +12,7 @@ Everything runs on free plans:
 | Service | Plan | Used for |
 |---|---|---|
 | Vercel | Hobby (free) | Hosting, sign-in pages, the nightly sync jobs |
-| GitHub Actions | Included with GitHub Free | The daytime data refresh (every 30 minutes on weekdays) |
+| GitHub Actions | Free for public repositories | The daytime data refresh (every 30 minutes on weekdays) |
 | Supabase | Free | Database, sign-in, history |
 
 Vercel describes Hobby as being for personal, non-commercial use. If Vercel
@@ -58,16 +60,20 @@ at any time.
 are set in Vercel):**
 
 1. On GitHub, open the `horizon-sales-dashboard` repository → **Settings** →
-   **Secrets and variables** → **Actions**.
-2. **Variables** tab → **New repository variable**: name `APP_URL`, value
-   the dashboard address (no trailing slash).
-3. **Secrets** tab → **New repository secret**: name `CRON_SECRET`, value
-   the same one you put in Vercel.
+   **Secrets and variables** → **Actions** → **Secrets** tab.
+2. **New repository secret**: name `APP_URL`, value the dashboard address
+   (no trailing slash). It is stored as a secret so it stays hidden in the
+   public logs.
+3. **New repository secret**: name `CRON_SECRET`, value the same one you put
+   in Vercel.
 4. **Actions** tab → **Sync data** → **Run workflow**. A green tick means it
-   worked. A red cross means the dashboard refused or failed. Click it to
-   see why (most often `CRON_SECRET` doesn't match Vercel's).
+   worked. A red cross means the dashboard refused or failed; the run says
+   which (most often `CRON_SECRET` doesn't match Vercel's).
 
 Until both are set, the workflow ends quietly without doing anything.
+Because the repository is public, anyone can read these run logs, so they
+show only whether each sync worked; details are in the dashboard under
+Settings → Connections & data → Sync history.
 
 Notes:
 
@@ -81,8 +87,11 @@ Notes:
 - GitHub can start scheduled runs late when it is busy, and Vercel may miss
   a nightly run now and then. The dashboard allows an hour of lateness
   before it shows **Behind schedule** (top right of every page).
-- Cost: about 600 of the 2,000 free GitHub Actions minutes a month that
-  private repositories get on GitHub Free.
+- Cost: none. GitHub Actions is free for public repositories.
+- **GitHub pauses scheduled workflows in public repositories after 60 days
+  with no new commits** (it emails a warning first). The dashboard then
+  shows *Behind schedule* during the day. To restart: **Actions → Sync data
+  → Enable workflow**.
 - To change the schedule, change `.github/workflows/sync.yml`, `vercel.json`
   and `src/lib/integrations/schedule.ts` together.
 

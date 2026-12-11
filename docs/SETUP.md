@@ -1,8 +1,9 @@
 # Setup: credentials and where to get them
 
 **Rule one:** credentials are typed only into Vercel's *Environment
-Variables* screen (plus one copy of `CRON_SECRET` in GitHub's *Actions
-secrets*, see Deployment). Never paste a key, secret or
+Variables* screen (plus `CRON_SECRET` and `APP_URL` as GitHub *Actions
+secrets*, see Deployment). The code repository is public, so a secret typed
+anywhere else in it would be visible to anyone. Never paste a key, secret or
 password into chat, email, a ticket, a spreadsheet, or any file that is
 committed. If one leaks, rotate it (instructions per service below).
 

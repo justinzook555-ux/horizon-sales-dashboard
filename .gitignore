@@ -5,14 +5,16 @@ coverage/
 *.tsbuildinfo
 next-env.d.ts
 
-# Secrets: never commit real environment files
-.env
-.env.local
-.env.*.local
-.env.production
+# This repository is public. Never commit secrets or real data.
+# Environment files (only the names-only template is committed):
+.env*
+!.env.example
 
-# Generated reports that may contain customer or user data
+# Reports and exports that can contain customer or user data
 /reports/
+salesforce-setup-*.md
+salesforce-schema-*
+*.csv
 
 .DS_Store
 .vercel

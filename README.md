@@ -71,8 +71,9 @@ npm run typecheck
 | `.github/workflows` | The free daytime data refresh (GitHub Actions). |
 | `tests` | Vitest tests: metrics, missing data, duplicates, date ranges, business hours, permissions, excluded reps, integrations. |
 
-Security in brief: secrets exist only as server environment variables; the
-browser never receives them. Every page and API checks the signed-in
+Security in brief: this repository is public, so it holds no secrets or
+real data. Secrets exist only as server environment variables (and GitHub
+Actions secrets); the browser never receives them. Every page and API checks the signed-in
 person's role on the server, and the database enforces the same rules with
 row-level security. QuickBooks tokens are encrypted (AES-256-GCM) before
 they are stored. Scheduled jobs require the `CRON_SECRET`.

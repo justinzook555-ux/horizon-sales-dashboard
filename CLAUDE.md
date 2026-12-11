@@ -14,8 +14,9 @@ the sales team, Salesforce and the business far better than the code.
 - **You run the commands** and report the results in plain words.
 - **Never ask them to paste a key, secret, password or token into chat.**
   Secrets live only in Vercel → Project → Settings → Environment Variables,
-  plus one copy of `CRON_SECRET` in GitHub → Settings → Secrets and
-  variables → Actions. Point them to the screen; they type the value there.
+  plus `CRON_SECRET` and `APP_URL` as GitHub → Settings → Secrets and
+  variables → Actions secrets. Point them to the screen; they type the value
+  there.
 - If something goes wrong, say so plainly, say what it means for the live
   dashboard (usually: nothing has changed yet), and propose the fix.
 
@@ -51,7 +52,13 @@ a minute). Always show a plain-English summary of the change and get a clear
 6. **Don't publish demo mode.** It has no sign-in. The live site must run
    with `DATA_MODE=live`.
 7. **Excluded people** (Mark Zook, Nicole Bucala) never appear anywhere.
-8. Keep the repository **private**.
+8. **This repository is public** (the maintainer's choice): anyone can read
+   the code, the docs, the commit history and the GitHub Actions logs.
+   Never commit secrets, `.env` files, real Salesforce/QuickBooks data, CSV
+   exports, the Salesforce setup report, customer details, or anything
+   about individual reps beyond what is already here. Workflow steps must
+   not print data, addresses or error details; they print pass/fail only.
+   Don't paste real data into issues or pull requests either.
 
 ## The routine for every change
 
@@ -101,7 +108,9 @@ a minute). Always show a plain-English summary of the change and get a clear
   behaviour. Tell the maintainer what you're undoing first.
 - **Data looks wrong or old:** Settings → Connections & data → Sync history
   shows each run's message; GitHub → Actions → Sync data shows the daytime
-  runs.
+  runs. GitHub pauses scheduled workflows in public repositories after 60
+  days with no commits: if the daytime runs stopped, Actions → Sync data →
+  **Enable workflow**.
 
 ## Glossary (for explaining to the maintainer)
 
