@@ -179,21 +179,6 @@ export class DemoRepository implements DataRepository {
       audit(s, actor, "end_target", `${t.measure} ended ${t.effectiveTo}`);
     }
   }
-  async saveUser(user: AppUser, actor: string) {
-    const s = this.s;
-    const i = s.users.findIndex((u) => u.id === user.id);
-    if (i >= 0) s.users[i] = user;
-    else s.users.push(user);
-    audit(s, actor, "save_user", `${user.email}: ${user.role}`);
-  }
-  async createUser(user: Omit<AppUser, "id">, actor: string): Promise<AppUser> {
-    const s = this.s;
-    if (s.users.some((u) => u.email.toLowerCase() === user.email.toLowerCase())) throw new Error("A user with that email already exists.");
-    const created: AppUser = { ...user, id: `demo-user-${s.users.length + 1}` };
-    s.users.push(created);
-    audit(s, actor, "create_user", `${user.email}: ${user.role}`);
-    return created;
-  }
   async getIntegrationSetting(key: IntegrationSettingKey) {
     return this.s.settings[key] === true;
   }

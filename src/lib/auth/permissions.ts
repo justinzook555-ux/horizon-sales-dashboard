@@ -2,13 +2,19 @@ import type { Role } from "@/lib/domain/types";
 
 /**
  * Permission rules, enforced on the server for every page and API route.
- * (Supabase row-level security enforces the same rules again inside the
- * database for any direct data access.)
  *
- * Administrator: everything, including users, goals, integrations, sync logs.
+ * Administrator: everything, including goals, integrations, sync logs.
  * Management:    all reps, comparisons, customer-level records, exports.
  * Sales rep:     team-level metrics, approved leaderboards, their own
  *                dashboard and their own Action Center.
+ *
+ * On the live site access is by passcode (src/lib/auth/passcode.ts): the
+ * admin passcode is "Administrator" and the team passcode is "Management",
+ * so everyone with the team passcode sees every rep (the maintainer's
+ * decision, December 2026). The "Sales rep" level is only reachable in demo
+ * mode's preview. The database's row-level security still keeps out anyone
+ * using Supabase's public key directly; the dashboard itself reads with the
+ * server key after these checks.
  */
 
 export interface Viewer {
@@ -60,10 +66,6 @@ export function canExport(v: Viewer): boolean {
 }
 
 export function canManageGoals(v: Viewer): boolean {
-  return isAdmin(v);
-}
-
-export function canManageUsers(v: Viewer): boolean {
   return isAdmin(v);
 }
 

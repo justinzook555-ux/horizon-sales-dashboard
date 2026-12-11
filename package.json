@@ -13,8 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "sf:inspect": "tsx --conditions=react-server scripts/inspect-salesforce.ts",
-    "sync:backfill": "tsx --conditions=react-server scripts/backfill.ts",
-    "setup:admin": "tsx --conditions=react-server scripts/create-admin.ts"
+    "sync:backfill": "tsx --conditions=react-server scripts/backfill.ts"
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",
@@ -26,7 +25,6 @@
     "@radix-ui/react-slot": "^1.5.3",
     "@radix-ui/react-tabs": "^1.2.4",
     "@radix-ui/react-tooltip": "^1.4.4",
-    "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

@@ -1,5 +1,6 @@
 import "server-only";
-import { SUPABASE_PUBLIC_KEY_NAMES, SUPABASE_SERVER_KEY_NAMES, SUPABASE_URL_NAMES, firstSet, supabaseSettings } from "@/lib/supabase/settings";
+import { MIN_PASSCODE_LENGTH } from "@/lib/auth/passcode";
+import { SUPABASE_SERVER_KEY_NAMES, SUPABASE_URL_NAMES, firstSet, supabaseSettings } from "@/lib/supabase/settings";
 
 /**
  * Server-side configuration. Secrets are read from environment variables
@@ -20,7 +21,6 @@ export const env = {
   },
   /** See src/lib/supabase/settings.ts for the accepted names. */
   supabaseUrl: () => supabaseSettings().url,
-  supabaseAnonKey: () => supabaseSettings().publicKey,
   supabaseServiceKey: () => supabaseSettings().serverKey,
 
   salesforceLoginUrl: () => str("SALESFORCE_LOGIN_URL"),
@@ -37,11 +37,10 @@ export const env = {
 
   tokenEncryptionKey: () => str("TOKEN_ENCRYPTION_KEY"),
   cronSecret: () => str("CRON_SECRET"),
-  appUrl: () => str("APP_URL"),
 };
 
 export function supabaseConfigured(): boolean {
-  return Boolean(env.supabaseUrl() && env.supabaseAnonKey() && env.supabaseServiceKey());
+  return Boolean(env.supabaseUrl() && env.supabaseServiceKey());
 }
 
 export function salesforceConfigured(): boolean {
@@ -76,9 +75,9 @@ export function configurationChecklist(): EnvCheck[] {
   return [
     row("DATA_MODE", "always", "\"live\" to show real data; anything else shows labelled demo data."),
     anyOf(SUPABASE_URL_NAMES, "live", "Supabase project address (set automatically by Vercel's Supabase integration)."),
-    anyOf(SUPABASE_PUBLIC_KEY_NAMES, "live", "Supabase public key used for sign-in."),
-    anyOf(SUPABASE_SERVER_KEY_NAMES, "live", "Supabase server key (secret)."),
-    row("APP_URL", "live", "The dashboard's web address, used in sign-in links."),
+    anyOf(SUPABASE_SERVER_KEY_NAMES, "live", "Supabase server key (secret; set automatically by the integration)."),
+    row("TEAM_PASSCODE", "live", `Passcode the sales team types once per device (at least ${MIN_PASSCODE_LENGTH} characters).`),
+    row("ADMIN_PASSCODE", "live", "A different passcode for the administrator; it also allows changing settings."),
     row("CRON_SECRET", "live", "Protects the scheduled sync jobs."),
     row("SALESFORCE_LOGIN_URL", "salesforce", "Your Salesforce My Domain address."),
     row("SALESFORCE_CLIENT_ID", "salesforce", "Consumer key of the read-only Salesforce connected app."),
@@ -86,7 +85,7 @@ export function configurationChecklist(): EnvCheck[] {
     row("SALESFORCE_INSTANCE_URL", "salesforce", "Used to build \"Open in Salesforce\" links."),
     row("QUICKBOOKS_CLIENT_ID", "quickbooks", "Client ID of the Intuit developer app."),
     row("QUICKBOOKS_CLIENT_SECRET", "quickbooks", "Client secret of that app (secret)."),
-    row("QUICKBOOKS_REDIRECT_URI", "quickbooks", "APP_URL + /api/quickbooks/callback, registered in the Intuit app."),
+    row("QUICKBOOKS_REDIRECT_URI", "quickbooks", "The dashboard's address + /api/quickbooks/callback, registered in the Intuit app."),
     row("QUICKBOOKS_ENVIRONMENT", "quickbooks", "\"production\" (default) or \"sandbox\" for testing."),
     row("TOKEN_ENCRYPTION_KEY", "quickbooks", "Encrypts stored QuickBooks tokens (secret)."),
   ];

@@ -4,18 +4,22 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 import { getRepository } from "@/lib/data";
 import { env } from "@/lib/env";
-import { supabaseAdmin } from "@/lib/supabase/admin";
-import { createSupabaseUserClient } from "@/lib/supabase/server";
+import { ACCESS_COOKIE, passcodeSettings, verifyAccessCookie } from "./passcode";
 import type { Viewer } from "./permissions";
 
 export const DEMO_USER_COOKIE = "hz_demo_user";
 
+/** Team passcode: every page and every rep; can't change settings. */
+export const TEAM_VIEWER: Viewer = { userId: "team", email: null, name: "Sales team", role: "management", repId: null };
+/** Admin passcode: everything, including settings, connections and syncs. */
+export const ADMIN_VIEWER: Viewer = { userId: "admin", email: null, name: "Administrator", role: "admin", repId: null };
+
 /**
  * Who is looking at the page.
  *
- * Live mode: the Supabase Auth session, matched to an active row in
- * app_users (which holds the role and linked Salesforce rep). A signed-in
- * person without an app_users row has no access.
+ * Live mode: decided by the passcode cookie (see ./passcode.ts). There are
+ * no individual logins, so the change log records "Administrator" rather
+ * than a person's name.
  *
  * Demo mode: a cookie chooses one of the demonstration users so each
  * permission level can be previewed. Demo mode never shows real data.
@@ -30,18 +34,11 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
   }
 
   getRepository(); // throws a ConfigurationError naming the missing settings
-  const supabase = await createSupabaseUserClient();
-  const { data, error } = await supabase.auth.getUser();
-  if (error || !data.user) return null;
-  const { data: row } = await supabaseAdmin().from("app_users").select("*").eq("id", data.user.id).maybeSingle();
-  if (!row || !row.active) return null;
-  return {
-    userId: data.user.id,
-    email: data.user.email ?? (row.email as string),
-    name: (row.name as string) || data.user.email || "User",
-    role: row.role as Viewer["role"],
-    repId: (row.rep_id as string | null) ?? null,
-  };
+  const store = await cookies();
+  const level = await verifyAccessCookie(store.get(ACCESS_COOKIE)?.value, passcodeSettings());
+  if (level === "admin") return ADMIN_VIEWER;
+  if (level === "team") return TEAM_VIEWER;
+  return null;
 });
 
 export async function requireViewer(): Promise<Viewer> {

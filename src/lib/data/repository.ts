@@ -104,9 +104,6 @@ export interface DataRepository {
   /** Adds a target/benchmark; ends any active record for the same measure/scope/kind the day before. */
   addTarget(input: NewTargetInput, actor: string): Promise<void>;
   endTarget(id: string, effectiveTo: string, actor: string): Promise<void>;
-  saveUser(user: AppUser, actor: string): Promise<void>;
-  /** Creates a sign-in account (no email is sent) and its dashboard access. */
-  createUser(user: Omit<AppUser, "id">, actor: string): Promise<AppUser>;
   getIntegrationSetting(key: IntegrationSettingKey): Promise<boolean>;
   setIntegrationSetting(key: IntegrationSettingKey, value: boolean, actor: string): Promise<void>;
 }

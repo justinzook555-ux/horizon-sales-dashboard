@@ -21,7 +21,7 @@ QuickBooks records and never contacts customers.
 | Phase | Status |
 |---|---|
 | 1. Dashboards, metrics, goals, rules, exports, roles, on labelled demo data | Done. Runs today with no credentials. |
-| 2. Supabase database, sign-in, history | Built. Needs a Supabase project (docs/SETUP.md). |
+| 2. Supabase database, passcode access, history | Built. Needs a Supabase project and the two passcodes (docs/SETUP.md). |
 | 3. Salesforce + RingCentral sync | Built. Blocked until an administrator verifies the field mapping against Horizon's real Salesforce. |
 | 4. QuickBooks sync | Built. Needs the Intuit app, connection and the rep/deal mapping verified with the bookkeeper. |
 | 5. Benchmark reconciliation | Plan in docs/DATA-VALIDATION.md; needs real data. |
@@ -47,7 +47,8 @@ npm run dev
 
 Then open http://localhost:3000. With no `.env.local`, it runs in demo mode;
 use "Preview as" at the top to see each role (administrator, management,
-sales rep).
+sales rep). The live site has no individual logins: the team passcode
+opens the management view and the admin passcode the administrator view.
 
 ```bash
 npm test
@@ -60,20 +61,23 @@ npm run typecheck
 
 | Folder | What it holds |
 |---|---|
-| `src/app` | Pages (Next.js App Router) and API routes (export, cron jobs, QuickBooks connection, sign-in). |
+| `src/app` | Pages (Next.js App Router) and API routes (export, cron jobs, QuickBooks connection, the passcode page). |
 | `src/lib/metrics` | The metric engine: pure functions, one file per KPI, fully unit-tested. |
 | `src/lib/services` | What each page needs, with permissions checked on the server. |
 | `src/lib/data` | Storage: `demo/` (generated, in memory) and `supabase/` (live). Pages never query a database directly. |
 | `src/lib/integrations` | Salesforce, QuickBooks, reconciliation, field mappings, token encryption. |
 | `src/lib/config` | Business rules (configurable), roster, measures, reference benchmarks from the brief. |
 | `supabase/migrations` | Database tables, row-level security, seed values. |
-| `scripts` | Optional developer tools: `sf:inspect` (same report as Settings → Scan Salesforce setup), `sync:backfill` (history older than the default two years), `setup:admin`. None is needed to go live. |
+| `scripts` | Optional developer tools: `sf:inspect` (same report as Settings → Scan Salesforce setup), `sync:backfill` (history older than the default two years). None is needed to go live. |
 | `.github/workflows` | The free daytime data refresh (GitHub Actions). |
 | `tests` | Vitest tests: metrics, missing data, duplicates, date ranges, business hours, permissions, excluded reps, integrations. |
 
 Security in brief: this repository is public, so it holds no secrets or
 real data. Secrets exist only as server environment variables (and GitHub
-Actions secrets); the browser never receives them. Every page and API checks the signed-in
-person's role on the server, and the database enforces the same rules with
-row-level security. QuickBooks tokens are encrypted (AES-256-GCM) before
+Actions secrets); the browser never receives them. The live site opens
+with a team passcode or a separate admin passcode (see docs/SETUP.md §2);
+every page and API checks that access level on the server, and only the
+admin passcode can change settings. The database refuses anyone using
+Supabase's public key directly (row-level security); the dashboard reads
+it with the server key. QuickBooks tokens are encrypted (AES-256-GCM) before
 they are stored. Scheduled jobs require the `CRON_SECRET`.

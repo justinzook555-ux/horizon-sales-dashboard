@@ -1,30 +1,37 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { z } from "zod";
+import { ACCESS_COOKIE, ACCESS_MAX_AGE_SECONDS, accessCookieValue, matchPasscode, passcodeProblem, passcodeSettings } from "@/lib/auth/passcode";
 import { env, supabaseConfigured } from "@/lib/env";
-import { createSupabaseUserClient } from "@/lib/supabase/server";
 
-/** Only same-site paths are allowed as the post-sign-in destination. */
+/** Only same-site paths are allowed as the destination after the passcode. */
 function safeNext(raw: string | null | undefined): string {
   if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return "/";
   return raw;
 }
 
-export async function sendLinkAction(form: FormData) {
+export async function enterPasscodeAction(form: FormData) {
   if (env.dataMode !== "live") redirect("/");
-  if (!supabaseConfigured()) redirect("/login");
-  const email = z.string().trim().toLowerCase().email().safeParse(form.get("email"));
-  if (!email.success) redirect("/login?error=Enter%20a%20valid%20email%20address.");
+  const settings = passcodeSettings();
+  if (!supabaseConfigured() || passcodeProblem(settings)) redirect("/login");
   const next = safeNext(String(form.get("next") ?? ""));
-  const base = env.appUrl()?.replace(/\/$/, "");
-  if (!base) redirect("/login?error=APP_URL%20is%20not%20set%2C%20so%20sign-in%20links%20can%E2%80%99t%20be%20sent.");
-  const supabase = await createSupabaseUserClient();
-  // shouldCreateUser: false — only people an administrator added can sign in.
-  await supabase.auth.signInWithOtp({
-    email: email.data,
-    options: { shouldCreateUser: false, emailRedirectTo: `${base}/auth/callback?next=${encodeURIComponent(next)}` },
+
+  const level = matchPasscode(String(form.get("passcode") ?? ""), settings);
+  if (!level) {
+    // Slows down anyone trying passcodes one after another.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    redirect(`/login?error=wrong${next === "/" ? "" : `&next=${encodeURIComponent(next)}`}`);
+  }
+
+  const value = await accessCookieValue(level, settings);
+  if (!value) redirect("/login");
+  (await cookies()).set(ACCESS_COOKIE, value, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: ACCESS_MAX_AGE_SECONDS,
   });
-  // Same message whether or not the address has access (no account probing).
-  redirect("/login?sent=1");
+  redirect(next);
 }

@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   const notReady = setupNeededResponse();
   if (notReady) return notReady;
   const viewer = await getViewer();
-  if (!viewer) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  if (!viewer) return NextResponse.json({ error: "Enter the team passcode first." }, { status: 401 });
   const sp: SearchParams = Object.fromEntries(req.nextUrl.searchParams.entries());
   const key = typeof sp.report === "string" ? sp.report : "";
   try {

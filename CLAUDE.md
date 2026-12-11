@@ -13,7 +13,8 @@ the sales team, Salesforce and the business far better than the code.
   wait for them to confirm before moving on.
 - **You run the commands** and report the results in plain words.
 - **Never ask them to paste a key, secret, password or token into chat.**
-  Secrets live only in Vercel → Project → Settings → Environment Variables,
+  Secrets and the two passcodes live only in Vercel → Project → Settings →
+  Environment Variables,
   plus `CRON_SECRET` and `APP_URL` as GitHub → Settings → Secrets and
   variables → Actions secrets. Point them to the screen; they type the value
   there.
@@ -24,7 +25,7 @@ the sales team, Salesforce and the business far better than the code.
 
 An internal, read-only web app that measures seven sales KPIs per rep and
 for the team, from Salesforce (with RingCentral call logs) and QuickBooks.
-Next.js + TypeScript, Supabase (database and sign-in), hosted on Vercel's
+Next.js + TypeScript, Supabase (database), hosted on Vercel's
 free (Hobby) plan. See `README.md` for the layout of the code and `docs/`
 for setup, deployment, metric definitions and data validation.
 
@@ -46,10 +47,16 @@ a minute). Always show a plain-English summary of the change and get a clear
 4. **Secrets stay on the server.** Never put credentials in code, in the
    browser bundle, in docs or in commits. Only `NEXT_PUBLIC_*` values may
    reach the browser.
-5. **Permissions are checked on the server** for every page, action and API
-   route, and the database enforces the same rules with row-level security.
-   Reps see only their own data.
-6. **Don't publish demo mode.** It has no sign-in. The live site must run
+5. **Access is by passcode, checked on the server** for every page, action
+   and API route (`src/lib/auth/passcode.ts`). The team passcode
+   (`TEAM_PASSCODE`) sees everything, including every rep's figures, but
+   can't change settings; only the admin passcode (`ADMIN_PASSCODE`) can.
+   This replaced per-person sign-in at the maintainer's request on
+   December 11, 2026 ("all time access"; they chose a shared passcode
+   knowing reps would then see each other's numbers). Don't reintroduce
+   per-person logins or rep-only views unless they ask. Never weaken the
+   passcode check or let the team passcode change settings.
+6. **Don't publish demo mode.** It has no passcode. The live site must run
    with `DATA_MODE=live`.
 7. **Excluded people** (Mark Zook, Nicole Bucala) never appear anywhere.
 8. **This repository is public** (the maintainer's choice): anyone can read
@@ -94,7 +101,7 @@ a minute). Always show a plain-English summary of the change and get a clear
    **Ready**, or the commit's status on GitHub), then that the live site
    still refuses unauthenticated sync requests:
    ```bash
-   curl -s -o /dev/null -w "%{http_code}\n" APP_URL/api/cron/salesforce
+   curl -s -o /dev/null -w "%{http_code}\n" https://horizon-sales-dashboard.vercel.app/api/cron/salesforce
    ```
    Expect `401`. Ask the maintainer to open the dashboard and confirm the
    page you changed looks right.

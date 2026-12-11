@@ -1,11 +1,12 @@
 # Setup: credentials and where to get them
 
-**Rule one:** credentials are typed only into Vercel's *Environment
-Variables* screen (plus `CRON_SECRET` and `APP_URL` as GitHub *Actions
-secrets*, see Deployment). The code repository is public, so a secret typed
-anywhere else in it would be visible to anyone. Never paste a key, secret or
-password into chat, email, a ticket, a spreadsheet, or any file that is
-committed. If one leaks, rotate it (instructions per service below).
+**Rule one:** credentials and passcodes are typed only into Vercel's
+*Environment Variables* screen (plus `CRON_SECRET` and `APP_URL` as GitHub
+*Actions secrets*, see Deployment). The code repository is public, so a
+secret typed anywhere else in it would be visible to anyone. Never paste a
+key, secret, passcode or password into chat, email, a ticket, a spreadsheet,
+or any file that is committed. If one leaks, change it (instructions per
+service below).
 
 `.env.example` lists every setting by name. Settings → Connections & data
 shows which ones are set, but never their values.
@@ -16,12 +17,12 @@ match.
 
 ---
 
-## 1. Supabase (database, sign-in, history)
+## 1. Supabase (the dashboard's database)
 
-**What you get:** `SUPABASE_URL`, `SUPABASE_ANON_KEY` (or
-`SUPABASE_PUBLISHABLE_KEY`), `SUPABASE_SERVICE_ROLE_KEY` (or
-`SUPABASE_SECRET_KEY`). The dashboard also accepts the `NEXT_PUBLIC_`
-versions of the first two.
+**What you get:** `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (or
+`SUPABASE_SECRET_KEY`). The dashboard also accepts
+`NEXT_PUBLIC_SUPABASE_URL`. It doesn't use Supabase's public (anon or
+publishable) key, or Supabase's own sign-in.
 
 1. **Create and connect the database (easiest through Vercel):** in the
    Vercel project, **Storage → Create Database → Supabase**, Free plan, an
@@ -29,46 +30,46 @@ versions of the first two.
    Vercel fills in the settings above by itself, so no key is copied by
    hand. Any "public prefix" it asks for doesn't matter: the dashboard only
    talks to Supabase from the server. Then click **Open in Supabase** for
-   the steps below.
+   the next step.
    *(Alternative: create a project at https://supabase.com and copy the
-   Project URL, the anon/publishable key and the service_role/secret key
-   from Project Settings → API Keys into Vercel's Environment Variables
-   under the names above.)*
+   Project URL and the service_role/secret key from Project Settings → API
+   Keys into Vercel's Environment Variables under the names above.)*
 2. Create the tables: open **SQL Editor**, and run each file in
    `supabase/migrations/` **in order** (open the file on GitHub, use **Copy
-   raw file**, paste it into a new query, click **Run**):
+   raw file**, paste it into a new query, click **Run**; each should say
+   *Success. No rows returned*):
    1. `20261211000001_core_schema.sql`
    2. `20261211000002_row_level_security.sql`
    3. `20261211000003_seed_reference.sql`
-3. Redeploy in Vercel (Deployments → ⋯ → Redeploy) so the dashboard picks up
-   the connection.
-4. **Authentication → Sign In / Providers**: keep **Email** on, and turn
-   **off** "Allow new users to sign up". Only people an administrator adds
-   can sign in.
-5. **Authentication → URL Configuration**: set *Site URL* to the dashboard
-   address (`APP_URL`, see Deployment) and add
-   `APP_URL/auth/callback` to *Redirect URLs*.
-6. **Authentication → Email Templates → Magic Link**: so the link works even
-   when opened on a different device than the one it was requested on,
-   change the link in the template to:
-   ```
-   {{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email
-   ```
-   (The default link also works, but only in the same browser.)
-7. **Recommended: Authentication → Emails → SMTP**: connect the company's
-   email service. Supabase's built-in sender is limited to a few emails per
-   hour.
+
+   If Supabase warns about a "potential issue" or Row Level Security on the
+   first file, run it anyway: the second file turns those protections on.
+   Running a file twice by mistake is harmless (it reports "already exists"
+   and changes nothing).
 
 *Rotating:* Project Settings → API → regenerate the key, then update it in
 Vercel and redeploy.
 
 ---
 
-## 2. App address and cron secret
+## 2. Passcodes and the cron secret
 
-- `APP_URL`: the dashboard's web address, e.g.
-  `https://horizon-sales-dashboard.vercel.app` or a company subdomain. No
-  trailing slash.
+All of these go in Vercel → Project → **Settings → Environment Variables**
+(Production). Redeploy afterwards (Deployments → ⋯ → Redeploy).
+
+- `TEAM_PASSCODE`: the passcode the sales team types to open the
+  dashboard. Everyone with it sees every page and every rep's figures, and
+  can download reports, but can't change settings. At least 8 characters;
+  three or four unrelated words are easy to share and hard to guess.
+- `ADMIN_PASSCODE`: a **different** passcode for the administrator. It
+  opens everything the team passcode does, plus changing goals, rules and
+  the roster, connecting QuickBooks and running syncs. Keep it to yourself.
+
+  Each device asks once and then remembers (for 400 days after the last
+  visit). **Sign out** at the bottom of the menu forgets it on that device.
+  To cut someone off, change the passcode in Vercel and redeploy: every
+  device that used it has to enter the new one. The change log shows
+  "Administrator" for admin changes, since there are no personal logins.
 - `CRON_SECRET`: a long random value that the scheduled sync jobs must
   present; anyone without it is refused. Make one on a Mac: open
   **Terminal** (Applications → Utilities), type the command below, press
@@ -80,41 +81,23 @@ Vercel and redeploy.
   the `CRON_SECRET` Actions secret (Deployment → "Turning on the daytime
   refresh"). Don't save it anywhere else.
 - `DATA_MODE`: `live` (set when the Vercel project is created). Without it
-  the site shows labelled demo data with no sign-in, which must not be
+  the site shows labelled demo data with no passcode, which must not be
   published.
+
+The dashboard's web address (`https://horizon-sales-dashboard.vercel.app`,
+or a company subdomain later) is needed only as GitHub's `APP_URL` secret
+for the daytime refresh; Vercel doesn't need it.
 
 ---
 
-## 3. First administrator
+## 3. Check it opens
 
-Give yourself access once, entirely in Supabase's own screens (nothing to
-install):
+Open the dashboard's address. It should ask for the team passcode. Enter
+the **admin** passcode on your own computer: the menu should say *Admin
+passcode* at the bottom, and Settings should show *Connections & data* and
+*Change log*. Everything reads "No data" until Salesforce is connected.
 
-1. **Authentication → Users → Add user → Create new user.** Enter your work
-   email and any long password (it is never used: sign-in is by emailed
-   link), tick **Auto Confirm User**, and click **Create user**.
-2. **SQL Editor → New query.** Paste the following, change the email (twice)
-   and the name to yours, and click **Run**:
-   ```sql
-   insert into public.app_users (id, email, name, role, active)
-   select id, lower(email), 'Your Name', 'admin', true
-   from auth.users
-   where lower(email) = lower('you@horizonstructures.com')
-   on conflict (id) do update set role = 'admin', active = true;
-
-   insert into public.audit_log (actor, action, detail)
-   values ('Supabase SQL editor', 'user.create_admin', 'you@horizonstructures.com made administrator');
-   ```
-   It should report success. If the dashboard later says you have no access,
-   the email typed here didn't match the user created in step 1.
-3. Open `APP_URL/login`, enter your email, and click the link you receive.
-
-(Developers with Node.js can do the same with
-`npm run setup:admin -- you@example.com "Your Name"` and a `.env.local`
-holding the Supabase values.)
-
-Everyone else is then added in **Settings → Users** (no email is sent until
-they request a sign-in link). Reps must be linked to their Salesforce user.
+If it says **Setup needed**, the message names what's missing.
 
 ---
 
@@ -195,7 +178,8 @@ Vercel, redeploy.
    compliance questionnaire before issuing production keys. Then:
    - *Client ID* → `QUICKBOOKS_CLIENT_ID`
    - *Client Secret* → `QUICKBOOKS_CLIENT_SECRET` (**secret**)
-   - Add the Redirect URI `APP_URL/api/quickbooks/callback`, and put the same
+   - Add the Redirect URI `https://horizon-sales-dashboard.vercel.app/api/quickbooks/callback`
+     (the dashboard's address + `/api/quickbooks/callback`), and put the same
      value in `QUICKBOOKS_REDIRECT_URI`.
    - `QUICKBOOKS_ENVIRONMENT` = `production` (use `sandbox` only with a test
      company and the Development keys).

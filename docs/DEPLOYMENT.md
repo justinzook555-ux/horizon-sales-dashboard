@@ -11,9 +11,9 @@ Everything runs on free plans:
 
 | Service | Plan | Used for |
 |---|---|---|
-| Vercel | Hobby (free) | Hosting, sign-in pages, the nightly sync jobs |
+| Vercel | Hobby (free) | Hosting, the passcode screen, the nightly sync jobs |
 | GitHub Actions | Free for public repositories | The daytime data refresh (every 30 minutes on weekdays) |
-| Supabase | Free | Database, sign-in, history |
+| Supabase | Free | Database and history |
 
 Vercel describes Hobby as being for personal, non-commercial use. If Vercel
 asks, or more frequent syncs are wanted, upgrading to Pro needs no code
@@ -29,11 +29,12 @@ change (the daytime schedule can then move into `vercel.json`).
 4. Open **Environment Variables** on the same screen and add one:
    `DATA_MODE` = `live`.
    With live mode and no database yet, the site shows only a "Setup needed"
-   page, so nothing is visible to anyone before sign-in works. (Demo mode
-   has no sign-in; don't publish it, because anyone with the address could
-   open it.)
+   page, so nothing is visible to anyone before the passcodes are set.
+   (Demo mode has no passcode; don't publish it, because anyone with the
+   address could open it.)
 5. Click **Deploy**. The address Vercel gives you (for example
-   `https://horizon-sales-dashboard.vercel.app`) is `APP_URL`.
+   `https://horizon-sales-dashboard.vercel.app`) is the dashboard's address;
+   GitHub needs it later as the `APP_URL` secret.
 6. Check **Settings → Functions**: *Fluid Compute* should be on (the default
    for new projects). It allows each sync request its full 5 minutes.
 7. Continue with [SETUP.md](SETUP.md). After adding or changing any
@@ -56,8 +57,8 @@ Times are UTC. 11:00–23:30 UTC is about 7 am–7 pm Eastern in summer and
 Administrators can also press **Sync now** in Settings → Connections & data
 at any time.
 
-**Turning on the daytime refresh (once, after `APP_URL` and `CRON_SECRET`
-are set in Vercel):**
+**Turning on the daytime refresh (once, after `CRON_SECRET` is set in
+Vercel):**
 
 1. On GitHub, open the `horizon-sales-dashboard` repository → **Settings** →
    **Secrets and variables** → **Actions** → **Secrets** tab.
@@ -98,15 +99,16 @@ Notes:
 ## Going live checklist
 
 1. Vercel project created with `DATA_MODE=live` (above).
-2. Supabase project, tables, sign-in settings (SETUP §1).
-3. `APP_URL` and `CRON_SECRET` in Vercel; redeploy (SETUP §2).
-4. First administrator (SETUP §3). Sign in.
+2. Supabase project and tables (SETUP §1).
+3. `TEAM_PASSCODE`, `ADMIN_PASSCODE` and `CRON_SECRET` in Vercel; redeploy
+   (SETUP §2).
+4. Open the dashboard with the admin passcode (SETUP §3).
 5. Daytime refresh turned on in GitHub (above).
 6. Salesforce credentials in Vercel; redeploy. **Settings → Connections &
    data → Scan Salesforce setup**; go through the field mapping with your
    Salesforce administrator and tick **Verified** (SETUP §4). The first
    sync then loads records from 1 January two years back.
-7. Reps on Settings → Representatives, everyone else on Settings → Users.
+7. Reps on Settings → Representatives. Give the team the team passcode.
 8. Settings → Goals: **Load reference figures** (benchmarks from the brief,
    labelled unverified/provisional/proposed), then add approved targets.
 9. Settings → Business rules: review every group with management and tick
@@ -122,8 +124,8 @@ Notes:
   Connections & data → Sync history for the message.
 - On GitHub, **Actions → Sync data** lists every daytime run with a tick or
   a cross.
-- Opening `APP_URL/api/cron/salesforce` in a browser must say
-  `Unauthorized` (it needs the secret).
+- Opening the dashboard address + `/api/cron/salesforce` in a browser must
+  say `Unauthorized` (it needs the secret).
 - A Salesforce run marked *blocked* with "field mapping not verified" means
   checklist step 6 is incomplete. Nothing is imported until it is.
 

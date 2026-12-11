@@ -1,6 +1,6 @@
 import "server-only";
 import { KPI_ORDER } from "@/lib/config/metrics";
-import { canConfigureIntegrations, canManageUsers, isManager, ForbiddenError, type Viewer } from "@/lib/auth/permissions";
+import { canConfigureIntegrations, isManager, ForbiddenError, type Viewer } from "@/lib/auth/permissions";
 import { configurationChecklist, env, quickbooksConfigured, salesforceConfigured } from "@/lib/env";
 import { computeBaseline } from "@/lib/metrics/baseline";
 import { connectionStatus, type QuickBooksConnection } from "@/lib/integrations/quickbooks/client";
@@ -103,10 +103,4 @@ export async function integrationsData(viewer: Viewer): Promise<IntegrationsData
   } catch (e) {
     return { ...base, loadError: e instanceof Error ? e.message : String(e) };
   }
-}
-
-export async function usersData(viewer: Viewer) {
-  if (!canManageUsers(viewer)) throw new ForbiddenError("Only administrators can manage users.");
-  const w = await loadWorld();
-  return { w, users: await w.repo.listUsers() };
 }

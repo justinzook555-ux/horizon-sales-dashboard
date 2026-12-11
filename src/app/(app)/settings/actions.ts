@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { canConfigureIntegrations, canManageGoals, canManageReps, canManageUsers, type Viewer } from "@/lib/auth/permissions";
+import { canConfigureIntegrations, canManageGoals, canManageReps, type Viewer } from "@/lib/auth/permissions";
 import { requireViewer } from "@/lib/auth/session";
 import { RULE_GROUPS, businessRulesSchema, type BusinessRules, type FollowUpMilestone } from "@/lib/config/business-rules";
 import { MEASURES, type MeasureKey } from "@/lib/config/metrics";
@@ -27,12 +27,12 @@ import { loadQuickBooksMapping, loadSalesforceMapping, saveQuickBooksMapping, sa
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 /**
- * Settings changes. Every action re-checks the signed-in person's role on
+ * Settings changes. Every action re-checks the visitor's access level on
  * the server (the page hiding a button is not security), validates input,
  * and is recorded in the audit log by the repository.
  */
 
-type Tab = "reps" | "goals" | "rules" | "integrations" | "users";
+type Tab = "reps" | "goals" | "rules" | "integrations";
 
 function done(tab: Tab, kind: "ok" | "error", message: string): never {
   redirect(`/settings?tab=${tab}&${kind}=${encodeURIComponent(message)}`);
@@ -290,52 +290,6 @@ export async function setQuickBooksForSalesAction(form: FormData) {
     "ok",
     on ? "Dollars sold now come from QuickBooks." : "Dollars sold now come from Salesforce closed-won opportunities (labelled provisional).",
   );
-}
-
-// ---------------------------------------------------------------------------
-// Users
-// ---------------------------------------------------------------------------
-
-const userSchema = z.object({
-  email: z.string().trim().toLowerCase().email("Enter a valid email address."),
-  name: z.string().trim().min(1, "Enter a name."),
-  role: z.enum(["admin", "management", "rep"]),
-  repId: z.string().trim().nullable(),
-  active: z.boolean(),
-});
-
-export async function saveUserAction(form: FormData) {
-  const viewer = await guard("users", canManageUsers);
-  const repo = getRepository();
-  const parsed = userSchema.safeParse({
-    email: str(form, "email"),
-    name: str(form, "name"),
-    role: str(form, "role"),
-    repId: str(form, "repId") || null,
-    active: form.get("active") === "on",
-  });
-  if (!parsed.success) done("users", "error", parsed.error.issues[0].message);
-  const u = parsed.data;
-  if (u.role === "rep" && !u.repId) done("users", "error", "A sales rep login must be linked to their Salesforce user.");
-  if (u.role !== "rep") u.repId = null;
-  if (u.repId && !(await repo.getReps()).some((r) => r.id === u.repId && !r.excluded)) done("users", "error", "Choose a rep from the roster.");
-
-  const id = str(form, "id");
-  const users = await repo.listUsers();
-  if (id === viewer.userId && (u.role !== "admin" || !u.active)) done("users", "error", "You can't remove your own administrator access. Ask another administrator.");
-  if (id && !users.some((x) => x.id === id)) done("users", "error", "User not found.");
-  if (!id && users.some((x) => x.email.toLowerCase() === u.email)) done("users", "error", "A user with that email already exists. Edit them below instead.");
-  try {
-    if (id) {
-      await repo.saveUser({ id, ...u }, actorOf(viewer));
-    } else {
-      await repo.createUser(u, actorOf(viewer));
-    }
-  } catch (e) {
-    done("users", "error", (e as Error).message);
-  }
-  refresh();
-  done("users", "ok", id ? `Saved ${u.email}.` : `Added ${u.email}. They can sign in with a one-time link sent to that address.`);
 }
 
 // ---------------------------------------------------------------------------

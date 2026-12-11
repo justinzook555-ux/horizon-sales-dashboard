@@ -352,29 +352,6 @@ export class SupabaseRepository implements DataRepository {
     await this.audit(actor, "end_target", `${id} ended ${effectiveTo}`);
   }
 
-  async saveUser(user: AppUser, actor: string) {
-    const { error } = await this.db.from("app_users").upsert({
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      rep_id: user.repId,
-      active: user.active,
-    });
-    if (error) throw new Error(error.message);
-    await this.audit(actor, "save_user", `${user.email}: ${user.role}${user.repId ? ` → ${user.repId}` : ""}${user.active ? "" : " (inactive)"}`);
-  }
-
-  async createUser(user: Omit<AppUser, "id">, actor: string): Promise<AppUser> {
-    // email_confirm: the account can sign in by magic link straight away.
-    // No invitation email is sent; the administrator tells the person.
-    const { data, error } = await this.db.auth.admin.createUser({ email: user.email, email_confirm: true, user_metadata: { name: user.name } });
-    if (error || !data.user) throw new Error(error?.message ?? "Could not create the sign-in account.");
-    const created: AppUser = { ...user, id: data.user.id };
-    await this.saveUser(created, actor);
-    return created;
-  }
-
   async getIntegrationSetting(key: IntegrationSettingKey): Promise<boolean> {
     const { data } = await this.db.from("integration_settings").select("value").eq("key", key).maybeSingle();
     return data?.value === true;

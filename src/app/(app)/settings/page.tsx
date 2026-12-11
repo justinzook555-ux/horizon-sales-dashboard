@@ -3,7 +3,7 @@ import Link from "next/link";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { NoAccess } from "@/components/shell/no-access";
 import { PageHeader } from "@/components/shell/page-header";
-import { canConfigureIntegrations, canManageUsers, isAdmin, isManager } from "@/lib/auth/permissions";
+import { canConfigureIntegrations, isAdmin, isManager } from "@/lib/auth/permissions";
 import { requireViewer } from "@/lib/auth/session";
 import { cn } from "@/lib/utils";
 import { AuditTab } from "./audit-tab";
@@ -11,13 +11,12 @@ import { GoalsTab } from "./goals-tab";
 import { IntegrationsTab } from "./integrations-tab";
 import { RepsTab } from "./reps-tab";
 import { RulesTab } from "./rules-tab";
-import { UsersTab } from "./users-tab";
 
 export const metadata: Metadata = { title: "Settings" };
 // A manual sync started from this page can take a few minutes.
 export const maxDuration = 300;
 
-type TabKey = "reps" | "goals" | "rules" | "integrations" | "users" | "audit";
+type TabKey = "reps" | "goals" | "rules" | "integrations" | "audit";
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const viewer = await requireViewer();
@@ -30,7 +29,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     { key: "goals", label: "Goals & benchmarks" },
     { key: "rules", label: "Business rules" },
     ...(canConfigureIntegrations(viewer) ? [{ key: "integrations" as const, label: "Connections & data" }] : []),
-    ...(canManageUsers(viewer) ? [{ key: "users" as const, label: "Users" }] : []),
     ...(isAdmin(viewer) ? [{ key: "audit" as const, label: "Change log" }] : []),
   ];
   const wanted = one("tab") as TabKey | null;
@@ -44,7 +42,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         title="Settings"
         description={
           isAdmin(viewer)
-            ? "Roster, goals, business rules, connections and access. Every change is recorded in the change log."
+            ? "Roster, goals, business rules and connections. Every change is recorded in the change log."
             : "View the roster, goals and business rules. Only administrators can change them."
         }
       />
@@ -79,7 +77,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       {tab === "goals" && <GoalsTab viewer={viewer} />}
       {tab === "rules" && <RulesTab viewer={viewer} />}
       {tab === "integrations" && <IntegrationsTab viewer={viewer} />}
-      {tab === "users" && <UsersTab viewer={viewer} />}
       {tab === "audit" && <AuditTab viewer={viewer} />}
     </>
   );

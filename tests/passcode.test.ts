@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { accessCookieValue, matchPasscode, passcodeProblem, passcodeSettings, verifyAccessCookie } from "@/lib/auth/passcode";
+
+const settings = passcodeSettings({ TEAM_PASSCODE: "blue barn sunrise", ADMIN_PASSCODE: "red silo midnight" });
+
+describe("passcode settings", () => {
+  it("are ready when both are set, long enough and different", () => {
+    expect(passcodeProblem(settings)).toBeNull();
+  });
+
+  it("explain what's missing or wrong", () => {
+    expect(passcodeProblem(passcodeSettings({}))).toMatch(/both need to be set/);
+    expect(passcodeProblem(passcodeSettings({ TEAM_PASSCODE: "blue barn sunrise", ADMIN_PASSCODE: " " }))).toMatch(/both need to be set/);
+    expect(passcodeProblem(passcodeSettings({ TEAM_PASSCODE: "short", ADMIN_PASSCODE: "red silo midnight" }))).toMatch(/at least 8/);
+    expect(passcodeProblem(passcodeSettings({ TEAM_PASSCODE: "same passcode", ADMIN_PASSCODE: "same passcode" }))).toMatch(/different/);
+  });
+});
+
+describe("typing a passcode", () => {
+  it("opens team or admin access", () => {
+    expect(matchPasscode("blue barn sunrise", settings)).toBe("team");
+    expect(matchPasscode("red silo midnight", settings)).toBe("admin");
+  });
+
+  it("ignores spaces around it but is otherwise exact", () => {
+    expect(matchPasscode("  blue barn sunrise ", settings)).toBe("team");
+    expect(matchPasscode("Blue Barn Sunrise", settings)).toBeNull();
+    expect(matchPasscode("blue barn sunris", settings)).toBeNull();
+    expect(matchPasscode("", settings)).toBeNull();
+  });
+
+  it("opens nothing until the passcodes are set up properly", () => {
+    const same = passcodeSettings({ TEAM_PASSCODE: "same passcode", ADMIN_PASSCODE: "same passcode" });
+    expect(matchPasscode("same passcode", same)).toBeNull();
+  });
+});
+
+describe("the remembered-device cookie", () => {
+  it("grants the level it was issued for", async () => {
+    const team = await accessCookieValue("team", settings);
+    const admin = await accessCookieValue("admin", settings);
+    expect(await verifyAccessCookie(team, settings)).toBe("team");
+    expect(await verifyAccessCookie(admin, settings)).toBe("admin");
+  });
+
+  it("doesn't contain the passcode", async () => {
+    const team = (await accessCookieValue("team", settings))!;
+    expect(team).not.toContain("blue");
+    expect(team.startsWith("team.")).toBe(true);
+  });
+
+  it("can't be upgraded from team to admin by editing it", async () => {
+    const team = (await accessCookieValue("team", settings))!;
+    const forged = "admin" + team.slice("team".length);
+    expect(await verifyAccessCookie(forged, settings)).toBeNull();
+  });
+
+  it("stops working when that passcode changes, and only that one", async () => {
+    const team = await accessCookieValue("team", settings);
+    const admin = await accessCookieValue("admin", settings);
+    const changed = passcodeSettings({ TEAM_PASSCODE: "green field noon", ADMIN_PASSCODE: "red silo midnight" });
+    expect(await verifyAccessCookie(team, changed)).toBeNull();
+    expect(await verifyAccessCookie(admin, changed)).toBe("admin");
+  });
+
+  it("rejects junk and missing values", async () => {
+    for (const v of [undefined, null, "", "team", "team.", "admin.abc", "owner.abc", "."]) {
+      expect(await verifyAccessCookie(v, settings)).toBeNull();
+    }
+  });
+
+  it("is refused while the passcodes aren't set up", async () => {
+    const team = await accessCookieValue("team", settings);
+    expect(await verifyAccessCookie(team, passcodeSettings({}))).toBeNull();
+    expect(await accessCookieValue("team", passcodeSettings({}))).toBeNull();
+  });
+});
