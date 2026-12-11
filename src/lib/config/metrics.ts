@@ -1,0 +1,207 @@
+/**
+ * Catalog of every measure a target or benchmark can be attached to.
+ * The unit and direction drive formatting and the green/amber/red status.
+ */
+
+export type MeasureUnit = "percent" | "currency" | "count_per_week" | "minutes_per_week" | "hours";
+export type Direction = "higher_is_better" | "lower_is_better" | "informational";
+
+export type MeasureKey =
+  | "win_rate_count"
+  | "win_rate_dollars"
+  | "same_day_contact_pct"
+  | "median_response_hours"
+  | "follow_up_all_pct"
+  | "follow_up_legacy_call14_pct"
+  | "engagement_pct"
+  | "engagement_legacy_call14_pct"
+  | "talk_before_quote_pct"
+  | "monthly_sales_dollars"
+  | "avg_deal_size"
+  | "outbound_calls_per_week"
+  | "connected_calls_per_week"
+  | "inbound_calls_per_week"
+  | "talk_minutes_per_week"
+  | "inbound_missed_pct";
+
+export interface MeasureDef {
+  key: MeasureKey;
+  label: string;
+  unit: MeasureUnit;
+  direction: Direction;
+  /** Can management set a target for this measure? */
+  targetable: boolean;
+  description: string;
+}
+
+export const MEASURES: Record<MeasureKey, MeasureDef> = {
+  win_rate_count: {
+    key: "win_rate_count",
+    label: "Quote win rate (count)",
+    unit: "percent",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Won quoted opportunities ÷ quoted opportunities, mature quote cohorts only.",
+  },
+  win_rate_dollars: {
+    key: "win_rate_dollars",
+    label: "Quote win rate (dollars)",
+    unit: "percent",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Won quoted dollars ÷ total quoted dollars, mature quote cohorts only.",
+  },
+  same_day_contact_pct: {
+    key: "same_day_contact_pct",
+    label: "Leads contacted same business day",
+    unit: "percent",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Leads whose first outbound call or personal email happened by close of the business day the lead arrived.",
+  },
+  median_response_hours: {
+    key: "median_response_hours",
+    label: "Median response time",
+    unit: "hours",
+    direction: "lower_is_better",
+    targetable: true,
+    description: "Median business hours from lead creation to first qualifying contact.",
+  },
+  follow_up_all_pct: {
+    key: "follow_up_all_pct",
+    label: "Follow-up compliance (all milestones)",
+    unit: "percent",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Quotes that received follow-up at every applicable milestone.",
+  },
+  follow_up_legacy_call14_pct: {
+    key: "follow_up_legacy_call14_pct",
+    label: "Historical measure: outbound call within 14 days",
+    unit: "percent",
+    direction: "higher_is_better",
+    targetable: false,
+    description: "The older call-only measure behind the supplied follow-up benchmarks. Not the same as milestone compliance.",
+  },
+  engagement_pct: {
+    key: "engagement_pct",
+    label: "Opportunities with engagement",
+    unit: "percent",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Quoted opportunities with a connected call or customer email reply within 14 days of the quote.",
+  },
+  engagement_legacy_call14_pct: {
+    key: "engagement_legacy_call14_pct",
+    label: "Historical measure: any logged call within 14 days",
+    unit: "percent",
+    direction: "higher_is_better",
+    targetable: false,
+    description: "The older call-only measure behind the supplied engagement benchmarks. Not the same as engagement.",
+  },
+  talk_before_quote_pct: {
+    key: "talk_before_quote_pct",
+    label: "Talk before quote",
+    unit: "percent",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Quoted opportunities with a real conversation before the first quote was sent.",
+  },
+  monthly_sales_dollars: {
+    key: "monthly_sales_dollars",
+    label: "Monthly dollars sold",
+    unit: "currency",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Official sold dollars per calendar month.",
+  },
+  avg_deal_size: {
+    key: "avg_deal_size",
+    label: "Average deal size",
+    unit: "currency",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Sold dollars ÷ unique deals sold.",
+  },
+  outbound_calls_per_week: {
+    key: "outbound_calls_per_week",
+    label: "Outbound calls per week",
+    unit: "count_per_week",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Outbound calls per representative per five-day work week.",
+  },
+  connected_calls_per_week: {
+    key: "connected_calls_per_week",
+    label: "Connected outbound calls over 60s per week",
+    unit: "count_per_week",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Connected outbound calls longer than the meaningful-call threshold, per rep per week.",
+  },
+  inbound_calls_per_week: {
+    key: "inbound_calls_per_week",
+    label: "Inbound calls per week",
+    unit: "count_per_week",
+    direction: "informational",
+    targetable: false,
+    description: "Informational only: reps do not control inbound volume.",
+  },
+  talk_minutes_per_week: {
+    key: "talk_minutes_per_week",
+    label: "Talk time per week",
+    unit: "minutes_per_week",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Minutes on connected calls per rep per week.",
+  },
+  inbound_missed_pct: {
+    key: "inbound_missed_pct",
+    label: "Missed or voicemail inbound calls",
+    unit: "percent",
+    direction: "lower_is_better",
+    targetable: true,
+    description: "Inbound calls that were missed or went to voicemail.",
+  },
+};
+
+/** The seven KPI categories shown as cards. */
+export type KpiKey =
+  | "win_rate"
+  | "speed_to_contact"
+  | "follow_up"
+  | "engagement"
+  | "talk_before_quote"
+  | "sales"
+  | "calls";
+
+export const KPI_ORDER: KpiKey[] = [
+  "win_rate",
+  "speed_to_contact",
+  "follow_up",
+  "engagement",
+  "talk_before_quote",
+  "sales",
+  "calls",
+];
+
+export const KPI_LABELS: Record<KpiKey, string> = {
+  win_rate: "Quote Win Rate",
+  speed_to_contact: "Speed to First Contact",
+  follow_up: "Follow-Up Compliance",
+  engagement: "Opportunity Engagement",
+  talk_before_quote: "Talk Before Quote",
+  sales: "Dollars Sold",
+  calls: "Calls and Talk Time",
+};
+
+/** Headline measure each KPI card is judged on. */
+export const KPI_HEADLINE: Record<KpiKey, MeasureKey> = {
+  win_rate: "win_rate_count",
+  speed_to_contact: "same_day_contact_pct",
+  follow_up: "follow_up_all_pct",
+  engagement: "engagement_pct",
+  talk_before_quote: "talk_before_quote_pct",
+  sales: "monthly_sales_dollars",
+  calls: "outbound_calls_per_week",
+};

@@ -1,0 +1,90 @@
+import "server-only";
+
+/**
+ * Server-side configuration. Secrets are read from environment variables
+ * only (set in Vercel → Project → Settings → Environment Variables, or in
+ * .env.local for development). Nothing in this file is sent to the browser.
+ */
+
+export type DataMode = "demo" | "live";
+
+function str(name: string): string | null {
+  const v = process.env[name];
+  return v && v.trim() ? v.trim() : null;
+}
+
+export const env = {
+  get dataMode(): DataMode {
+    return str("DATA_MODE") === "live" ? "live" : "demo";
+  },
+  supabaseUrl: () => str("NEXT_PUBLIC_SUPABASE_URL"),
+  supabaseAnonKey: () => str("NEXT_PUBLIC_SUPABASE_ANON_KEY"),
+  supabaseServiceKey: () => str("SUPABASE_SERVICE_ROLE_KEY"),
+
+  salesforceLoginUrl: () => str("SALESFORCE_LOGIN_URL"),
+  salesforceClientId: () => str("SALESFORCE_CLIENT_ID"),
+  salesforceClientSecret: () => str("SALESFORCE_CLIENT_SECRET"),
+  salesforceApiVersion: () => str("SALESFORCE_API_VERSION") ?? "62.0",
+  /** Used only to build "Open in Salesforce" links. */
+  salesforceInstanceUrl: () => str("SALESFORCE_INSTANCE_URL"),
+
+  quickbooksClientId: () => str("QUICKBOOKS_CLIENT_ID"),
+  quickbooksClientSecret: () => str("QUICKBOOKS_CLIENT_SECRET"),
+  quickbooksEnvironment: () => (str("QUICKBOOKS_ENVIRONMENT") === "sandbox" ? "sandbox" : "production") as "sandbox" | "production",
+  quickbooksRedirectUri: () => str("QUICKBOOKS_REDIRECT_URI"),
+
+  tokenEncryptionKey: () => str("TOKEN_ENCRYPTION_KEY"),
+  cronSecret: () => str("CRON_SECRET"),
+  appUrl: () => str("APP_URL"),
+};
+
+export function supabaseConfigured(): boolean {
+  return Boolean(env.supabaseUrl() && env.supabaseAnonKey() && env.supabaseServiceKey());
+}
+
+export function salesforceConfigured(): boolean {
+  return Boolean(env.salesforceLoginUrl() && env.salesforceClientId() && env.salesforceClientSecret());
+}
+
+export function quickbooksConfigured(): boolean {
+  return Boolean(env.quickbooksClientId() && env.quickbooksClientSecret() && env.quickbooksRedirectUri() && env.tokenEncryptionKey());
+}
+
+export function salesforceRecordUrl(objectName: string, id: string): string | null {
+  const base = env.salesforceInstanceUrl();
+  if (!base) return null;
+  return `${base.replace(/\/$/, "")}/lightning/r/${objectName}/${encodeURIComponent(id)}/view`;
+}
+
+export interface EnvCheck {
+  name: string;
+  set: boolean;
+  needed: "always" | "live" | "salesforce" | "quickbooks";
+  purpose: string;
+}
+
+/**
+ * Which settings are present (names only; values are never shown or sent
+ * to the browser). Used by Settings → Integrations and docs/SETUP.md.
+ */
+export function configurationChecklist(): EnvCheck[] {
+  const has = (n: string) => str(n) !== null;
+  const row = (name: string, needed: EnvCheck["needed"], purpose: string): EnvCheck => ({ name, set: has(name), needed, purpose });
+  return [
+    row("DATA_MODE", "always", "\"live\" to show real data; anything else shows labelled demo data."),
+    row("NEXT_PUBLIC_SUPABASE_URL", "live", "Supabase project address."),
+    row("NEXT_PUBLIC_SUPABASE_ANON_KEY", "live", "Supabase public key used for sign-in (safe for the browser)."),
+    row("SUPABASE_SERVICE_ROLE_KEY", "live", "Supabase server key (secret)."),
+    row("APP_URL", "live", "The dashboard's web address, used in sign-in links."),
+    row("CRON_SECRET", "live", "Protects the scheduled sync jobs."),
+    row("SALESFORCE_LOGIN_URL", "salesforce", "Your Salesforce My Domain address."),
+    row("SALESFORCE_CLIENT_ID", "salesforce", "Consumer key of the read-only Salesforce connected app."),
+    row("SALESFORCE_CLIENT_SECRET", "salesforce", "Consumer secret of that app (secret)."),
+    row("SALESFORCE_INSTANCE_URL", "salesforce", "Used to build \"Open in Salesforce\" links."),
+    row("QUICKBOOKS_CLIENT_ID", "quickbooks", "Client ID of the Intuit developer app."),
+    row("QUICKBOOKS_CLIENT_SECRET", "quickbooks", "Client secret of that app (secret)."),
+    row("QUICKBOOKS_REDIRECT_URI", "quickbooks", "APP_URL + /api/quickbooks/callback, registered in the Intuit app."),
+    row("QUICKBOOKS_ENVIRONMENT", "quickbooks", "\"production\" (default) or \"sandbox\" for testing."),
+    row("TOKEN_ENCRYPTION_KEY", "quickbooks", "Encrypts stored QuickBooks tokens (secret)."),
+  ];
+}

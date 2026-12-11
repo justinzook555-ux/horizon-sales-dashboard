@@ -1,0 +1,234 @@
+import "server-only";
+import { getRepository } from "@/lib/data";
+import { salesforceConfigured } from "@/lib/env";
+import { supabaseAdmin, upsertChunks } from "@/lib/supabase/admin";
+import { acquireJob, finishRun, getWatermark, loadSalesforceMapping, setWatermark, startRun, type RunHandle } from "../store";
+import { ApiLimitError, SalesforceClient, soqlDateTime, soqlString, type SalesforceRecord } from "./client";
+import { blockingReason, enabledSections, type SalesforceMapping } from "./mapping";
+import {
+  leadFields,
+  leadRow,
+  opportunityFields,
+  opportunityRow,
+  quoteFields,
+  quoteRow,
+  taskFields,
+  taskRow,
+  userFields,
+  userRow,
+  type EmailInfo,
+} from "./normalize";
+
+/**
+ * Incremental Salesforce → Supabase sync (read-only on the Salesforce side).
+ *
+ * Each object is read in SystemModstamp order from its last high-water mark
+ * (inclusive, so a record saved in the same second is never skipped) using
+ * queryAll, which also returns deleted records so they can be removed from
+ * the dashboard. Rows are upserted by Salesforce Id, so re-reading a record
+ * is harmless. The mark is saved after every page: a run that hits its time
+ * limit simply continues where it stopped on the next run.
+ *
+ * Calls come from RingCentral's Salesforce integration as Task records, so
+ * this one job covers both Salesforce and RingCentral data.
+ */
+
+export type SalesforceObject = "users" | "leads" | "opportunities" | "quotes" | "tasks";
+export const SALESFORCE_OBJECTS: SalesforceObject[] = ["users", "leads", "opportunities", "quotes", "tasks"];
+
+export interface SyncResult {
+  status: "success" | "partial" | "failed" | "blocked" | "skipped";
+  message: string;
+  read: number;
+  written: number;
+}
+
+export interface SalesforceSyncOptions {
+  job?: "scheduled" | "manual" | "backfill";
+  /** Stop starting new pages after this time (epoch ms). */
+  deadline?: number;
+  client?: SalesforceClient;
+}
+
+/** First run without a mark: load from 1 January two years back (enough for year-over-year views). */
+export function initialWatermark(now = new Date()): Date {
+  return new Date(Date.UTC(now.getUTCFullYear() - 2, 0, 1));
+}
+
+class OutOfTime extends Error {}
+
+export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promise<SyncResult> {
+  const job = opts.job ?? "scheduled";
+  if (!salesforceConfigured()) {
+    return { status: "skipped", message: "Salesforce credentials are not set.", read: 0, written: 0 };
+  }
+  if (!(await acquireJob("salesforce"))) {
+    return { status: "skipped", message: "A Salesforce sync is already running.", read: 0, written: 0 };
+  }
+
+  const mapping = await loadSalesforceMapping();
+  const rules = await getRepository().getRules();
+  const run = await startRun("salesforce", job);
+  const client = opts.client ?? new SalesforceClient();
+  const deadline = opts.deadline ?? Number.POSITIVE_INFINITY;
+  const blocked = blockingReason(mapping);
+  const enabled = enabledSections(mapping);
+  const notes: string[] = [];
+
+  try {
+    // The user list needs no field mapping, and lets admins pick reps.
+    await syncObject("users", client, run, deadline, mapping, rules.timezone, enabled, notes);
+    if (blocked) {
+      run.details = { ...run.details, blocked };
+      await finishRun(run, "blocked", blocked);
+      return { status: "blocked", message: blocked, read: run.read, written: run.written };
+    }
+    for (const obj of ["leads", "opportunities", "quotes", "tasks"] as const) {
+      await syncObject(obj, client, run, deadline, mapping, rules.timezone, enabled, notes);
+    }
+    run.details = { ...run.details, apiUsage: client.apiUsage, apiCalls: client.calls };
+    const msg = ["Up to date.", ...notes].join(" ");
+    await finishRun(run, "success", msg);
+    return { status: "success", message: msg, read: run.read, written: run.written };
+  } catch (e) {
+    run.details = { ...run.details, apiUsage: client.apiUsage, apiCalls: client.calls };
+    if (e instanceof OutOfTime) {
+      const msg = "Time limit reached; the next run continues where this one stopped.";
+      await finishRun(run, "partial", msg);
+      return { status: "partial", message: msg, read: run.read, written: run.written };
+    }
+    if (e instanceof ApiLimitError) {
+      await finishRun(run, "partial", e.message);
+      return { status: "partial", message: e.message, read: run.read, written: run.written };
+    }
+    const msg = e instanceof Error ? e.message : String(e);
+    await finishRun(run, "failed", msg);
+    return { status: "failed", message: msg, read: run.read, written: run.written };
+  }
+}
+
+function soqlFor(obj: SalesforceObject, m: SalesforceMapping, since: Date, enabled: Set<string>): string | null {
+  const from = `SystemModstamp >= ${soqlDateTime(since)}`;
+  const order = "ORDER BY SystemModstamp ASC, Id ASC";
+  switch (obj) {
+    case "users":
+      return `SELECT ${userFields().join(", ")} FROM User WHERE UserType = 'Standard' AND ${from} ${order}`;
+    case "leads":
+      return `SELECT ${leadFields(m).join(", ")} FROM Lead WHERE ${from} ${order}`;
+    case "opportunities":
+      return `SELECT ${opportunityFields(m).join(", ")} FROM Opportunity WHERE ${from} ${order}`;
+    case "quotes":
+      return `SELECT ${quoteFields(m).join(", ")} FROM ${m.quotes.object} WHERE ${from} ${order}`;
+    case "tasks": {
+      // Only fetch tasks the dashboard can use.
+      const kinds: string[] = [];
+      if (enabled.has("calls")) kinds.push(`${m.calls.directionField} != null`);
+      if (enabled.has("emails")) kinds.push(`TaskSubtype = 'Email'`);
+      if (enabled.has("tasks") && m.tasks.conversationTypeValues.length) {
+        kinds.push(`Type IN (${m.tasks.conversationTypeValues.map(soqlString).join(", ")})`);
+      }
+      if (!kinds.length) return null;
+      return `SELECT ${taskFields(m).join(", ")} FROM Task WHERE ${from} AND (${kinds.join(" OR ")}) ${order}`;
+    }
+  }
+}
+
+const TABLE: Record<SalesforceObject, string> = {
+  users: "sf_users",
+  leads: "sf_leads",
+  opportunities: "sf_opportunities",
+  quotes: "sf_quotes",
+  tasks: "activities",
+};
+
+async function syncObject(
+  obj: SalesforceObject,
+  client: SalesforceClient,
+  run: RunHandle,
+  deadline: number,
+  m: SalesforceMapping,
+  tz: string,
+  enabled: Set<string>,
+  notes: string[],
+) {
+  const mark = (await getWatermark("salesforce", obj)) ?? (obj === "users" ? new Date(0) : initialWatermark());
+  const soql = soqlFor(obj, m, mark, enabled);
+  if (!soql) return;
+
+  let read = 0;
+  let written = 0;
+  for await (const page of client.queryPages(soql, obj !== "users")) {
+    if (!page.length) continue;
+    let rows: Record<string, unknown>[];
+    if (obj === "tasks") {
+      const emailInfo = enabled.has("emails") ? await emailDetails(client, page, notes) : new Map<string, EmailInfo>();
+      rows = page.map((r) => taskRow(r, { mapping: m, tz, enabled, emailByActivityId: emailInfo })).filter(isRow);
+      // Deleted tasks that no longer convert still need removing if imported earlier.
+      const deletedIds = page.filter((r) => r.IsDeleted === true).map((r) => r.Id);
+      if (deletedIds.length) await markDeleted("activities", deletedIds);
+    } else {
+      rows = page.map((r) => convert(obj, r, m, tz)).filter(isRow);
+    }
+    const stamp = new Date(String(page[page.length - 1].SystemModstamp));
+    written += await upsertChunks(TABLE[obj], rows.map((r) => ({ ...r, synced_at: new Date().toISOString() })));
+    read += page.length;
+    run.read += page.length;
+    run.written += rows.length;
+    if (!Number.isNaN(stamp.getTime())) await setWatermark("salesforce", obj, stamp);
+    if (Date.now() > deadline) {
+      run.details = { ...run.details, [obj]: { read, written, stoppedEarly: true } };
+      throw new OutOfTime();
+    }
+  }
+  run.details = { ...run.details, [obj]: { read, written } };
+}
+
+function convert(obj: SalesforceObject, r: SalesforceRecord, m: SalesforceMapping, tz: string) {
+  switch (obj) {
+    case "users":
+      return userRow(r);
+    case "leads":
+      return leadRow(r, m, tz);
+    case "opportunities":
+      return opportunityRow(r, m, tz);
+    case "quotes":
+      return quoteRow(r, m, tz);
+    default:
+      return null;
+  }
+}
+
+const isRow = (r: Record<string, unknown> | null): r is Record<string, unknown> => r !== null;
+
+async function markDeleted(table: string, ids: string[]) {
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error } = await supabaseAdmin().from(table).update({ is_deleted: true }).in("id", ids.slice(i, i + 200));
+    if (error) throw new Error(`${table}: ${error.message}`);
+  }
+}
+
+/** Look up whether each email task was sent or received (EmailMessage.Incoming). */
+async function emailDetails(client: SalesforceClient, tasks: SalesforceRecord[], notes: string[]): Promise<Map<string, EmailInfo>> {
+  const ids = tasks.filter((t) => String(t.TaskSubtype ?? "").toLowerCase() === "email").map((t) => t.Id);
+  const out = new Map<string, EmailInfo>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200);
+    try {
+      const recs = await client.queryAll(`SELECT ActivityId, Incoming, FromAddress FROM EmailMessage WHERE ActivityId IN (${chunk.map(soqlString).join(", ")})`);
+      for (const r of recs) {
+        if (r.ActivityId) out.set(String(r.ActivityId), { incoming: r.Incoming === true, fromAddress: r.FromAddress ? String(r.FromAddress) : null });
+      }
+    } catch (e) {
+      if (e instanceof ApiLimitError) throw e;
+      const note = `Email details unavailable (${e instanceof Error ? e.message : String(e)}).`;
+      if (!notes.includes(note)) notes.push(note);
+      break;
+    }
+  }
+  return out;
+}
+
+/** Move watermarks back so the next runs re-read history from `since` (used by the backfill script). */
+export async function resetWatermarks(since: Date, objects: SalesforceObject[] = SALESFORCE_OBJECTS) {
+  for (const obj of objects) await setWatermark("salesforce", obj, since);
+}

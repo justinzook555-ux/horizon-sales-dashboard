@@ -1,0 +1,236 @@
+import { z } from "zod";
+
+/**
+ * Configurable business rules. Defaults below are starting points chosen by
+ * the developer where the specification left a value open. Every one marked
+ * `unconfirmed` in RULE_DEFAULT_NOTES must be reviewed by management; the
+ * Settings → Business rules page shows which have been confirmed.
+ */
+
+const timeOfDay = z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM (24-hour)");
+const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+
+export const followUpMilestoneSchema = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  /** business_days: offsets are business days, window ends at close of business. */
+  basis: z.enum(["business_days", "calendar_days"]),
+  startOffset: z.number().int().min(0),
+  endOffset: z.number().int().min(0),
+});
+export type FollowUpMilestone = z.infer<typeof followUpMilestoneSchema>;
+
+export const businessRulesSchema = z.object({
+  timezone: z.string().min(1),
+  /** ISO weekday numbers: 1 = Monday ... 7 = Sunday. */
+  workDays: z.array(z.number().int().min(1).max(7)).min(1),
+  dayStart: timeOfDay,
+  dayEnd: timeOfDay,
+  holidays: z.array(dateKey),
+
+  /** First date RingCentral call logs exist in Salesforce. Earlier = no data, never zero. */
+  callDataAvailableFrom: dateKey,
+
+  /**
+   * Customer-facing metrics (first contact, follow-up, engagement, talk
+   * before quote): count contact made by ANY Salesforce user, or only by the
+   * record's owner.
+   */
+  customerActivityByAnyUser: z.boolean(),
+
+  /** Week starts on this ISO weekday for "This week" / "Last week". */
+  weekStartsOn: z.number().int().min(1).max(7),
+
+  // --- Quote win rate ---
+  /** Quotes younger than this are an "immature cohort" shown separately. */
+  quoteCohortMaturityDays: z.number().int().min(0),
+  /** Which revision's amount represents a quoted opportunity's value. */
+  quoteAmountBasis: z.enum(["latest_revision", "first_revision", "largest_revision"]),
+
+  // --- Follow-up compliance ---
+  followUpMilestones: z.array(followUpMilestoneSchema).min(1),
+  followUpCountsOutboundCalls: z.boolean(),
+  followUpCountsPersonalEmails: z.boolean(),
+  followUpCountsConnectedInboundCalls: z.boolean(),
+  followUpCountsManualConversations: z.boolean(),
+
+  // --- Engagement ---
+  engagementWindowDays: z.number().int().min(1),
+  /** Minimum duration for a connected call to count as engagement. */
+  engagementMinCallSeconds: z.number().int().min(0),
+
+  // --- Talk before quote ---
+  /** A connected call must be LONGER than this to count as a real conversation. */
+  talkBeforeQuoteMinSeconds: z.number().int().min(0),
+
+  // --- Calls ---
+  /** "Connected calls over N seconds" benchmark threshold. */
+  meaningfulCallSeconds: z.number().int().min(0),
+
+  // --- Status colors ---
+  /** Within this % of target (on the wrong side) shows amber instead of red. */
+  amberBandPercent: z.number().min(0).max(100),
+
+  // --- Baselines ---
+  baselineDays: z.number().int().min(7),
+  suggestedImprovementPercent: z.number().min(0).max(100),
+
+  // --- Leaderboard ---
+  minSampleSize: z.number().int().min(1),
+  /** Minimum unique deals before an average deal size is ranked or judged. */
+  minDealsForAverage: z.number().int().min(1),
+  /** Leaderboards sales representatives are allowed to see. */
+  repVisibleLeaderboards: z.array(z.string()),
+
+  // --- Action Center ---
+  actionLeadLookbackDays: z.number().int().min(1),
+  actionQuoteLookbackDays: z.number().int().min(1),
+  highValueQuoteAmount: z.number().min(0),
+  staleActivityDays: z.number().int().min(1),
+  missedCallLookbackDays: z.number().int().min(1),
+  /** Lead statuses that mean "no longer being worked" (never flagged as uncontacted). */
+  actionIgnoreLeadStatuses: z.array(z.string()),
+
+  /** Keys of rules management has explicitly reviewed and confirmed. */
+  confirmedRules: z.array(z.string()),
+});
+
+export type BusinessRules = z.infer<typeof businessRulesSchema>;
+
+export const DEFAULT_BUSINESS_RULES: BusinessRules = {
+  timezone: "America/New_York",
+  workDays: [1, 2, 3, 4, 5],
+  dayStart: "08:00",
+  dayEnd: "17:00",
+  holidays: [
+    "2026-01-01", "2026-05-25", "2026-07-03", "2026-09-07", "2026-11-26", "2026-11-27", "2026-12-25",
+    "2027-01-01", "2027-05-31", "2027-07-05", "2027-09-06", "2027-11-25", "2027-11-26", "2027-12-24",
+  ],
+  callDataAvailableFrom: "2026-09-16",
+  customerActivityByAnyUser: true,
+  weekStartsOn: 1,
+  quoteCohortMaturityDays: 90,
+  quoteAmountBasis: "latest_revision",
+  followUpMilestones: [
+    { key: "day2", label: "Within 2 business days", basis: "business_days", startOffset: 0, endOffset: 2 },
+    { key: "day7", label: "Around day 7", basis: "calendar_days", startOffset: 5, endOffset: 9 },
+    { key: "day14", label: "Around day 14", basis: "calendar_days", startOffset: 12, endOffset: 16 },
+  ],
+  followUpCountsOutboundCalls: true,
+  followUpCountsPersonalEmails: true,
+  followUpCountsConnectedInboundCalls: false,
+  followUpCountsManualConversations: true,
+  engagementWindowDays: 14,
+  engagementMinCallSeconds: 0,
+  talkBeforeQuoteMinSeconds: 60,
+  meaningfulCallSeconds: 60,
+  amberBandPercent: 10,
+  baselineDays: 90,
+  suggestedImprovementPercent: 10,
+  minSampleSize: 10,
+  minDealsForAverage: 3,
+  repVisibleLeaderboards: ["dollars_sold", "outbound_calls", "connected_calls", "talk_time"],
+  actionLeadLookbackDays: 30,
+  actionQuoteLookbackDays: 60,
+  highValueQuoteAmount: 50000,
+  staleActivityDays: 7,
+  missedCallLookbackDays: 7,
+  actionIgnoreLeadStatuses: ["Unqualified", "Closed - Not Converted", "Disqualified", "Junk", "Duplicate"],
+  confirmedRules: [],
+};
+
+/**
+ * Rule groups and where each default came from. Shown on the settings page
+ * so nobody mistakes a developer default for a management decision.
+ */
+export const RULE_GROUPS: {
+  key: string;
+  label: string;
+  fields: (keyof BusinessRules)[];
+  origin: "specification" | "developer_default";
+  note: string;
+}[] = [
+  {
+    key: "calendar",
+    label: "Business hours, holidays and timezone",
+    fields: ["timezone", "workDays", "dayStart", "dayEnd", "holidays", "weekStartsOn"],
+    origin: "developer_default",
+    note: "Timezone America/New_York is from the specification. Mon–Fri 8:00–17:00 and the US holiday list are developer defaults.",
+  },
+  {
+    key: "call_coverage",
+    label: "Call data start date",
+    fields: ["callDataAvailableFrom"],
+    origin: "specification",
+    note: "RingCentral history begins September 16, 2026 (specification).",
+  },
+  {
+    key: "attribution",
+    label: "Who gets credit for customer contact",
+    fields: ["customerActivityByAnyUser"],
+    origin: "developer_default",
+    note: "Default: a call or email by any user counts as contact on a lead or quote; the lead or quote stays attributed to its current Salesforce owner. Confirm, and confirm how reassigned records should be credited.",
+  },
+  {
+    key: "win_rate",
+    label: "Quote cohorts",
+    fields: ["quoteCohortMaturityDays", "quoteAmountBasis"],
+    origin: "developer_default",
+    note: "90-day maturity and 'latest revision' amount are developer defaults. Review the typical time from quote to close before confirming.",
+  },
+  {
+    key: "follow_up",
+    label: "Follow-up windows and qualifying activity",
+    fields: [
+      "followUpMilestones",
+      "followUpCountsOutboundCalls",
+      "followUpCountsPersonalEmails",
+      "followUpCountsConnectedInboundCalls",
+      "followUpCountsManualConversations",
+    ],
+    origin: "developer_default",
+    note: "The specification says 'within two business days', 'around day 7' and 'around day 14'. The exact windows (days 5–9 and 12–16) and which activities qualify are developer defaults.",
+  },
+  {
+    key: "engagement",
+    label: "Engagement window",
+    fields: ["engagementWindowDays", "engagementMinCallSeconds"],
+    origin: "developer_default",
+    note: "14 days is from the specification. Counting any connected call (no minimum duration) is a developer default.",
+  },
+  {
+    key: "talk_before_quote",
+    label: "Talk-before-quote call length",
+    fields: ["talkBeforeQuoteMinSeconds", "meaningfulCallSeconds"],
+    origin: "specification",
+    note: "Calls longer than 60 seconds (specification).",
+  },
+  {
+    key: "status",
+    label: "Status colors, baselines and sample sizes",
+    fields: ["amberBandPercent", "baselineDays", "suggestedImprovementPercent", "minSampleSize", "minDealsForAverage"],
+    origin: "developer_default",
+    note: "90-day baseline is from the specification. Amber band (10%), suggested improvement (+10%), minimum sample size (10) and minimum deals for an average (3) are developer defaults.",
+  },
+  {
+    key: "leaderboard_visibility",
+    label: "Leaderboards visible to representatives",
+    fields: ["repVisibleLeaderboards"],
+    origin: "developer_default",
+    note: "Reps can see the volume leaderboards by default. Management decides which others are 'approved'.",
+  },
+  {
+    key: "action_center",
+    label: "Action Center thresholds",
+    fields: [
+      "actionLeadLookbackDays",
+      "actionQuoteLookbackDays",
+      "highValueQuoteAmount",
+      "staleActivityDays",
+      "missedCallLookbackDays",
+      "actionIgnoreLeadStatuses",
+    ],
+    origin: "developer_default",
+    note: "High-value threshold ($50,000), stale after 7 days, look-back windows and the list of lead statuses to ignore are developer defaults. The status list must match your Salesforce picklist values.",
+  },
+];

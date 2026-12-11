@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+/*
+ * Horizon Structures design tokens.
+ * Brand accent (rust) matches the existing Horizon shipping calculator.
+ * To change brand colors, edit the --color-brand-* values only.
+ * Status colors are reserved for performance state and always appear with
+ * an icon and a label, never color alone.
+ */
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --color-page: #f5f6f8;
+  --color-surface: #ffffff;
+  --color-ink: #152033;
+  --color-ink-2: #4f596b;
+  --color-ink-3: #7c8596;
+  --color-line: #e3e6eb;
+  --color-line-strong: #c9ced6;
+  --color-hover: #f0f2f5;
+
+  --color-navy: #152033;
+  --color-navy-2: #1f2d45;
+  --color-navy-3: #2c3d5c;
+
+  --color-brand: #bf5730;
+  --color-brand-ink: #9c4423;
+  --color-brand-wash: #f8ece6;
+
+  --color-good: #0aac23;
+  --color-good-ink: #006c10;
+  --color-good-wash: #e7f6ea;
+  --color-warn: #fbb315;
+  --color-warn-ink: #7a5000;
+  --color-warn-wash: #fff6e0;
+  --color-bad: #dc3c3d;
+  --color-bad-ink: #a82626;
+  --color-bad-wash: #fdecec;
+  --color-none: #9aa2ae;
+  --color-none-ink: #5d6573;
+  --color-none-wash: #f0f1f3;
+
+  /* Chart roles (validated reference palette, slot order fixed) */
+  --color-series-1: #257de0;
+  --color-series-2: #f47230;
+  --color-series-3: #00b894;
+  --color-grid: #e7e7e7;
+  --color-axis: #c2c2c2;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    background: var(--color-page);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+  }
+  .print-full {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+  }
+  @page {
+    margin: 12mm;
+  }
+}

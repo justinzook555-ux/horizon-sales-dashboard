@@ -1,0 +1,591 @@
+import "server-only";
+import { KPI_LABELS, KPI_ORDER, type KpiKey } from "@/lib/config/metrics";
+import { canCompareReps, canViewRep, visibleRepIds, type Viewer } from "@/lib/auth/permissions";
+import { salesforceRecordUrl } from "@/lib/env";
+import { NA, dateOnly, dateTime, hours, minutes, money, num, num1, pct, seconds } from "@/lib/format";
+import { computeCalls } from "@/lib/metrics/calls";
+import { cohortRange } from "@/lib/metrics/cohort";
+import type { Scope } from "@/lib/metrics/common";
+import { computeEngagement } from "@/lib/metrics/engagement";
+import { computeFollowUp } from "@/lib/metrics/follow-up";
+import { buildKpiCard, type KpiCardData } from "@/lib/metrics/kpis";
+import { computeSales } from "@/lib/metrics/sales";
+import { computeSpeedToContact, type ContactStatus } from "@/lib/metrics/speed-to-contact";
+import { computeTalkBeforeQuote } from "@/lib/metrics/talk-before-quote";
+import { computeWinRate } from "@/lib/metrics/win-rate";
+import { trendBuckets, type DateRange } from "@/lib/time/ranges";
+import { dateKeyInTz } from "@/lib/time/calendar";
+import type { PageFrame } from "./dashboard";
+import { parseFilterState, resolveFilters, type SearchParams } from "./filters";
+import { loadWorld, type World } from "./world";
+
+/**
+ * Drill-down for one KPI: how it is defined, the per-rep breakdown, a
+ * longer trend, and the underlying records (with Salesforce links).
+ * Values are formatted here so the page stays a plain renderer.
+ */
+
+export interface Cell {
+  text: string;
+  href?: string | null;
+  muted?: boolean;
+  tone?: "good" | "bad" | "warn" | null;
+}
+
+export interface SimpleTable {
+  columns: { key: string; label: string; numeric?: boolean }[];
+  rows: { id: string; cells: Record<string, Cell> }[];
+  total?: { cells: Record<string, Cell> } | null;
+}
+
+export interface MetricDetail {
+  frame: PageFrame;
+  key: KpiKey;
+  card: KpiCardData;
+  definition: string[];
+  breakdown: SimpleTable;
+  breakdownNote: string | null;
+  trend: { label: string; value: number | null }[];
+  trendTitle: string;
+  records: SimpleTable | null;
+  recordsTitle: string;
+  recordsNote: string | null;
+  recordCount: number;
+  recordsTruncated: boolean;
+  canCompare: boolean;
+}
+
+const MAX_RECORDS = 300;
+
+export function isKpiKey(v: string): v is KpiKey {
+  return (KPI_ORDER as string[]).includes(v);
+}
+
+const c = (text: string, extra: Partial<Cell> = {}): Cell => ({ text, muted: text === NA || text === "—", ...extra });
+
+function frameOf(w: World, viewer: Viewer, filters: PageFrame["filters"]): PageFrame {
+  return {
+    viewer,
+    filters,
+    isDemo: w.isDemo,
+    sync: w.sync,
+    reps: w.ctx.reps.filter((r) => canViewRep(viewer, r.id)).map((r) => ({ id: r.id, name: r.name, productLines: r.productLines })),
+    salesSource: w.ctx.dataset.salesSource,
+    asOf: w.asOf,
+    timezone: w.rules.timezone,
+    callDataFrom: w.rules.callDataAvailableFrom,
+  };
+}
+
+function definitionFor(key: KpiKey, w: World): string[] {
+  const r = w.rules;
+  switch (key) {
+    case "win_rate":
+      return [
+        "Won quoted opportunities ÷ quoted opportunities, counted by the date of each opportunity's first quote (its cohort).",
+        "Revisions of a quote on the same opportunity count once. The dollar rate uses each opportunity's latest quote amount.",
+        `Quotes are judged once they are ${r.quoteCohortMaturityDays} days old; newer quotes are shown separately as "too recent to judge" so they don't drag the rate down.`,
+      ];
+    case "speed_to_contact":
+      return [
+        "Time from lead creation to the first outbound call (any result) or personal outbound email, in business hours.",
+        `Business hours: ${r.dayStart}–${r.dayEnd} (${r.timezone.replace("_", " ")}), ${weekdays(r.workDays)}, excluding company holidays. A lead that arrives after hours is due by the end of the next business day.`,
+        "Automated emails and administrative activity never count as contact.",
+      ];
+    case "follow_up":
+      return [
+        `Each quote has ${r.followUpMilestones.length} follow-up windows: ${r.followUpMilestones.map((m) => `${m.label.toLowerCase()} (${m.basis === "business_days" ? "business" : "calendar"} days ${m.startOffset}–${m.endOffset})`).join(", ")}.`,
+        "One activity can only satisfy one milestone. Windows that came due after the quote was already won or lost are not counted.",
+        "A quote counts as compliant only when every applicable milestone was met. Windows still open are left out until they close.",
+      ];
+    case "engagement":
+      return [
+        `A quote is engaged if, within ${r.engagementWindowDays} days of being sent, there was a connected call or a customer email reply.`,
+        "Unanswered calls, voicemails and automated emails don't count. Quotes are judged once their window has closed.",
+        "The historical benchmark counted any logged call; that call-only measure is shown alongside for comparison.",
+      ];
+    case "talk_before_quote":
+      return [
+        `A quote counts if there was a connected call longer than ${r.talkBeforeQuoteMinSeconds} seconds, or a verified manual conversation, before the first quote was sent.`,
+        "Conversations are matched to the opportunity, its originating lead, contact or account.",
+      ];
+    case "sales":
+      return [
+        "Total sold dollars in the date range, and average deal size = total dollars ÷ unique deals.",
+        "Deposits, installments and final invoices for the same order are combined into one deal, dated by its first payment.",
+        "Source: QuickBooks once connected and verified; until then, Salesforce closed-won opportunities (labelled provisional).",
+      ];
+    case "calls":
+      return [
+        "RingCentral calls logged in Salesforce, de-duplicated. Per-week figures are per rep per five-day work week, using business days with call data.",
+        `Talk time is the total length of connected calls. "Connected over ${r.meaningfulCallSeconds}s" counts outbound connected calls longer than that.`,
+        `Call data exists from ${dateOnly(`${r.callDataAvailableFrom}T12:00:00Z`, r.timezone)}. Earlier periods show N/A, never zero.`,
+      ];
+  }
+}
+
+const MONTH_START = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/;
+/** "Quotes sent Nov 14…" → "quotes sent Nov 14…"; month names keep their capital. */
+function lowerFirst(label: string): string {
+  return MONTH_START.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+function weekdays(days: number[]): string {
+  const sorted = [...days].sort((a, b) => a - b);
+  const contiguous = sorted.every((d, i) => i === 0 || d === sorted[i - 1] + 1);
+  if (contiguous && sorted.length > 2) return `${DAY_NAMES[sorted[0] - 1]} to ${DAY_NAMES[sorted[sorted.length - 1] - 1]}`;
+  return sorted.map((d) => DAY_NAMES[d - 1]).join(", ");
+}
+
+const CONTACT_LABEL: Record<ContactStatus, { text: string; tone: Cell["tone"] }> = {
+  same_day: { text: "Same day", tone: "good" },
+  next_day: { text: "Next business day", tone: "warn" },
+  late: { text: "Later", tone: "bad" },
+  pending: { text: "Not yet due", tone: null },
+  overdue: { text: "Overdue, not contacted", tone: "bad" },
+};
+
+export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchParams): Promise<MetricDetail> {
+  const w = await loadWorld();
+  const filters = resolveFilters(parseFilterState(sp), w.rules, w.asOf);
+  const compare = canCompareReps(viewer);
+  const tz = w.rules.timezone;
+
+  // Which reps' figures this viewer may see individually.
+  const allIds = w.ctx.reps.map((r) => r.id);
+  const repFilter = filters.repId && w.ctx.repById.has(filters.repId) && canViewRep(viewer, filters.repId) ? filters.repId : null;
+  filters.repId = repFilter;
+  const scope: Scope = { repIds: repFilter ? [repFilter] : allIds, productLine: filters.productLine };
+  const card = buildKpiCard(key, w.ctx, w.targets, scope, { repId: repFilter }, filters.range, filters.previous);
+
+  const breakdownReps = w.ctx.reps.filter(
+    (r) => (compare || r.id === viewer.repId) && (!filters.productLine || r.productLines.includes(filters.productLine)),
+  );
+  const recordRepIds = visibleRepIds(viewer, scope.repIds);
+  const recordScope: Scope = { repIds: recordRepIds, productLine: filters.productLine };
+  const repName = (id: string) => w.ctx.repById.get(id)?.name ?? id;
+  const oppUrl = (id: string) => salesforceRecordUrl("Opportunity", id);
+  const leadUrl = (id: string) => salesforceRecordUrl("Lead", id);
+
+  const months = trendBuckets({ ...filters.range, preset: "this_month", endKey: dateKeyInTz(w.asOf, tz) }, 12, w.rules.weekStartsOn);
+  const teamScope: Scope = { repIds: allIds, productLine: filters.productLine };
+
+  let breakdown: SimpleTable;
+  let breakdownNote: string | null = card.cohortLabel ? `Judged on ${lowerFirst(card.cohortLabel)}; quotes from the selected dates are too recent.` : null;
+  let trend: MetricDetail["trend"];
+  let trendTitle = "Last 12 months";
+  let records: SimpleTable | null = null;
+  let recordsTitle = "Records";
+  let recordsNote: string | null = null;
+  let recordCount = 0;
+
+  const per = <T,>(fn: (s: Scope) => T) => ({
+    reps: breakdownReps.map((r) => ({ rep: r, v: fn({ repIds: [r.id], productLine: filters.productLine }) })),
+    team: fn(scope),
+  });
+
+  switch (key) {
+    case "win_rate": {
+      const range: DateRange = cohortRange(w.ctx, filters.range, "win_rate").range;
+      const p = per((s) => computeWinRate(w.ctx, s, range));
+      const row = (v: ReturnType<typeof computeWinRate>) => ({
+        rate: c(pct(v.countRate.value)),
+        dollars: c(pct(v.dollarRate.value)),
+        quoted: c(num(v.mature.quoted)),
+        won: c(num(v.mature.won)),
+        lost: c(num(v.mature.lost)),
+        open: c(num(v.mature.open)),
+        recent: c(`${num(v.immature.quoted)}${v.immature.quoted ? ` (${num(v.immature.won)} won)` : ""}`),
+      });
+      breakdown = {
+        columns: [
+          { key: "rate", label: "Win rate (count)", numeric: true },
+          { key: "dollars", label: "Win rate ($)", numeric: true },
+          { key: "quoted", label: "Mature quotes", numeric: true },
+          { key: "won", label: "Won", numeric: true },
+          { key: "lost", label: "Lost", numeric: true },
+          { key: "open", label: "Still open", numeric: true },
+          { key: "recent", label: "Too recent to judge", numeric: true },
+        ],
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
+      };
+      const cutoff = w.asOf.getTime() - w.rules.quoteCohortMaturityDays * 86_400_000;
+      trend = months.map((b) => ({ label: b.label, value: b.end.getTime() <= cutoff ? computeWinRate(w.ctx, teamOr(scope, teamScope), b).countRate.value : null }));
+      trendTitle = "Win rate by month quoted (only months old enough to judge)";
+      const rr = computeWinRate(w.ctx, recordScope, range).rows;
+      recordCount = rr.length;
+      recordsTitle = `Quoted opportunities (${range.label.startsWith("Quotes sent") ? lowerFirst(range.label) : `first quoted ${lowerFirst(range.label)}`})`;
+      records = {
+        columns: [
+          { key: "name", label: "Opportunity" },
+          { key: "rep", label: "Rep" },
+          { key: "pl", label: "Product line" },
+          { key: "sent", label: "First quote" },
+          { key: "amount", label: "Amount", numeric: true },
+          { key: "rev", label: "Revisions", numeric: true },
+          { key: "outcome", label: "Outcome" },
+          { key: "closed", label: "Closed" },
+        ],
+        rows: rr.slice(0, MAX_RECORDS).map((x) => ({
+          id: x.opportunityId,
+          cells: {
+            name: c(x.name, { href: oppUrl(x.opportunityId) }),
+            rep: c(repName(x.ownerId)),
+            pl: c(x.productLine ?? "—"),
+            sent: c(dateOnly(x.firstQuoteAt, tz)),
+            amount: c(money(x.amount)),
+            rev: c(num(x.revisions)),
+            outcome: c(x.outcome === "won" ? "Won" : x.outcome === "lost" ? "Lost" : x.mature ? "Open" : "Open (too recent)", {
+              tone: x.outcome === "won" ? "good" : x.outcome === "lost" ? "bad" : null,
+            }),
+            closed: c(x.closedAt ? dateOnly(x.closedAt, tz) : "—"),
+          },
+        })),
+      };
+      break;
+    }
+
+    case "speed_to_contact": {
+      const p = per((s) => computeSpeedToContact(w.ctx, s, filters.range));
+      const row = (v: ReturnType<typeof computeSpeedToContact>) => ({
+        rate: c(pct(v.sameDayRate.value)),
+        median: c(hours(v.medianHours)),
+        avg: c(hours(v.avgHours)),
+        leads: c(num(v.leads)),
+        sameDay: c(num(v.sameDay)),
+        nextDay: c(num(v.nextDay)),
+        late: c(num(v.late)),
+        overdue: c(num(v.overdue), { tone: v.overdue ? "bad" : null }),
+        pending: c(num(v.pending)),
+      });
+      breakdown = {
+        columns: [
+          { key: "rate", label: "Same-day rate", numeric: true },
+          { key: "median", label: "Median", numeric: true },
+          { key: "avg", label: "Average", numeric: true },
+          { key: "leads", label: "Leads", numeric: true },
+          { key: "sameDay", label: "Same day", numeric: true },
+          { key: "nextDay", label: "Next day", numeric: true },
+          { key: "late", label: "Later", numeric: true },
+          { key: "overdue", label: "Overdue", numeric: true },
+          { key: "pending", label: "Not yet due", numeric: true },
+        ],
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
+      };
+      if (p.team.excludedBeforeCoverage) breakdownNote = `${num(p.team.excludedBeforeCoverage)} leads created before call data existed are left out.`;
+      trend = months.map((b) => ({ label: b.label, value: computeSpeedToContact(w.ctx, teamOr(scope, teamScope), b).sameDayRate.value }));
+      trendTitle = "Same-day contact rate by month";
+      const rr = computeSpeedToContact(w.ctx, recordScope, filters.range).rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      recordCount = rr.length;
+      recordsTitle = "Leads created in this range";
+      records = {
+        columns: [
+          { key: "name", label: "Lead" },
+          { key: "rep", label: "Rep" },
+          { key: "pl", label: "Product line" },
+          { key: "created", label: "Created" },
+          { key: "first", label: "First contact" },
+          { key: "hrs", label: "Business hours", numeric: true },
+          { key: "status", label: "Result" },
+        ],
+        rows: rr.slice(0, MAX_RECORDS).map((x) => ({
+          id: x.leadId,
+          cells: {
+            name: c(x.name, { href: leadUrl(x.leadId) }),
+            rep: c(repName(x.ownerId)),
+            pl: c(x.productLine ?? "—"),
+            created: c(dateTime(x.createdAt, tz)),
+            first: c(x.firstContactAt ? dateTime(x.firstContactAt, tz) : "—"),
+            hrs: c(x.businessHours === null ? "—" : num1(x.businessHours)),
+            status: c(CONTACT_LABEL[x.status].text, { tone: CONTACT_LABEL[x.status].tone }),
+          },
+        })),
+      };
+      break;
+    }
+
+    case "follow_up": {
+      const range = cohortRange(w.ctx, filters.range, "follow_up").range;
+      const p = per((s) => computeFollowUp(w.ctx, s, range));
+      const ms = w.rules.followUpMilestones;
+      const row = (v: ReturnType<typeof computeFollowUp>) => ({
+        all: c(pct(v.allMilestones.value)),
+        ...Object.fromEntries(v.milestones.map((m) => [m.key, c(`${pct(m.rate.value, 0)}`)])),
+        open: c(num(v.milestones.reduce((a, m) => a + m.inProgress, 0))),
+        legacy: c(pct(v.legacyCallWithin14.value)),
+        quotes: c(num(v.quotes)),
+      });
+      breakdown = {
+        columns: [
+          { key: "all", label: "All milestones", numeric: true },
+          ...ms.map((m) => ({ key: m.key, label: m.label, numeric: true })),
+          { key: "open", label: "Windows still open", numeric: true },
+          { key: "legacy", label: "Call within 14 days (historical measure)", numeric: true },
+          { key: "quotes", label: "Quotes", numeric: true },
+        ],
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
+      };
+      trend = months.map((b) => ({ label: b.label, value: computeFollowUp(w.ctx, teamOr(scope, teamScope), b).allMilestones.value }));
+      trendTitle = "Quotes meeting every milestone, by month quoted";
+      const rr = computeFollowUp(w.ctx, recordScope, range).rows.sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
+      recordCount = rr.length;
+      recordsTitle = range.label.startsWith("Quotes sent") ? range.label : `Quotes sent ${lowerFirst(range.label)}`;
+      const st = (s: string): Cell =>
+        s === "completed" ? c("Done", { tone: "good" }) : s === "missed" ? c("Missed", { tone: "bad" }) : s === "in_progress" ? c("Open") : c("N/A");
+      records = {
+        columns: [
+          { key: "name", label: "Opportunity" },
+          { key: "rep", label: "Rep" },
+          { key: "sent", label: "Quote sent" },
+          { key: "amount", label: "Amount", numeric: true },
+          ...ms.map((m) => ({ key: m.key, label: m.label })),
+        ],
+        rows: rr.slice(0, MAX_RECORDS).map((x) => ({
+          id: x.opportunityId,
+          cells: {
+            name: c(x.name, { href: oppUrl(x.opportunityId) }),
+            rep: c(repName(x.ownerId)),
+            sent: c(dateOnly(x.firstQuoteAt, tz)),
+            amount: c(money(x.amount)),
+            ...Object.fromEntries(x.milestones.map((m) => [m.key, st(m.status)])),
+          },
+        })),
+      };
+      break;
+    }
+
+    case "engagement": {
+      const range = cohortRange(w.ctx, filters.range, "engagement").range;
+      const p = per((s) => computeEngagement(w.ctx, s, range));
+      const row = (v: ReturnType<typeof computeEngagement>) => ({
+        rate: c(pct(v.rate.value)),
+        engaged: c(num(v.engaged)),
+        unengaged: c(num(v.unengaged)),
+        call: c(num(v.withConnectedConversation)),
+        email: c(num(v.withEmailReply)),
+        open: c(num(v.inProgress)),
+        legacy: c(pct(v.legacyCallWithin14.value)),
+      });
+      breakdown = {
+        columns: [
+          { key: "rate", label: "Engagement rate", numeric: true },
+          { key: "engaged", label: "Engaged", numeric: true },
+          { key: "unengaged", label: "Not engaged", numeric: true },
+          { key: "call", label: "Connected call", numeric: true },
+          { key: "email", label: "Email reply", numeric: true },
+          { key: "open", label: "Window still open", numeric: true },
+          { key: "legacy", label: "Any call (historical measure)", numeric: true },
+        ],
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
+      };
+      trend = months.map((b) => ({ label: b.label, value: computeEngagement(w.ctx, teamOr(scope, teamScope), b).rate.value }));
+      trendTitle = "Engagement rate by month quoted";
+      const rr = computeEngagement(w.ctx, recordScope, range).rows.sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
+      recordCount = rr.length;
+      recordsTitle = "Quotes and their engagement";
+      const typeLabel: Record<string, string> = { connected_call: "Connected call", email_reply: "Email reply", conversation: "Conversation" };
+      records = {
+        columns: [
+          { key: "name", label: "Opportunity" },
+          { key: "rep", label: "Rep" },
+          { key: "sent", label: "Quote sent" },
+          { key: "amount", label: "Amount", numeric: true },
+          { key: "engaged", label: "Engaged" },
+          { key: "how", label: "How" },
+        ],
+        rows: rr.slice(0, MAX_RECORDS).map((x) => ({
+          id: x.opportunityId,
+          cells: {
+            name: c(x.name, { href: oppUrl(x.opportunityId) }),
+            rep: c(repName(x.ownerId)),
+            sent: c(dateOnly(x.firstQuoteAt, tz)),
+            amount: c(money(x.amount)),
+            engaged: x.engaged ? c("Yes", { tone: "good" }) : x.windowClosed ? c("No", { tone: "bad" }) : c("Window open"),
+            how: c(x.types.map((t) => typeLabel[t] ?? t).join(", ") || "—"),
+          },
+        })),
+      };
+      break;
+    }
+
+    case "talk_before_quote": {
+      const p = per((s) => computeTalkBeforeQuote(w.ctx, s, filters.range));
+      const row = (v: ReturnType<typeof computeTalkBeforeQuote>) => ({
+        rate: c(pct(v.rate.value)),
+        yes: c(num(v.withConversation)),
+        no: c(num(v.withoutConversation)),
+        quotes: c(num(v.quotes)),
+      });
+      breakdown = {
+        columns: [
+          { key: "rate", label: "Talk-before-quote rate", numeric: true },
+          { key: "yes", label: "With conversation", numeric: true },
+          { key: "no", label: "Without", numeric: true },
+          { key: "quotes", label: "Quotes", numeric: true },
+        ],
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
+      };
+      if (p.team.excludedBeforeCoverage) breakdownNote = `${num(p.team.excludedBeforeCoverage)} quotes whose lead began before call data existed are left out.`;
+      trend = months.map((b) => ({ label: b.label, value: computeTalkBeforeQuote(w.ctx, teamOr(scope, teamScope), b).rate.value }));
+      trendTitle = "Talk-before-quote rate by month quoted";
+      const rr = computeTalkBeforeQuote(w.ctx, recordScope, filters.range).rows.sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
+      recordCount = rr.length;
+      recordsTitle = "Quotes sent in this range";
+      records = {
+        columns: [
+          { key: "name", label: "Opportunity" },
+          { key: "rep", label: "Rep" },
+          { key: "sent", label: "Quote sent" },
+          { key: "amount", label: "Amount", numeric: true },
+          { key: "talked", label: "Conversation first" },
+          { key: "when", label: "Conversation" },
+        ],
+        rows: rr.slice(0, MAX_RECORDS).map((x) => ({
+          id: x.opportunityId,
+          cells: {
+            name: c(x.name, { href: oppUrl(x.opportunityId) }),
+            rep: c(repName(x.ownerId)),
+            sent: c(dateOnly(x.firstQuoteAt, tz)),
+            amount: c(money(x.amount)),
+            talked: x.talked ? c("Yes", { tone: "good" }) : c("No", { tone: "bad" }),
+            when: c(x.conversationAt ? dateTime(x.conversationAt, tz) : "—"),
+          },
+        })),
+      };
+      break;
+    }
+
+    case "sales": {
+      const p = per((s) => computeSales(w.ctx, s, filters.range));
+      const row = (v: ReturnType<typeof computeSales>) => ({ dollars: c(money(v.dollars)), deals: c(num(v.deals)), avg: c(money(v.avgDealSize)) });
+      breakdown = {
+        columns: [
+          { key: "dollars", label: "Dollars sold", numeric: true },
+          { key: "deals", label: "Deals", numeric: true },
+          { key: "avg", label: "Average deal", numeric: true },
+        ],
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
+      };
+      if (w.ctx.dataset.salesSource === "salesforce_provisional") breakdownNote = "Provisional: Salesforce closed-won opportunities until QuickBooks is connected.";
+      trend = months.map((b) => ({ label: b.label, value: computeSales(w.ctx, teamOr(scope, teamScope), b).dollars }));
+      trendTitle = "Dollars sold by month";
+      const rr = computeSales(w.ctx, recordScope, filters.range).rows;
+      recordCount = rr.length;
+      recordsTitle = "Deals sold in this range";
+      recordsNote = "Payments for the same order (deposit, installments, final invoice) appear as one deal.";
+      records = {
+        columns: [
+          { key: "date", label: "Date" },
+          { key: "customer", label: "Customer" },
+          { key: "rep", label: "Rep" },
+          { key: "pl", label: "Product line" },
+          { key: "amount", label: "Amount", numeric: true },
+          { key: "tx", label: "Payments", numeric: true },
+        ],
+        rows: rr.slice(0, MAX_RECORDS).map((x) => ({
+          id: x.key,
+          cells: {
+            date: c(dateOnly(x.date, tz)),
+            customer: c(x.customerName ?? "—", { href: x.opportunityId ? oppUrl(x.opportunityId) : null }),
+            rep: c(repName(x.repId)),
+            pl: c(x.productLine ?? "—"),
+            amount: c(money(x.amount)),
+            tx: c(num(x.transactionCount)),
+          },
+        })),
+      };
+      break;
+    }
+
+    case "calls": {
+      const p = per((s) => computeCalls(w.ctx, s, filters.range));
+      const row = (v: ReturnType<typeof computeCalls>) => {
+        const na = v.coverage.unavailable;
+        const f = (x: number | null, fmt: (n: number) => string) => c(na || x === null ? NA : fmt(x));
+        const unmapped = v.resultMappingMissing;
+        return {
+          outWk: f(v.perWeek.outbound, num1),
+          meaningful: f(unmapped ? null : v.perWeek.meaningfulOutbound, num1),
+          inWk: f(v.perWeek.inbound, num1),
+          talkWk: f(unmapped ? null : v.perWeek.talkMinutes, minutes),
+          out: f(v.outbound, num),
+          inb: f(v.inbound, num),
+          missed: c(na || unmapped ? NA : pct(v.inboundMissedRate.value)),
+          avg: c(na ? NA : seconds(v.avgCallSeconds)),
+        };
+      };
+      breakdown = {
+        columns: [
+          { key: "outWk", label: "Outbound / week", numeric: true },
+          { key: "meaningful", label: `Connected >${w.rules.meaningfulCallSeconds}s / week`, numeric: true },
+          { key: "inWk", label: "Inbound / week", numeric: true },
+          { key: "talkWk", label: "Talk time / week", numeric: true },
+          { key: "out", label: "Outbound total", numeric: true },
+          { key: "inb", label: "Inbound total", numeric: true },
+          { key: "missed", label: "Inbound missed or voicemail", numeric: true },
+          { key: "avg", label: "Avg call", numeric: true },
+        ],
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        total: { cells: { name: c(repFilter ? "Selected (per rep)" : "Team (per rep)"), ...row(p.team) } },
+      };
+      breakdownNote = p.team.coverage.note;
+      trend = months.map((b) => {
+        const r = computeCalls(w.ctx, teamOr(scope, teamScope), b);
+        return { label: b.label, value: r.coverage.unavailable ? null : r.perWeek.outbound };
+      });
+      trendTitle = "Outbound calls per rep per week, by month";
+      const daily = computeCalls(w.ctx, recordScope, filters.range).daily;
+      recordCount = daily.length;
+      recordsTitle = "By day";
+      records = {
+        columns: [
+          { key: "day", label: "Day" },
+          { key: "out", label: "Outbound", numeric: true },
+          { key: "in", label: "Inbound", numeric: true },
+          { key: "conn", label: "Connected", numeric: true },
+          { key: "talk", label: "Talk time", numeric: true },
+        ],
+        rows: [...daily].reverse().map((d) => ({
+          id: d.dateKey,
+          cells: { day: c(d.label), out: c(num(d.outbound)), in: c(num(d.inbound)), conn: c(num(d.connected)), talk: c(minutes(d.talkMinutes)) },
+        })),
+      };
+      break;
+    }
+  }
+
+  if (!compare) {
+    breakdownNote = [breakdownNote, "Your own figures are shown with the team total; other reps' individual figures are visible to management."].filter(Boolean).join(" ");
+  }
+
+  return {
+    frame: frameOf(w, viewer, filters),
+    key,
+    card,
+    definition: definitionFor(key, w),
+    breakdown,
+    breakdownNote,
+    trend,
+    trendTitle,
+    records,
+    recordsTitle: `${recordsTitle}${recordRepIds.length < scope.repIds.length ? " (your records)" : ""}`,
+    recordsNote,
+    recordCount,
+    recordsTruncated: recordCount > MAX_RECORDS,
+    canCompare: compare,
+  };
+}
+
+/** The trend follows the selected rep if there is one, otherwise the team. */
+function teamOr(scope: Scope, team: Scope): Scope {
+  return scope.repIds.length === 1 ? scope : team;
+}
+
+export { KPI_LABELS };

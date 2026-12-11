@@ -1,0 +1,195 @@
+# Setup: credentials and where to get them
+
+**Rule one:** credentials are typed only into Vercel's *Environment
+Variables* screen (and, for the one-time setup scripts, into a `.env.local`
+file on your own computer, which git ignores). Never paste a key, secret or
+password into chat, email, a ticket, a spreadsheet, or any file that is
+committed. If one leaks, rotate it (instructions per service below).
+
+`.env.example` lists every setting by name. Settings → Connections & data
+shows which ones are set, but never their values.
+
+The order below is the order to do things in. Menu names change from time
+to time at each provider; if a label differs slightly, look for the closest
+match.
+
+---
+
+## 1. Supabase (database, sign-in, history)
+
+**What you get:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+`SUPABASE_SERVICE_ROLE_KEY`.
+
+1. Go to https://supabase.com, sign in, and create a **new project** (choose
+   a US East region and a strong database password; store that password in
+   your company password manager, it is not needed by the app).
+2. Create the tables: open **SQL Editor**, and run each file in
+   `supabase/migrations/` **in order** (paste the file's contents, click
+   Run):
+   1. `20261211000001_core_schema.sql`
+   2. `20261211000002_row_level_security.sql`
+   3. `20261211000003_seed_reference.sql`
+3. **Project Settings → API** (or **API Keys**):
+   - *Project URL* → `NEXT_PUBLIC_SUPABASE_URL`
+   - *anon / publishable* key → `NEXT_PUBLIC_SUPABASE_ANON_KEY` (safe for
+     the browser; row-level security limits it)
+   - *service_role / secret* key → `SUPABASE_SERVICE_ROLE_KEY` (**secret**:
+     full database access, server only)
+4. **Authentication → Sign In / Providers**: keep **Email** on, and turn
+   **off** "Allow new users to sign up". Only people an administrator adds
+   can sign in.
+5. **Authentication → URL Configuration**: set *Site URL* to the dashboard
+   address (`APP_URL`, see Deployment) and add
+   `APP_URL/auth/callback` to *Redirect URLs*.
+6. **Authentication → Email Templates → Magic Link**: so the link works even
+   when opened on a different device than the one it was requested on,
+   change the link in the template to:
+   ```
+   {{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email
+   ```
+   (The default link also works, but only in the same browser.)
+7. **Recommended: Authentication → Emails → SMTP**: connect the company's
+   email service. Supabase's built-in sender is limited to a few emails per
+   hour.
+
+*Rotating:* Project Settings → API → regenerate the key, then update it in
+Vercel and redeploy.
+
+---
+
+## 2. App address and cron secret
+
+- `APP_URL`: the dashboard's web address, e.g.
+  `https://horizon-sales.vercel.app` or a company subdomain. No trailing slash.
+- `CRON_SECRET`: a long random value. Generate one on a Mac in Terminal:
+  ```bash
+  openssl rand -base64 32
+  ```
+  Copy the output straight into Vercel. Vercel sends it automatically to the
+  scheduled sync jobs; anyone without it is refused.
+- `DATA_MODE`: set to `live` only when Supabase is ready. Until then, leave
+  it unset and the site shows labelled demo data.
+
+---
+
+## 3. First administrator
+
+Once Supabase is set up, give yourself access (one time). On a computer with
+this project and Node.js:
+
+1. Copy `.env.example` to `.env.local` and fill in the three Supabase values
+   (this file never leaves your computer and is ignored by git).
+2. Run:
+   ```bash
+   npm run setup:admin -- you@horizonstructures.com "Your Name"
+   ```
+3. Open `APP_URL/login`, enter your email, and click the link you receive.
+
+Everyone else is then added in **Settings → Users** (no email is sent until
+they request a sign-in link). Reps must be linked to their Salesforce user.
+
+---
+
+## 4. Salesforce (and RingCentral)
+
+**What you get:** `SALESFORCE_LOGIN_URL`, `SALESFORCE_CLIENT_ID`,
+`SALESFORCE_CLIENT_SECRET`, `SALESFORCE_INSTANCE_URL`.
+
+RingCentral needs **no credentials of its own**: the dashboard reads the call
+logs that the *RingCentral for Salesforce* app writes as Salesforce Tasks.
+Confirm with your RingCentral administrator that automatic call logging is on
+for every rep (history in Salesforce starts September 16, 2026).
+
+Ask your Salesforce administrator to do the following. It gives the
+dashboard **read-only** access and needs a Salesforce edition with API access
+(Enterprise, Unlimited, Performance, or Professional with API add-on).
+
+1. **A read-only integration user.** Setup → Users → New User. A *Salesforce
+   Integration* user license (API only) is ideal. Give it a permission set
+   with **Read** (no Create/Edit/Delete) on: Lead, Opportunity, Quote (or
+   your quote object), Task, Event, EmailMessage, Account, Contact, User,
+   and "View All" on those objects so it can see every rep's records. Also
+   **API Enabled**.
+2. **An app for the connection.** Setup → **External Client App Manager**
+   (or App Manager → *New Connected App* on older orgs):
+   - Enable OAuth. Callback URL can be `https://login.salesforce.com/services/oauth2/callback` (not used).
+   - OAuth scope: **Manage user data via APIs (api)**.
+   - Enable **Client Credentials Flow**, and set the **Run As** user to the
+     integration user from step 1.
+   - Save. Then open the app's **Consumer Key and Secret** (Manage Consumer
+     Details; Salesforce asks you to verify your identity).
+3. Values:
+   - *Consumer Key* → `SALESFORCE_CLIENT_ID`
+   - *Consumer Secret* → `SALESFORCE_CLIENT_SECRET` (**secret**)
+   - Setup → **My Domain** → *Current My Domain URL*, e.g.
+     `https://horizonstructures.my.salesforce.com` → `SALESFORCE_LOGIN_URL`
+   - The address you see when using Salesforce in a browser, e.g.
+     `https://horizonstructures.lightning.force.com` →
+     `SALESFORCE_INSTANCE_URL` (only for "Open in Salesforce" links)
+4. **Verify the field mapping** (required before any data is imported):
+   1. In `.env.local` on your computer, add the three Salesforce values.
+   2. Run:
+      ```bash
+      npm run sf:inspect
+      ```
+      It writes `reports/salesforce-schema-<date>.md`: every relevant field,
+      picklist values, and how often each value is actually used (for
+      example which call results RingCentral writes). It changes nothing
+      in Salesforce. The report folder is git-ignored because it can contain
+      user names.
+   3. In **Settings → Connections & data → Salesforce field mapping**, go
+      through each section with the report (and your Salesforce admin),
+      correct any field names, list the real values, and tick **Verified**.
+      The four required sections are Leads, Opportunities, Quotes and Calls.
+      Particularly important, and not guessed by the dashboard:
+      - the product line fields on Lead and Opportunity,
+      - which object holds quotes and which field means "sent",
+      - the field and values RingCentral uses for call outcome (connected /
+        voicemail / missed),
+      - which email subjects or senders are automated,
+      - which task types are real in-person conversations.
+5. Add a rep on **Settings → Representatives** by picking their synced
+   Salesforce user (users sync even before the mapping is verified).
+
+*Rotating:* in the app's settings, generate a new consumer secret, update
+Vercel, redeploy.
+
+---
+
+## 5. QuickBooks Online (official sales)
+
+**What you get:** `QUICKBOOKS_CLIENT_ID`, `QUICKBOOKS_CLIENT_SECRET`,
+`QUICKBOOKS_REDIRECT_URI`, `QUICKBOOKS_ENVIRONMENT`, `TOKEN_ENCRYPTION_KEY`.
+
+1. Go to https://developer.intuit.com, sign in with the Intuit account that
+   administers Horizon's QuickBooks, and **create an app** for *QuickBooks
+   Online and Payments* with the **Accounting** scope only.
+2. In the app's **Keys & credentials** (Production): Intuit asks a short
+   compliance questionnaire before issuing production keys. Then:
+   - *Client ID* → `QUICKBOOKS_CLIENT_ID`
+   - *Client Secret* → `QUICKBOOKS_CLIENT_SECRET` (**secret**)
+   - Add the Redirect URI `APP_URL/api/quickbooks/callback`, and put the same
+     value in `QUICKBOOKS_REDIRECT_URI`.
+   - `QUICKBOOKS_ENVIRONMENT` = `production` (use `sandbox` only with a test
+     company and the Development keys).
+3. `TOKEN_ENCRYPTION_KEY`: generate with
+   ```bash
+   openssl rand -base64 32
+   ```
+   and paste into Vercel. It encrypts the stored QuickBooks tokens. If it is
+   ever changed, reconnect QuickBooks.
+4. Redeploy, then as an administrator open **Settings → Connections & data →
+   QuickBooks → Connect QuickBooks**, sign in to Intuit and approve.
+5. With the bookkeeper, fill in **How QuickBooks transactions become deals**:
+   where the sales rep is recorded (QuickBooks Online has no built-in rep
+   field on invoices; usually a custom field), how a deposit invoice and its
+   final invoice are tied together, and whether sales tax counts. Tick
+   **Verified**.
+6. After the next sync, match each QuickBooks rep value to a rep in the
+   table that appears, then click **Use QuickBooks for dollars sold**. Until
+   then, dollars sold come from Salesforce closed-won opportunities and are
+   labelled *provisional* everywhere.
+
+*Rotating:* regenerate the client secret in the Intuit app, update Vercel,
+redeploy. To cut access immediately: Settings → Disconnect (this also
+revokes the token at Intuit).

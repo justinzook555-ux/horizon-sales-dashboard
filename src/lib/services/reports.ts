@@ -1,0 +1,501 @@
+import "server-only";
+import { KPI_LABELS, KPI_ORDER, MEASURES, type KpiKey } from "@/lib/config/metrics";
+import { PRODUCT_LINES } from "@/lib/config/roster";
+import { ForbiddenError, canExport, canViewRep, type Viewer } from "@/lib/auth/permissions";
+import { dateTime, formatDelta, formatMeasure } from "@/lib/format";
+import { buildActionItems } from "@/lib/metrics/action-center";
+import { computeCalls } from "@/lib/metrics/calls";
+import { cohortRange, rangeForMetric } from "@/lib/metrics/cohort";
+import type { Scope } from "@/lib/metrics/common";
+import { computeFollowUp } from "@/lib/metrics/follow-up";
+import { buildKpiCards, computeKpiRaw, kpiValue, type KpiCardData } from "@/lib/metrics/kpis";
+import { LEADERBOARDS, computeLeaderboard, isLeaderboardKey } from "@/lib/metrics/leaderboard";
+import { computeSales } from "@/lib/metrics/sales";
+import { computeTeamTable, type TeamRow } from "@/lib/metrics/team-table";
+import { salesforceRecordUrl } from "@/lib/env";
+import { formatKeySpan, type RangePreset } from "@/lib/time/ranges";
+import { parseFilterState, resolveFilters, type Filters, type SearchParams } from "./filters";
+import { getMetricDetail, isKpiKey } from "./metric-detail";
+import { loadWorld, type World } from "./world";
+
+/**
+ * Every export (CSV and printable) is built from one Report definition so
+ * both always match. Each report opens with its date range, filters, data
+ * source and last sync, as required for anything shared outside the app.
+ */
+
+export type ColumnUnit = "text" | "percent" | "currency" | "count" | "decimal" | "hours" | "minutes" | "date" | "datetime";
+export type Value = string | number | Date | null;
+
+export interface ReportColumn {
+  label: string;
+  unit: ColumnUnit;
+}
+
+export interface ReportSection {
+  title: string;
+  note?: string | null;
+  columns: ReportColumn[];
+  rows: Value[][];
+}
+
+export interface Report {
+  key: string;
+  title: string;
+  filename: string;
+  meta: { label: string; value: string }[];
+  sections: ReportSection[];
+  isDemo: boolean;
+  timezone: string;
+}
+
+export const REPORT_CATALOG: { key: string; title: string; description: string; defaultRange: RangePreset; needsRep?: boolean }[] = [
+  { key: "weekly_team", title: "Weekly team report", description: "All seven KPIs against target, and every rep side by side, for a week.", defaultRange: "last_week" },
+  { key: "monthly_team", title: "Monthly team report", description: "The same summary for a month, with the previous month for comparison.", defaultRange: "last_month" },
+  { key: "individual_rep", title: "Individual rep report", description: "One rep's KPIs, comparisons and deals sold.", defaultRange: "last_month", needsRep: true },
+  { key: "product_line", title: "Product line report", description: "Each KPI by product line (Barns, Sheds, Kennels, Greenhouses, Coops).", defaultRange: "last_month" },
+  { key: "sales_activity", title: "Sales activity report", description: "Dollars sold, deals and call activity by rep, plus the list of deals.", defaultRange: "last_month" },
+  { key: "follow_up_compliance", title: "Follow-up compliance report", description: "Milestone compliance by rep and the status of every quote's follow-up.", defaultRange: "last_month" },
+];
+
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? null;
+
+function sourceLabel(w: World): string {
+  if (w.isDemo) return "Demonstration data (generated sample figures, not real results)";
+  const sales = w.ctx.dataset.salesSource === "quickbooks" ? "QuickBooks" : "Salesforce closed-won opportunities (provisional until QuickBooks is connected)";
+  return `Salesforce (leads, opportunities, quotes, activities); RingCentral calls via Salesforce; sales: ${sales}`;
+}
+
+function metaFor(w: World, viewer: Viewer, f: Filters, title: string): Report["meta"] {
+  const tz = w.rules.timezone;
+  const rep = f.repId ? w.ctx.repById.get(f.repId)?.name ?? f.repId : null;
+  const sync = w.sync.sources.map((s) => `${s.label}: ${s.lastSuccessAt ? dateTime(s.lastSuccessAt, tz) : s.state === "demo" ? "demo" : "never"}`).join("; ");
+  return [
+    { label: "Report", value: title },
+    { label: "Date range", value: `${f.range.label} (${formatKeySpan(f.range.startKey, f.range.endKey)})` },
+    { label: "Filters", value: [`Product line: ${f.productLine ?? "All"}`, `Rep: ${rep ?? "All"}`].join("; ") },
+    { label: "Data source", value: sourceLabel(w) },
+    { label: "Last sync", value: sync || "n/a" },
+    { label: "Call data available from", value: w.rules.callDataAvailableFrom },
+    { label: "Generated", value: `${dateTime(w.asOf, tz)} by ${viewer.name}` },
+  ];
+}
+
+/** "up 1.6 pts" / "12.1 pts below target": readable, and safe in spreadsheets (no leading + or -). */
+function describeDelta(v: number, unit: KpiCardData["unit"], kind: "target" | "change"): string {
+  const text = formatDelta(v, unit);
+  const amount = text.replace(/^[+−±]/, "");
+  if (text.startsWith("±")) return kind === "target" ? "at target" : "no change";
+  const up = text.startsWith("+");
+  return kind === "target" ? `${amount} ${up ? "above" : "below"} target` : `${up ? "up" : "down"} ${amount}`;
+}
+
+function kpiSection(cards: KpiCardData[], title = "KPI summary"): ReportSection {
+  return {
+    title,
+    note: "Status compares the headline figure with its target. Win rate, follow-up and engagement use quotes old enough to judge (see Judged on).",
+    columns: [
+      { label: "KPI", unit: "text" },
+      { label: "Headline measure", unit: "text" },
+      { label: "Value", unit: "text" },
+      { label: "Target", unit: "text" },
+      { label: "Target status", unit: "text" },
+      { label: "Difference from target", unit: "text" },
+      { label: "Previous period", unit: "text" },
+      { label: "Change from previous", unit: "text" },
+      { label: "Status", unit: "text" },
+      { label: "Records (n)", unit: "count" },
+      { label: "Judged on", unit: "text" },
+    ],
+    rows: cards.map((c) => [
+      c.label,
+      MEASURES[c.measure].label,
+      c.display,
+      c.target ? formatMeasure(c.target.value, c.unit) : "Not set",
+      c.target?.status ?? "",
+      c.vsTarget === null ? "" : describeDelta(c.vsTarget, c.unit, "target"),
+      formatMeasure(c.previous, c.unit),
+      c.change === null ? "" : describeDelta(c.change, c.unit, "change"),
+      c.statusLabel,
+      c.sample,
+      c.cohortLabel ?? "Selected range",
+    ]),
+  };
+}
+
+function teamSection(rows: TeamRow[], total: TeamRow | null): ReportSection {
+  const r = (x: TeamRow): Value[] => [
+    x.name,
+    x.productLines.join(", "),
+    x.quotesCreated,
+    x.winRate,
+    x.winRateSample,
+    x.firstContactHours,
+    x.sameDayPct,
+    x.followUp,
+    x.engagement,
+    x.talkBeforeQuote,
+    x.dollarsSold,
+    x.deals,
+    x.avgDealSize,
+    x.outboundCalls,
+    x.outboundPerWeek,
+    x.inboundCalls,
+    x.talkMinutes,
+  ];
+  return {
+    title: "By representative",
+    note: "Team row combines everyone's records (not an average of rep percentages). Blank call figures mean no call data for the range.",
+    columns: [
+      { label: "Rep", unit: "text" },
+      { label: "Product lines", unit: "text" },
+      { label: "Quotes created", unit: "count" },
+      { label: "Win rate (%)", unit: "percent" },
+      { label: "Win-rate quotes (n)", unit: "count" },
+      { label: "Median first contact (business hours)", unit: "hours" },
+      { label: "Same-day contact (%)", unit: "percent" },
+      { label: "Follow-up compliance (%)", unit: "percent" },
+      { label: "Engagement (%)", unit: "percent" },
+      { label: "Talk before quote (%)", unit: "percent" },
+      { label: "Dollars sold", unit: "currency" },
+      { label: "Deals", unit: "count" },
+      { label: "Average deal", unit: "currency" },
+      { label: "Outbound calls", unit: "count" },
+      { label: "Outbound per rep per week", unit: "decimal" },
+      { label: "Inbound calls", unit: "count" },
+      { label: "Talk time (minutes)", unit: "minutes" },
+    ],
+    rows: [...rows.map(r), ...(total ? [r(total)] : [])],
+  };
+}
+
+function withDefaultRange(sp: SearchParams, preset: RangePreset): SearchParams {
+  return sp.range ? sp : { ...sp, range: preset };
+}
+
+export async function buildReport(viewer: Viewer, key: string, spIn: SearchParams): Promise<Report> {
+  if (!canExport(viewer)) throw new ForbiddenError("Exports are available to management and administrators.");
+  const w = await loadWorld();
+  const catalog = REPORT_CATALOG.find((r) => r.key === key);
+  const sp = catalog ? withDefaultRange(spIn, catalog.defaultRange) : spIn;
+  const f = resolveFilters(parseFilterState(sp), w.rules, w.asOf);
+  if (f.repId && (!w.ctx.repById.has(f.repId) || !canViewRep(viewer, f.repId))) f.repId = null;
+  const allIds = w.ctx.reps.map((r) => r.id);
+  const scope: Scope = { repIds: f.repId ? [f.repId] : allIds, productLine: f.productLine };
+  const tz = w.rules.timezone;
+  const stamp = f.range.startKey === f.range.endKey ? f.range.startKey : `${f.range.startKey}_to_${f.range.endKey}`;
+  const base = (title: string, slug: string, sections: ReportSection[]): Report => ({
+    key,
+    title,
+    filename: `horizon-${slug}-${stamp}${w.isDemo ? "-DEMO" : ""}.csv`,
+    meta: metaFor(w, viewer, f, title),
+    sections,
+    isDemo: w.isDemo,
+    timezone: tz,
+  });
+
+  const team = () => computeTeamTable(w.ctx, w.targets, { repIds: allIds, productLine: f.productLine }, f.range);
+
+  switch (true) {
+    case key === "team_summary" || key === "weekly_team" || key === "monthly_team": {
+      const title = key === "weekly_team" ? "Weekly team report" : key === "monthly_team" ? "Monthly team report" : "Team summary";
+      const cards = buildKpiCards(w.ctx, w.targets, scope, { repId: f.repId }, f.range, f.previous);
+      const t = team();
+      return base(title, key.replace("_", "-"), [kpiSection(cards), teamSection(t.rows, t.total)]);
+    }
+
+    case key === "individual_rep" || key === "rep_summary": {
+      if (!f.repId) throw new ReportInputError("Choose a sales rep for this report.");
+      const rep = w.ctx.repById.get(f.repId)!;
+      const s: Scope = { repIds: [rep.id], productLine: f.productLine };
+      const cards = buildKpiCards(w.ctx, w.targets, s, { repId: rep.id }, f.range, f.previous);
+      const deals = computeSales(w.ctx, s, f.range).rows;
+      return base(`Individual rep report: ${rep.name}`, `rep-${rep.name.toLowerCase().replace(/\s+/g, "-")}`, [
+        kpiSection(cards),
+        {
+          title: "Deals sold",
+          note: "Payments for the same order are combined into one deal.",
+          columns: [
+            { label: "Date", unit: "date" },
+            { label: "Customer", unit: "text" },
+            { label: "Product line", unit: "text" },
+            { label: "Amount", unit: "currency" },
+            { label: "Payments", unit: "count" },
+            { label: "Salesforce link", unit: "text" },
+          ],
+          rows: deals.map((d) => [d.date, d.customerName, d.productLine, d.amount, d.transactionCount, d.opportunityId ? salesforceRecordUrl("Opportunity", d.opportunityId) : null]),
+        },
+      ]);
+    }
+
+    case key === "product_line": {
+      const lines = f.productLine ? [f.productLine] : [...PRODUCT_LINES];
+      const rows: Value[][] = lines.map((pl) => {
+        const s: Scope = { repIds: scope.repIds, productLine: pl };
+        const vals = KPI_ORDER.flatMap((k) => {
+          const v = kpiValue(computeKpiRaw(k, w.ctx, s, rangeForMetric(w.ctx, f.range, k).range), w.rules.minSampleSize);
+          return [v.value, v.sample];
+        });
+        return [pl, ...vals];
+      });
+      return base("Product line report", "product-line", [
+        {
+          title: "KPIs by product line",
+          note: "Quote measures use each quote's product line. Call and volume measures use the reps assigned to that product line.",
+          columns: [
+            { label: "Product line", unit: "text" },
+            ...KPI_ORDER.flatMap((k) => [
+              { label: `${KPI_LABELS[k]} (${unitLabel(k)})`, unit: kpiUnit(k) },
+              { label: `${KPI_LABELS[k]} records (n)`, unit: "count" as const },
+            ]),
+          ],
+          rows,
+        },
+      ]);
+    }
+
+    case key === "sales_activity": {
+      const reps = w.ctx.reps.filter((r) => scope.repIds.includes(r.id) && (!f.productLine || r.productLines.includes(f.productLine)));
+      const row = (name: string, s: Scope): Value[] => {
+        const sales = computeSales(w.ctx, s, f.range);
+        const calls = computeCalls(w.ctx, s, f.range);
+        const na = calls.coverage.unavailable;
+        const unmapped = calls.resultMappingMissing;
+        return [
+          name,
+          sales.dollars,
+          sales.deals,
+          sales.avgDealSize,
+          na ? null : calls.outbound,
+          na ? null : calls.perWeek.outbound,
+          na || unmapped ? null : calls.meaningfulOutbound,
+          na ? null : calls.inbound,
+          na || unmapped ? null : calls.inboundMissedRate.value,
+          na || unmapped ? null : calls.talkSeconds / 60,
+          na || unmapped ? null : calls.perWeek.talkMinutes,
+        ];
+      };
+      const deals = computeSales(w.ctx, { repIds: reps.map((r) => r.id), productLine: f.productLine }, f.range).rows;
+      return base("Sales activity report", "sales-activity", [
+        {
+          title: "By representative",
+          note: w.ctx.dataset.salesSource === "salesforce_provisional" ? "Dollars are provisional (Salesforce closed-won) until QuickBooks is connected." : null,
+          columns: [
+            { label: "Rep", unit: "text" },
+            { label: "Dollars sold", unit: "currency" },
+            { label: "Deals", unit: "count" },
+            { label: "Average deal", unit: "currency" },
+            { label: "Outbound calls", unit: "count" },
+            { label: "Outbound per week", unit: "decimal" },
+            { label: `Connected outbound over ${w.rules.meaningfulCallSeconds}s`, unit: "count" },
+            { label: "Inbound calls", unit: "count" },
+            { label: "Inbound missed or voicemail (%)", unit: "percent" },
+            { label: "Talk time (minutes)", unit: "minutes" },
+            { label: "Talk time per week (minutes)", unit: "minutes" },
+          ],
+          rows: [...reps.map((r) => row(r.name, { repIds: [r.id], productLine: f.productLine })), row("Team total", { repIds: reps.map((r) => r.id), productLine: f.productLine })],
+        },
+        {
+          title: "Deals",
+          columns: [
+            { label: "Date", unit: "date" },
+            { label: "Rep", unit: "text" },
+            { label: "Customer", unit: "text" },
+            { label: "Product line", unit: "text" },
+            { label: "Amount", unit: "currency" },
+            { label: "Payments", unit: "count" },
+          ],
+          rows: deals.map((d) => [d.date, w.ctx.repById.get(d.repId)?.name ?? d.repId, d.customerName, d.productLine, d.amount, d.transactionCount]),
+        },
+      ]);
+    }
+
+    case key === "follow_up_compliance": {
+      const range = cohortRange(w.ctx, f.range, "follow_up");
+      const ms = w.rules.followUpMilestones;
+      const reps = w.ctx.reps.filter((r) => scope.repIds.includes(r.id) && (!f.productLine || r.productLines.includes(f.productLine)));
+      const row = (name: string, s: Scope): Value[] => {
+        const r = computeFollowUp(w.ctx, s, range.range);
+        return [name, r.quotes, r.allMilestones.value, ...r.milestones.map((m) => m.rate.value), r.milestones.reduce((a, m) => a + m.inProgress, 0), r.legacyCallWithin14.value];
+      };
+      const quotes = computeFollowUp(w.ctx, { repIds: reps.map((r) => r.id), productLine: f.productLine }, range.range).rows;
+      const label = (s: string) => (s === "completed" ? "Done" : s === "missed" ? "Missed" : s === "in_progress" ? "Window open" : "Not applicable");
+      return base("Follow-up compliance report", "follow-up", [
+        {
+          title: "By representative",
+          note: range.lagged
+            ? `Judged on ${range.range.label.replace(/^Quotes/, "quotes")}: quotes from the selected dates still have windows open.`
+            : "Windows still open are left out of the rates until they close.",
+          columns: [
+            { label: "Rep", unit: "text" },
+            { label: "Quotes", unit: "count" },
+            { label: "All milestones (%)", unit: "percent" },
+            ...ms.map((m) => ({ label: `${m.label} (%)`, unit: "percent" as const })),
+            { label: "Windows still open", unit: "count" },
+            { label: "Outbound call within 14 days (historical measure, %)", unit: "percent" },
+          ],
+          rows: [...reps.map((r) => row(r.name, { repIds: [r.id], productLine: f.productLine })), row("Team total", { repIds: reps.map((r) => r.id), productLine: f.productLine })],
+        },
+        {
+          title: "Quotes",
+          columns: [
+            { label: "Opportunity", unit: "text" },
+            { label: "Rep", unit: "text" },
+            { label: "Quote sent", unit: "date" },
+            { label: "Amount", unit: "currency" },
+            ...ms.map((m) => ({ label: m.label, unit: "text" as const })),
+            { label: "Salesforce link", unit: "text" },
+          ],
+          rows: quotes.map((q) => [
+            q.name,
+            w.ctx.repById.get(q.ownerId)?.name ?? q.ownerId,
+            q.firstQuoteAt,
+            q.amount,
+            ...q.milestones.map((m) => label(m.status)),
+            salesforceRecordUrl("Opportunity", q.opportunityId),
+          ]),
+        },
+      ]);
+    }
+
+    case key.startsWith("metric_"): {
+      const metric = key.slice("metric_".length);
+      if (!isKpiKey(metric)) throw new ReportInputError("Unknown metric.");
+      const d = await getMetricDetail(viewer, metric, sp);
+      const toSection = (title: string, t: NonNullable<typeof d.records>, nameCol?: string): ReportSection => {
+        const cols = nameCol ? [{ key: "name", label: nameCol }, ...t.columns] : t.columns;
+        const rows = [...t.rows.map((r) => r.cells), ...(t.total ? [t.total.cells] : [])];
+        return {
+          title,
+          columns: cols.map((c) => ({ label: c.label, unit: "text" as const })),
+          rows: rows.map((cells) => cols.map((c) => cells[c.key]?.text ?? "")),
+        };
+      };
+      const sections = [toSection("By representative", d.breakdown, "Rep")];
+      if (d.records) sections.push(toSection(d.recordsTitle, d.records));
+      return base(`${KPI_LABELS[metric]} detail`, `metric-${metric.replace(/_/g, "-")}`, [kpiSection([d.card], "Headline"), ...sections]);
+    }
+
+    case key.startsWith("leaderboard_"): {
+      const board = key.slice("leaderboard_".length);
+      if (!isLeaderboardKey(board)) throw new ReportInputError("Unknown leaderboard.");
+      const def = LEADERBOARDS.find((l) => l.key === board)!;
+      const r = computeLeaderboard(board, w.ctx, { repIds: allIds, productLine: f.productLine }, f.range);
+      const unit: ColumnUnit = def.unit === "currency" ? "currency" : def.unit === "percent" ? "percent" : def.unit === "hours" ? "hours" : def.unit === "minutes" ? "minutes" : "count";
+      return base(`Leaderboard: ${def.label}`, `leaderboard-${board.replace(/_/g, "-")}`, [
+        {
+          title: def.label,
+          note: r.minimumSample !== null ? `Ranked only with at least ${r.minimumSample} ${def.sampleLabel}. ${r.teamValueLabel}: ${r.teamValue ?? "n/a"}.` : `${r.teamValueLabel}: ${r.teamValue ?? "n/a"}.`,
+          columns: [
+            { label: "Rank", unit: "count" },
+            { label: "Rep", unit: "text" },
+            { label: def.label, unit },
+            { label: `Records (${def.sampleLabel})`, unit: "count" },
+            { label: "Not ranked because", unit: "text" },
+          ],
+          rows: [...r.ranked, ...r.unranked].map((e) => [e.rank, e.name, e.value, e.sample, e.reason]),
+        },
+      ]);
+    }
+
+    case key === "action_center": {
+      const items = buildActionItems(w.ctx, scope);
+      return base("Action Center", "action-center", [
+        {
+          title: "Items needing attention",
+          note: "Read-only list. Links open the record in Salesforce.",
+          columns: [
+            { label: "Priority", unit: "text" },
+            { label: "Customer", unit: "text" },
+            { label: "Record type", unit: "text" },
+            { label: "Rep", unit: "text" },
+            { label: "Product line", unit: "text" },
+            { label: "Reasons", unit: "text" },
+            { label: "Quote value", unit: "currency" },
+            { label: "Days since activity", unit: "count" },
+            { label: "Salesforce link", unit: "text" },
+          ],
+          rows: items.map((i) => [
+            i.priority,
+            i.customerName,
+            i.recordType === "Opportunity" ? "Quote" : i.recordType,
+            w.ctx.repById.get(i.repId)?.name ?? i.repId,
+            i.productLine,
+            i.reasons.map((r) => r.label).join("; "),
+            i.quoteValue,
+            i.daysSinceLastActivity,
+            salesforceRecordUrl(i.recordType, i.recordId),
+          ]),
+        },
+      ]);
+    }
+  }
+  throw new ReportInputError("Unknown report.");
+}
+
+export class ReportInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ReportInputError";
+  }
+}
+
+function kpiUnit(k: KpiKey): ColumnUnit {
+  const u = MEASURES[KPI_HEADLINE_FOR[k]].unit;
+  return k === "sales" ? "currency" : u === "percent" ? "percent" : u === "hours" ? "hours" : "decimal";
+}
+
+function unitLabel(k: KpiKey): string {
+  if (k === "sales") return "$";
+  if (k === "calls") return "outbound per rep per week";
+  return "%";
+}
+
+// Local copy avoids a circular import with the KPI module's headline map.
+const KPI_HEADLINE_FOR: Record<KpiKey, keyof typeof MEASURES> = {
+  win_rate: "win_rate_count",
+  speed_to_contact: "same_day_contact_pct",
+  follow_up: "follow_up_all_pct",
+  engagement: "engagement_pct",
+  talk_before_quote: "talk_before_quote_pct",
+  sales: "monthly_sales_dollars",
+  calls: "outbound_calls_per_week",
+};
+
+// ---------------------------------------------------------------------------
+// CSV
+// ---------------------------------------------------------------------------
+
+function csvCell(v: Value, unit: ColumnUnit, tz: string): string {
+  if (v === null || v === undefined) return "";
+  let s: string;
+  if (v instanceof Date) {
+    s = unit === "datetime" ? dateTime(v, tz) : new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(v);
+  } else if (typeof v === "number") {
+    if (!Number.isFinite(v)) return "";
+    s = unit === "percent" || unit === "decimal" || unit === "hours" ? v.toFixed(1) : unit === "currency" ? v.toFixed(2) : unit === "minutes" ? Math.round(v).toString() : String(v);
+  } else {
+    s = v;
+    // Spreadsheet formula injection guard for text from Salesforce.
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  }
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function reportToCsv(r: Report): string {
+  const lines: string[] = [];
+  const row = (cells: string[]) => lines.push(cells.join(","));
+  if (r.isDemo) row([csvCell("DEMONSTRATION DATA: generated sample figures, not real Horizon Structures results", "text", r.timezone)]);
+  for (const m of r.meta) row([csvCell(m.label, "text", r.timezone), csvCell(m.value, "text", r.timezone)]);
+  for (const s of r.sections) {
+    lines.push("");
+    row([csvCell(s.title, "text", r.timezone)]);
+    if (s.note) row([csvCell(s.note, "text", r.timezone)]);
+    row(s.columns.map((c) => csvCell(c.label, "text", r.timezone)));
+    for (const values of s.rows) row(values.map((v, i) => csvCell(v, s.columns[i]?.unit ?? "text", r.timezone)));
+  }
+  // BOM so Excel opens UTF-8 (en dashes, accents) correctly.
+  return `﻿${lines.join("\r\n")}\r\n`;
+}
+
+export { one as firstParam };

@@ -1,0 +1,175 @@
+import { Ban } from "lucide-react";
+import { ConfirmButton } from "@/components/settings/confirm-button";
+import { Notice, Section } from "@/components/shell/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input, NativeSelect } from "@/components/ui/input";
+import { canManageReps, type Viewer } from "@/lib/auth/permissions";
+import { PERMANENTLY_EXCLUDED_NAMES, PRODUCT_LINES, isPermanentlyExcludedName } from "@/lib/config/roster";
+import type { SalesRep } from "@/lib/domain/types";
+import { settingsBase } from "@/lib/services/settings";
+import { removeRepAction, saveRepAction, setRepActiveAction } from "./actions";
+
+function ProductLineFields({ rep }: { rep?: SalesRep }) {
+  const chosen = rep?.productLines ?? [];
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-[12px] font-medium text-ink-2">Product lines</legend>
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+        {PRODUCT_LINES.map((p) => (
+          <label key={p} className="flex items-center gap-1.5 text-[13px]">
+            <input type="checkbox" name="productLines" value={p} defaultChecked={chosen.includes(p)} className="size-4 accent-navy" />
+            {p}
+          </label>
+        ))}
+      </div>
+      <label className="flex items-center gap-2 text-[12px] text-ink-2">
+        Primary line
+        <NativeSelect name="primary" defaultValue={chosen[0] ?? ""} className="h-8 w-40">
+          <option value="">First ticked</option>
+          {PRODUCT_LINES.map((p) => (
+            <option key={p} value={p}>
+              {p}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+    </fieldset>
+  );
+}
+
+export async function RepsTab({ viewer }: { viewer: Viewer }) {
+  const w = await settingsBase(viewer);
+  const admin = canManageReps(viewer);
+  const roster = w.allReps.filter((r) => !r.excluded).sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
+  const excludedNames = [...new Set([...PERMANENTLY_EXCLUDED_NAMES, ...w.allReps.filter((r) => r.excluded).map((r) => r.name)])];
+  const sfUsers = admin ? await w.repo.listSalesforceUsers() : [];
+  const inRoster = new Set(w.allReps.map((r) => r.id));
+  const candidates = sfUsers.filter((u) => u.active && !inRoster.has(u.id) && !isPermanentlyExcludedName(u.name)).sort((a, b) => a.name.localeCompare(b.name));
+
+  return (
+    <div className="space-y-8">
+      <Section
+        title="Reporting roster"
+        description="Reps are identified by their Salesforce User Id. Inactive reps keep their history but are left out of current reports and leaderboards."
+      >
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {roster.map((r) => (
+            <Card key={r.id} className={r.active ? "" : "bg-hover/40"}>
+              <CardContent className="space-y-3 pt-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-[15px] font-semibold text-ink">{r.name}</p>
+                    <p className="font-mono text-[12px] text-ink-3">{r.id}</p>
+                  </div>
+                  <Badge variant={r.active ? "good" : "neutral"}>{r.active ? "Active" : "Inactive"}</Badge>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {r.productLines.map((p, i) => (
+                    <Badge key={p} variant={i === 0 ? "brand" : "outline"}>
+                      {p}
+                      {i === 0 && r.productLines.length > 1 ? " · primary" : ""}
+                    </Badge>
+                  ))}
+                  {!r.productLines.length && <span className="text-[12px] text-ink-3">No product lines</span>}
+                </div>
+                {admin && (
+                  <div className="space-y-2 border-t border-line pt-3">
+                    <details className="group">
+                      <summary className="cursor-pointer text-[13px] font-medium text-series-1">Edit product lines</summary>
+                      <form action={saveRepAction} className="mt-3 space-y-3">
+                        <input type="hidden" name="id" value={r.id} />
+                        <input type="hidden" name="name" value={r.name} />
+                        {r.active && <input type="hidden" name="active" value="on" />}
+                        <ProductLineFields rep={r} />
+                        <Button size="sm" type="submit">
+                          Save {r.name.split(" ")[0]}
+                        </Button>
+                      </form>
+                    </details>
+                    <div className="flex flex-wrap gap-2">
+                      <form action={setRepActiveAction}>
+                        <input type="hidden" name="id" value={r.id} />
+                        <input type="hidden" name="active" value={r.active ? "false" : "true"} />
+                        <Button size="xs" variant="outline" type="submit">
+                          {r.active ? "Deactivate" : "Activate"}
+                        </Button>
+                      </form>
+                      <form action={removeRepAction}>
+                        <input type="hidden" name="id" value={r.id} />
+                        <ConfirmButton
+                          size="xs"
+                          variant="ghost"
+                          message={`Remove ${r.name} from the roster? Their history stops appearing in reports. Deactivating instead keeps it.`}
+                        >
+                          Remove
+                        </ConfirmButton>
+                      </form>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Permanently excluded" description="Never included in any metric, leaderboard, team total or export, even if their records exist in Salesforce.">
+        <div className="flex flex-wrap gap-2">
+          {excludedNames.map((n) => (
+            <span key={n} className="inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 py-1 text-[13px] text-ink-2">
+              <Ban className="size-3.5 text-ink-3" aria-hidden />
+              {n}
+            </span>
+          ))}
+        </div>
+      </Section>
+
+      {admin && (
+        <Section title="Add a rep" description="Pick a Salesforce user (synced from Salesforce) or type the User Id from their Salesforce user record.">
+          <Card>
+            <CardContent className="pt-4">
+              <form action={saveRepAction} className="grid gap-4 lg:grid-cols-2">
+                <div className="space-y-3">
+                  <label className="block space-y-1">
+                    <span className="text-[12px] font-medium text-ink-2">Salesforce user</span>
+                    <NativeSelect name="sfUser" defaultValue="">
+                      <option value="">{candidates.length ? "Choose…" : "No other active Salesforce users found"}</option>
+                      {candidates.map((u) => (
+                        <option key={u.id} value={`${u.id}|${u.name}`}>
+                          {u.name}
+                          {u.email ? ` (${u.email})` : ""}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </label>
+                  <p className="text-[12px] text-ink-3">or enter them by hand:</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block space-y-1">
+                      <span className="text-[12px] font-medium text-ink-2">Name</span>
+                      <Input name="name" placeholder="As shown in Salesforce" />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[12px] font-medium text-ink-2">Salesforce User Id</span>
+                      <Input name="id" placeholder="005…" className="font-mono" pattern="005[A-Za-z0-9]{12}([A-Za-z0-9]{3})?" title="15 or 18 characters starting with 005" />
+                    </label>
+                  </div>
+                </div>
+                <div className="space-y-3">
+                  <ProductLineFields />
+                  <label className="flex items-center gap-2 text-[13px]">
+                    <input type="checkbox" name="active" defaultChecked className="size-4 accent-navy" />
+                    Active (include in current reports)
+                  </label>
+                  <Button type="submit">Add rep</Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        </Section>
+      )}
+      {!admin && <Notice>Only administrators can change the roster.</Notice>}
+    </div>
+  );
+}

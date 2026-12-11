@@ -1,0 +1,170 @@
+# Metric definitions
+
+Every number on the dashboard follows the rules below. Values in *italics*
+are configurable in **Settings → Business rules**; the defaults shown are
+starting points and are marked there as *developer default* until
+management confirms them. The code for each metric is in
+`src/lib/metrics/` (one file per metric) and is covered by tests in `tests/`.
+
+## Ground rules (all metrics)
+
+- **Who is counted.** Only active reps on the roster, identified by
+  Salesforce User Id. Mark Zook and Nicole Bucala are permanently excluded
+  from every metric, total, average, benchmark, leaderboard and export.
+  Records owned by anyone else are not counted.
+- **Team figures combine records, they don't average reps.** A team
+  percentage is (all reps' numerators) ÷ (all reps' denominators). Team
+  average deal size = total dollars ÷ number of unique deals.
+- **Time.** All dates are in *America/New_York*. Business days are
+  *Monday–Friday*, *8:00–17:00*, excluding the *company holiday list*.
+- **Missing data is never zero.** RingCentral call logs exist only from
+  *September 16, 2026*. Call-based measures for earlier dates show N/A; a
+  range that starts earlier is clipped and labelled. An unmapped field (for
+  example call outcome) shows N/A, not 0%.
+- **Small samples.** A percentage based on fewer than *10* records is shown
+  but not given a status color and not ranked. An average deal size needs at
+  least *3* deals.
+- **Duplicates.** Calls with the same telephony session id are counted once.
+  Several quotes (revisions) on one opportunity count as one quoted
+  opportunity. Several QuickBooks transactions for one order (deposit,
+  installments, final invoice) count as one deal.
+- **Who gets credit for contact.** By default *a call or email by any user*
+  counts as contact on a rep's lead or quote; the lead or quote stays with
+  its current Salesforce owner.
+- **What counts as an activity.** Automated, marketing, auto-reply and
+  system-generated emails, and administrative tasks, never count for
+  anything.
+
+## Status colors
+
+| Color | Meaning |
+|---|---|
+| Green "On target" | At or better than the target. |
+| Amber "Near target" | Worse than target by no more than *10%* of the target. |
+| Red "Below target" | Worse than that. |
+| Gray "N/A" | No target, no value, informational measure, or too small a sample. |
+
+The status is always shown as an icon and a word, never color alone.
+Targets resolve in this order: the rep's own target, then their product
+line's (primary line first), then the company's. A team sales target is the
+sum of each rep's own target; if any rep has none, the team target is
+unknown rather than understated.
+
+## 1. Quote win rate
+
+- **Cohort:** every opportunity whose **first quote was sent** in the date
+  range ("sent" is the mapped sent-date field, or the created date).
+- **Count win rate** = won ÷ (won + lost + still open) among cohort
+  opportunities, judged on their eventual outcome whenever they closed.
+- **Dollar win rate** = won quoted dollars ÷ total quoted dollars, using the
+  *latest revision's* amount.
+- **Maturity:** quotes younger than *90 days* are an *immature cohort*,
+  reported separately and not in the rate. If every quote in the selected
+  range is still immature, the card shows the most recent mature cohort and
+  says which dates it covers ("Quotes sent …").
+
+## 2. Speed to first contact
+
+- From **lead creation** to the **first logged outbound call** (any outcome)
+  **or personal outbound email**, on the lead or on the opportunity, contact
+  or account it converted into. Measured in **business hours**.
+- A lead arriving after hours or on a non-business day starts the next
+  business morning.
+- **Same-day contact rate** (headline, goal *90%*) = leads contacted by close
+  of the business day they arrived ÷ leads whose outcome is known (contacted,
+  or the same-day deadline has passed). Brand-new leads are not counted as
+  failures.
+- Also shown: median and average business hours, next-day, later, and still
+  uncontacted counts.
+
+## 3. Follow-up compliance
+
+- For each quoted opportunity (first quote sent in range), three windows
+  measured from the first quote:
+  - *Within 2 business days* (business days 0–2, ending at close of business),
+  - *Around day 7* (calendar days 5–9),
+  - *Around day 14* (calendar days 12–16).
+- **Qualifying activity:** *outbound calls* and *personal emails* (on by
+  default); *logged in-person conversations* (on); *connected inbound calls*
+  (off).
+- **One activity satisfies at most one window.** Windows are filled in
+  order, each taking the earliest unused qualifying activity inside it.
+- **Excluded:** a window for an opportunity won or lost before the follow-up
+  was due (closed before the window opened, or inside it before any
+  follow-up).
+- **Headline** = quotes that met every applicable window ÷ quotes whose
+  windows have all closed. Each window's own rate is also shown. A window
+  still open is "in progress" and joins the rate when it closes.
+- **Historical comparison (benchmark):** the brief's figures (David 12.8%,
+  Denise 19.8%) were call-based: *any outbound call within 14 days*. That
+  measure is shown separately as "Historical measure: outbound call within
+  14 days" so it can be compared like-for-like. It is not the same as full
+  milestone compliance.
+
+## 4. Customer engagement
+
+- A quoted opportunity is **engaged** if, within *14 days* after the first
+  quote, there was a **connected call** (either direction, any length by
+  default), a **customer email reply**, or a **logged conversation**.
+- Unanswered or voicemail calls and automated emails don't count.
+- Rate = engaged ÷ quoted opportunities whose 14-day window has closed.
+- **Historical comparison:** the brief's figures (David 14.6%, Denise 22.6%,
+  proposed target 25%) were call-only ("any logged call within 14 days"),
+  shown separately as a historical measure.
+
+## 5. Talk before quote
+
+- Share of quoted opportunities where a **real conversation** happened
+  **before the first quote**: a connected call **longer than *60 seconds***,
+  or a verified, manually logged conversation.
+- Looks at the opportunity and the lead it came from (and that lead's
+  contact/account).
+- Opportunities whose history starts before call data exists are
+  **excluded** (we can't know whether a call happened), not counted as
+  "no conversation". The number excluded is shown.
+
+## 6. Dollars sold and average deal size
+
+- **Source:** QuickBooks Online once connected, mapped and verified
+  ("official"); otherwise Salesforce closed-won opportunity amounts, always
+  labelled **provisional**.
+- QuickBooks: invoices and sales receipts, minus credit memos and refunds
+  grouped with the same deal; *sales tax excluded*. Transactions are tied
+  to reps and grouped into deals by the mapping in Settings (nothing is
+  assumed). A deal is dated by its earliest transaction. A deal that nets to
+  zero or less (fully credited) is not a sale.
+- **Average deal size** = total dollars ÷ unique deals.
+- Monthly targets are scaled to other date ranges by business days.
+- The brief's $415,000/month and $51,049 average deal are David/Denise
+  (Barns, Sheds) reference figures; they are not applied to other reps
+  automatically.
+
+## 7. Calls and talk time
+
+- Calls are RingCentral call logs in Salesforce, de-duplicated, for dates
+  from *September 16, 2026*.
+- **Per week** figures are per rep per five-day work week:
+  total ÷ (reps × business days with call data ÷ 5).
+- Shown: outbound calls, connected calls longer than *60 seconds*, inbound
+  calls, talk time (sum of connected-call durations), and missed or
+  voicemail share of inbound calls.
+- Reference figures from the brief: 27 outbound, 11.5 connected over 60s,
+  14 inbound, 105 minutes talk, 40% missed/voicemail per rep per week;
+  proposed target 35 outbound.
+
+## Comparisons on rep pages
+
+- **Own baseline:** the rep's last *90 days* (win rate uses the 90 days
+  ending 90 days ago, so the quotes are mature). A suggested target
+  (*+10%*) is shown as a suggestion only; it is never applied.
+- **Previous period:** the same length immediately before.
+- **Peers:** reps who share the rep's primary product line; **team**; and
+  the **top peer** (highest qualifying peer).
+
+## Leaderboards
+
+Ten separate rankings, one measure each; there is no combined score.
+Percentages need *10* records and averages *3* deals to be ranked; others
+are listed as "not enough data". Reps see only the leaderboards management
+allows (*dollars sold, outbound calls, connected calls, talk time* by
+default).

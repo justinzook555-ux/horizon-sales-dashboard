@@ -1,0 +1,134 @@
+import type { DateRange } from "@/lib/time/ranges";
+import { businessDayDeadline, businessHoursBetween } from "@/lib/time/calendar";
+import { inRange, mean, median, ratio, type Coverage, type Ratio, type Scope } from "./common";
+import { byAllowedUser, isFirstContactActivity } from "./classify";
+import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext } from "./context";
+import { clipToCallCoverage } from "./coverage";
+
+/**
+ * Metric 2: Speed to first contact.
+ *
+ * Business hours from lead creation to the first logged outbound call (any
+ * outcome) or personal outbound email related to the lead (or the
+ * opportunity/contact/account it converted into).
+ *
+ * Status of each lead:
+ * - same_day: contacted by close of the business day the lead arrived
+ *   (leads arriving after hours or on non-business days belong to the next business day)
+ * - next_day: contacted by close of the following business day
+ * - late: contacted after that ("contacted after one business day")
+ * - pending: not contacted yet, same-day deadline not reached
+ * - overdue: not contacted, same-day deadline passed
+ *
+ * The same-day rate only counts leads whose outcome is known (contacted, or
+ * deadline passed), so brand-new leads are not counted as failures.
+ */
+
+export type ContactStatus = "same_day" | "next_day" | "late" | "pending" | "overdue";
+
+export interface SpeedRow {
+  leadId: string;
+  name: string;
+  ownerId: string;
+  productLine: string | null;
+  createdAt: Date;
+  firstContactAt: Date | null;
+  businessHours: number | null;
+  status: ContactStatus;
+  sameDayDeadline: Date;
+}
+
+export interface SpeedResult {
+  leads: number;
+  contacted: number;
+  sameDay: number;
+  nextDay: number;
+  late: number;
+  pending: number;
+  overdue: number;
+  sameDayRate: Ratio;
+  avgHours: number | null;
+  medianHours: number | null;
+  notContacted: number;
+  contactedAfterOneBusinessDay: number;
+  excludedBeforeCoverage: number;
+  coverage: Coverage;
+  rows: SpeedRow[];
+}
+
+export function computeSpeedToContact(ctx: MetricContext, scope: Scope, range: DateRange): SpeedResult {
+  const { effective, coverage } = clipToCallCoverage(ctx, range);
+  const rows: SpeedRow[] = [];
+  let excludedBeforeCoverage = 0;
+
+  for (const lead of ctx.leads) {
+    if (!scopeHasRep(scope, lead.ownerId)) continue;
+    if (!matchesProductLine(scope, leadProductLine(ctx, lead))) continue;
+    if (!inRange(lead.createdAt, range)) continue;
+    if (!effective || !inRange(lead.createdAt, effective)) {
+      excludedBeforeCoverage++;
+      continue;
+    }
+
+    const first = ctx
+      .activitiesFor(ctx.leadRelationKeys(lead))
+      .find(
+        (a) =>
+          a.occurredAt.getTime() >= lead.createdAt.getTime() &&
+          a.occurredAt.getTime() <= ctx.asOf.getTime() &&
+          isFirstContactActivity(a) &&
+          byAllowedUser(a, lead.ownerId, ctx.rules),
+      );
+
+    const sameDayDeadline = businessDayDeadline(lead.createdAt, 0, ctx.cal);
+    const nextDayDeadline = businessDayDeadline(lead.createdAt, 1, ctx.cal);
+    let status: ContactStatus;
+    let hours: number | null = null;
+    if (first) {
+      hours = businessHoursBetween(lead.createdAt, first.occurredAt, ctx.cal);
+      const t = first.occurredAt.getTime();
+      status = t <= sameDayDeadline.getTime() ? "same_day" : t <= nextDayDeadline.getTime() ? "next_day" : "late";
+    } else {
+      status = ctx.asOf.getTime() > sameDayDeadline.getTime() ? "overdue" : "pending";
+    }
+
+    rows.push({
+      leadId: lead.id,
+      name: lead.name,
+      ownerId: lead.ownerId,
+      productLine: leadProductLine(ctx, lead),
+      createdAt: lead.createdAt,
+      firstContactAt: first?.occurredAt ?? null,
+      businessHours: hours,
+      status,
+      sameDayDeadline,
+    });
+  }
+
+  const count = (s: ContactStatus) => rows.filter((r) => r.status === s).length;
+  const sameDay = count("same_day");
+  const nextDay = count("next_day");
+  const late = count("late");
+  const pending = count("pending");
+  const overdue = count("overdue");
+  const contacted = sameDay + nextDay + late;
+  const hours = rows.filter((r) => r.businessHours !== null).map((r) => r.businessHours as number);
+
+  return {
+    leads: rows.length,
+    contacted,
+    sameDay,
+    nextDay,
+    late,
+    pending,
+    overdue,
+    sameDayRate: ratio(sameDay, contacted + overdue),
+    avgHours: mean(hours),
+    medianHours: median(hours),
+    notContacted: pending + overdue,
+    contactedAfterOneBusinessDay: late,
+    excludedBeforeCoverage,
+    coverage: excludedBeforeCoverage > 0 && rows.length === 0 ? { ...coverage, unavailable: true } : coverage,
+    rows,
+  };
+}

@@ -1,0 +1,57 @@
+import type { BusinessRules } from "./business-rules";
+
+/**
+ * Plain-language labels and input types for each business rule, used by
+ * Settings → Business rules. The rules themselves (and their validation)
+ * live in business-rules.ts.
+ */
+export type RuleFieldType =
+  | "text"
+  | "time"
+  | "date"
+  | "int"
+  | "number"
+  | "bool"
+  | "weekdays"
+  | "weekday"
+  | "dates"
+  | "strings"
+  | "amount_basis"
+  | "milestones"
+  | "leaderboards";
+
+export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules">, { label: string; type: RuleFieldType; help?: string }> = {
+  timezone: { label: "Business timezone", type: "text", help: "IANA name, e.g. America/New_York." },
+  workDays: { label: "Work days", type: "weekdays" },
+  dayStart: { label: "Business day starts", type: "time" },
+  dayEnd: { label: "Business day ends", type: "time" },
+  holidays: { label: "Company holidays", type: "dates", help: "One date per line (YYYY-MM-DD). Not counted as business days." },
+  weekStartsOn: { label: "Week starts on", type: "weekday" },
+  callDataAvailableFrom: { label: "Call data available from", type: "date", help: "Periods before this date show N/A for call measures, never zero." },
+  customerActivityByAnyUser: { label: "Contact by any user counts", type: "bool", help: "Yes: a call or email by anyone counts as contact on a rep's lead or quote. No: only the owner's own activity counts." },
+  quoteCohortMaturityDays: { label: "Days before a quote can be judged won/lost", type: "int" },
+  quoteAmountBasis: { label: "Quote value uses", type: "amount_basis" },
+  followUpMilestones: { label: "Follow-up windows", type: "milestones", help: "Offsets count from the moment the first quote is sent." },
+  followUpCountsOutboundCalls: { label: "Outbound calls count as follow-up", type: "bool" },
+  followUpCountsPersonalEmails: { label: "Personal (non-automated) emails count as follow-up", type: "bool" },
+  followUpCountsConnectedInboundCalls: { label: "Connected inbound calls count as follow-up", type: "bool" },
+  followUpCountsManualConversations: { label: "Logged in-person/manual conversations count as follow-up", type: "bool" },
+  engagementWindowDays: { label: "Engagement window (days after quote)", type: "int" },
+  engagementMinCallSeconds: { label: "Minimum connected-call length for engagement (seconds)", type: "int" },
+  talkBeforeQuoteMinSeconds: { label: "Talk before quote: call must be longer than (seconds)", type: "int" },
+  meaningfulCallSeconds: { label: "\"Connected call\" benchmark: longer than (seconds)", type: "int" },
+  amberBandPercent: { label: "Amber (near target) band, % of target", type: "number" },
+  baselineDays: { label: "Baseline period (days)", type: "int" },
+  suggestedImprovementPercent: { label: "Suggested target improvement over baseline (%)", type: "number" },
+  minSampleSize: { label: "Minimum records to judge or rank a percentage", type: "int" },
+  minDealsForAverage: { label: "Minimum deals to judge or rank an average deal size", type: "int" },
+  repVisibleLeaderboards: { label: "Leaderboards sales reps can see", type: "leaderboards" },
+  actionLeadLookbackDays: { label: "Check leads created in the last (days)", type: "int" },
+  actionQuoteLookbackDays: { label: "Check quotes first sent in the last (days)", type: "int" },
+  highValueQuoteAmount: { label: "High-value quote threshold ($)", type: "number" },
+  staleActivityDays: { label: "High-value quote is stale after (days without activity)", type: "int" },
+  missedCallLookbackDays: { label: "Check missed inbound calls from the last (days)", type: "int" },
+  actionIgnoreLeadStatuses: { label: "Lead statuses to ignore", type: "strings", help: "One per line. Must match Salesforce Lead Status values exactly." },
+};
+
+export const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];

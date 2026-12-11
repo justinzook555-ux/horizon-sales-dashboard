@@ -1,0 +1,204 @@
+import type { Activity } from "@/lib/domain/types";
+import { businessDayDeadline } from "@/lib/time/calendar";
+import { DAY_MS, type Scope } from "./common";
+import { byAllowedUser, engagementType, isFirstContactActivity, isFollowUpActivity } from "./classify";
+import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext } from "./context";
+import { evaluateMilestones } from "./follow-up";
+
+/**
+ * Action Center: open leads and quotes that need attention now.
+ * Read-only: nothing here writes to Salesforce or contacts customers.
+ */
+
+export type Priority = "high" | "medium" | "low";
+export type ActionReasonCode =
+  | "lead_not_contacted"
+  | "lead_overdue"
+  | "follow_up_missed"
+  | "no_engagement"
+  | "missed_inbound_call"
+  | "high_value_stale";
+
+export const ACTION_REASON_LABELS: Record<ActionReasonCode, string> = {
+  lead_not_contacted: "New lead not yet contacted",
+  lead_overdue: "Lead past response-time target",
+  follow_up_missed: "Missed follow-up",
+  no_engagement: "No customer engagement",
+  missed_inbound_call: "Missed inbound call not returned",
+  high_value_stale: "High-value quote without recent activity",
+};
+
+export interface ActionItem {
+  id: string;
+  recordType: "Lead" | "Opportunity" | "Task";
+  recordId: string;
+  customerName: string;
+  repId: string;
+  productLine: string | null;
+  quoteValue: number | null;
+  daysSinceLastActivity: number | null;
+  reasons: { code: ActionReasonCode; label: string }[];
+  priority: Priority;
+  flaggedAt: Date;
+}
+
+const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
+
+function genuine(a: Activity) {
+  return !a.isAutomated && !a.isAdministrative;
+}
+
+function daysSince(d: Date | null, asOf: Date): number | null {
+  if (!d) return null;
+  return Math.max(0, Math.floor((asOf.getTime() - d.getTime()) / DAY_MS));
+}
+
+function maxPriority(a: Priority, b: Priority): Priority {
+  return PRIORITY_RANK[a] <= PRIORITY_RANK[b] ? a : b;
+}
+
+export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[] {
+  const now = ctx.asOf.getTime();
+  const rules = ctx.rules;
+  const items: ActionItem[] = [];
+  const ignoreStatuses = new Set(rules.actionIgnoreLeadStatuses.map((s) => s.toLowerCase()));
+
+  // --- Leads awaiting first contact ---
+  const leadCutoff = now - rules.actionLeadLookbackDays * DAY_MS;
+  for (const lead of ctx.leads) {
+    if (!scopeHasRep(scope, lead.ownerId)) continue;
+    if (!matchesProductLine(scope, leadProductLine(ctx, lead))) continue;
+    const t = lead.createdAt.getTime();
+    if (t < leadCutoff || t < ctx.callsFrom.getTime() || t > now) continue;
+    if (lead.status && ignoreStatuses.has(lead.status.toLowerCase())) continue;
+    const acts = ctx.activitiesFor(ctx.leadRelationKeys(lead));
+    const contacted = acts.some(
+      (a) => a.occurredAt.getTime() >= t && a.occurredAt.getTime() <= now && isFirstContactActivity(a) && byAllowedUser(a, lead.ownerId, rules),
+    );
+    if (contacted) continue;
+    const overdue = now > businessDayDeadline(lead.createdAt, 0, ctx.cal).getTime();
+    const code: ActionReasonCode = overdue ? "lead_overdue" : "lead_not_contacted";
+    const last = acts.filter((a) => genuine(a) && a.occurredAt.getTime() <= now).at(-1);
+    items.push({
+      id: `lead:${lead.id}`,
+      recordType: "Lead",
+      recordId: lead.id,
+      customerName: lead.name,
+      repId: lead.ownerId,
+      productLine: leadProductLine(ctx, lead),
+      quoteValue: null,
+      daysSinceLastActivity: daysSince(last?.occurredAt ?? lead.createdAt, ctx.asOf),
+      reasons: [{ code, label: ACTION_REASON_LABELS[code] }],
+      priority: overdue ? "high" : "medium",
+      flaggedAt: lead.createdAt,
+    });
+  }
+
+  // --- Open quotes ---
+  const quoteCutoff = now - rules.actionQuoteLookbackDays * DAY_MS;
+  for (const q of ctx.quotedOpps) {
+    if (q.opp.isClosed) continue;
+    if (!scopeHasRep(scope, q.ownerId) || !matchesProductLine(scope, q.productLine)) continue;
+    const t0 = q.firstQuoteAt.getTime();
+    // Quotes older than the lookback are left out entirely: an opportunity
+    // left open in Salesforce for months is a clean-up task, not a follow-up.
+    if (t0 > now || t0 < quoteCutoff) continue;
+    const related = ctx.activitiesFor(q.relationKeys).filter((a) => a.occurredAt.getTime() <= now);
+    const last = related.filter(genuine).at(-1);
+    const daysIdle = daysSince(last?.occurredAt ?? q.firstQuoteAt, ctx.asOf);
+    const highValue = q.amount !== null && q.amount >= rules.highValueQuoteAmount;
+    const reasons: ActionItem["reasons"] = [];
+    let priority: Priority = "low";
+
+    // Follow-up and engagement can only be judged where call data exists.
+    if (t0 >= ctx.callsFrom.getTime()) {
+      const followUps = related.filter((a) => isFollowUpActivity(a, rules) && byAllowedUser(a, q.ownerId, rules));
+      const results = evaluateMilestones(ctx, q, followUps);
+      // Flag the most recent missed milestone, unless follow-up has happened since.
+      const missed = [...results].reverse().find((r) => r.status === "missed");
+      if (missed) {
+        const since = followUps.some((a) => a.occurredAt.getTime() > missed.window.end.getTime());
+        if (!since) {
+          reasons.push({ code: "follow_up_missed", label: `Missed follow-up: ${missed.window.label.toLowerCase()}` });
+          priority = maxPriority(priority, highValue ? "high" : "medium");
+        }
+      }
+      const engEnd = t0 + rules.engagementWindowDays * DAY_MS;
+      if (engEnd <= now) {
+        const engaged = related.some(
+          (a) => a.occurredAt.getTime() > t0 && engagementType(a, rules) !== null && byAllowedUser(a, q.ownerId, rules),
+        );
+        if (!engaged) {
+          reasons.push({ code: "no_engagement", label: `No customer engagement since quote (${rules.engagementWindowDays}+ days)` });
+          priority = maxPriority(priority, highValue ? "high" : "medium");
+        }
+      }
+    }
+    if (highValue && daysIdle !== null && daysIdle >= rules.staleActivityDays) {
+      reasons.push({ code: "high_value_stale", label: `${ACTION_REASON_LABELS.high_value_stale} (${daysIdle} days)` });
+      priority = maxPriority(priority, "high");
+    }
+    if (reasons.length) {
+      items.push({
+        id: `opp:${q.opp.id}`,
+        recordType: "Opportunity",
+        recordId: q.opp.id,
+        customerName: q.displayName,
+        repId: q.ownerId,
+        productLine: q.productLine,
+        quoteValue: q.amount,
+        daysSinceLastActivity: daysIdle,
+        reasons,
+        priority,
+        flaggedAt: q.firstQuoteAt,
+      });
+    }
+  }
+
+  // --- Missed inbound calls not returned (only where the caller is identifiable) ---
+  const callCutoff = now - rules.missedCallLookbackDays * DAY_MS;
+  for (const c of ctx.calls) {
+    if (c.direction !== "inbound" || (c.result !== "missed" && c.result !== "voicemail")) continue;
+    if (!scopeHasRep(scope, c.ownerId)) continue;
+    const t = c.occurredAt.getTime();
+    if (t < callCutoff || t > now) continue;
+    const keys = [
+      c.opportunityId && `opp:${c.opportunityId}`,
+      c.leadId && `lead:${c.leadId}`,
+      c.contactId && `contact:${c.contactId}`,
+      c.accountId && `account:${c.accountId}`,
+    ].filter((k): k is string => Boolean(k));
+    if (!keys.length && !c.phoneNumber) continue;
+    const opp = c.opportunityId ? ctx.oppById.get(c.opportunityId) : undefined;
+    const lead = c.leadId ? ctx.leadById.get(c.leadId) : undefined;
+    const pl = opp?.productLine ?? (lead ? leadProductLine(ctx, lead) : null);
+    if (scope.productLine && pl !== scope.productLine) continue;
+    const returned = (keys.length ? ctx.activitiesFor(keys) : ctx.calls.filter((x) => x.phoneNumber && x.phoneNumber === c.phoneNumber)).some(
+      (a) =>
+        a.occurredAt.getTime() > t &&
+        a.kind === "call" &&
+        (a.direction === "outbound" || a.result === "connected"),
+    );
+    if (returned) continue;
+    items.push({
+      id: `call:${c.id}`,
+      recordType: c.opportunityId ? "Opportunity" : c.leadId ? "Lead" : "Task",
+      recordId: c.opportunityId ?? c.leadId ?? c.id,
+      customerName: opp?.accountName ?? opp?.name ?? lead?.name ?? c.phoneNumber ?? "Unknown caller",
+      repId: c.ownerId,
+      productLine: pl,
+      quoteValue: null,
+      daysSinceLastActivity: daysSince(c.occurredAt, ctx.asOf),
+      reasons: [{ code: "missed_inbound_call", label: c.result === "voicemail" ? "Inbound voicemail not returned" : ACTION_REASON_LABELS.missed_inbound_call }],
+      priority: "high",
+      flaggedAt: c.occurredAt,
+    });
+  }
+
+  return items.sort(
+    (a, b) =>
+      PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
+      (b.quoteValue ?? 0) - (a.quoteValue ?? 0) ||
+      (b.daysSinceLastActivity ?? 0) - (a.daysSinceLastActivity ?? 0),
+  );
+}

@@ -1,0 +1,115 @@
+import type { BusinessRules } from "@/lib/config/business-rules";
+import type { MeasureKey } from "@/lib/config/metrics";
+import type { Dataset, Role, SalesRep } from "@/lib/domain/types";
+import type { TargetKind, TargetRecord, TargetScope, TargetStatus } from "@/lib/metrics/targets";
+
+export type SyncSource = "salesforce" | "quickbooks" | "reconcile";
+export type SyncRunStatus = "running" | "success" | "partial" | "failed" | "blocked";
+
+export interface SyncRun {
+  id: string;
+  source: SyncSource;
+  job: string;
+  status: SyncRunStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  recordsRead: number;
+  recordsWritten: number;
+  message: string | null;
+}
+
+export interface SourceFreshness {
+  source: SyncSource;
+  label: string;
+  lastSuccessAt: string | null;
+  lastAttemptAt: string | null;
+  lastStatus: SyncRunStatus | null;
+  /** Expected maximum age before data counts as stale, in minutes. */
+  expectedEveryMinutes: number;
+  state: "fresh" | "stale" | "failing" | "never" | "not_configured" | "demo";
+  message: string | null;
+}
+
+export interface SyncStatus {
+  sources: SourceFreshness[];
+  /** Most recent successful sync of any source. */
+  lastSuccessfulSync: string | null;
+  anyStale: boolean;
+}
+
+export interface AppUser {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  repId: string | null;
+  active: boolean;
+}
+
+export interface NewTargetInput {
+  measure: MeasureKey;
+  scope: TargetScope;
+  scopeId: string | null;
+  kind: TargetKind;
+  status: TargetStatus;
+  value: number;
+  effectiveFrom: string;
+  source: string;
+  notes: string | null;
+}
+
+export interface SalesforceUser {
+  id: string;
+  name: string;
+  email: string | null;
+  active: boolean;
+}
+
+export interface DataCompleteness {
+  label: string;
+  value: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface AuditEntry {
+  at: string;
+  actor: string;
+  action: string;
+  detail: string;
+}
+
+/**
+ * Everything the app reads and writes. Implemented by the demo store and by
+ * the Supabase store; pages never talk to a database directly.
+ */
+export interface DataRepository {
+  readonly mode: "demo" | "live";
+
+  getReps(): Promise<SalesRep[]>;
+  getRules(): Promise<BusinessRules>;
+  getTargets(): Promise<TargetRecord[]>;
+  /** Records needed for reporting from `since` to now. */
+  getDataset(since: Date): Promise<Dataset>;
+  getSyncStatus(): Promise<SyncStatus>;
+  getSyncRuns(limit: number): Promise<SyncRun[]>;
+  getAuditLog(limit: number): Promise<AuditEntry[]>;
+  listSalesforceUsers(): Promise<SalesforceUser[]>;
+  listUsers(): Promise<AppUser[]>;
+
+  // --- Administrator changes (callers must check permissions first) ---
+  saveRep(rep: SalesRep, actor: string): Promise<void>;
+  deleteRep(repId: string, actor: string): Promise<void>;
+  saveRules(rules: BusinessRules, actor: string): Promise<void>;
+  /** Adds a target/benchmark; ends any active record for the same measure/scope/kind the day before. */
+  addTarget(input: NewTargetInput, actor: string): Promise<void>;
+  endTarget(id: string, effectiveTo: string, actor: string): Promise<void>;
+  saveUser(user: AppUser, actor: string): Promise<void>;
+  /** Creates a sign-in account (no email is sent) and its dashboard access. */
+  createUser(user: Omit<AppUser, "id">, actor: string): Promise<AppUser>;
+  getIntegrationSetting(key: IntegrationSettingKey): Promise<boolean>;
+  setIntegrationSetting(key: IntegrationSettingKey, value: boolean, actor: string): Promise<void>;
+}
+
+/** Switches an administrator can flip in Settings → Integrations. */
+export type IntegrationSettingKey = "quickbooks.use_for_sales";

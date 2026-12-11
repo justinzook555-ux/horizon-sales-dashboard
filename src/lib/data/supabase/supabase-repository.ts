@@ -1,0 +1,387 @@
+import "server-only";
+import { DEFAULT_BUSINESS_RULES, businessRulesSchema, type BusinessRules } from "@/lib/config/business-rules";
+import type { MeasureKey } from "@/lib/config/metrics";
+import type { Activity, Dataset, Lead, Opportunity, Quote, SaleTransaction, SalesRep } from "@/lib/domain/types";
+import type { TargetRecord } from "@/lib/metrics/targets";
+import { quickbooksConfigured, salesforceConfigured } from "@/lib/env";
+import { fetchAll, supabaseAdmin } from "@/lib/supabase/admin";
+import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
+import type {
+  AppUser,
+  AuditEntry,
+  DataRepository,
+  IntegrationSettingKey,
+  NewTargetInput,
+  SalesforceUser,
+  SourceFreshness,
+  SyncRun,
+  SyncSource,
+  SyncStatus,
+} from "../repository";
+
+/**
+ * Live data store backed by Supabase. Uses the service role: callers MUST
+ * check the viewer's permissions before calling (see lib/services).
+ */
+
+type Row = Record<string, unknown>;
+const d = (v: unknown) => (v ? new Date(v as string) : null);
+const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+const s = (v: unknown) => (v === null || v === undefined ? null : String(v));
+
+const DAY = 86_400_000;
+
+const SOURCES: { source: SyncSource; label: string; every: number }[] = [
+  { source: "salesforce", label: "Salesforce & RingCentral", every: 15 },
+  { source: "quickbooks", label: "QuickBooks", every: 60 },
+  { source: "reconcile", label: "Nightly reconciliation", every: 1440 },
+];
+
+export class SupabaseRepository implements DataRepository {
+  readonly mode = "live" as const;
+  private db = supabaseAdmin();
+
+  private async audit(actor: string, action: string, detail: string) {
+    await this.db.from("audit_log").insert({ actor, action, detail });
+  }
+
+  async getReps(): Promise<SalesRep[]> {
+    const { data, error } = await this.db.from("sales_reps").select("*").order("name");
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((r: Row) => ({
+      id: String(r.id),
+      name: String(r.name),
+      email: s(r.email),
+      productLines: (r.product_lines as string[]) ?? [],
+      active: Boolean(r.active),
+      excluded: Boolean(r.excluded),
+    }));
+  }
+
+  async getRules(): Promise<BusinessRules> {
+    const { data, error } = await this.db.from("business_rules").select("rules").eq("id", 1).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) {
+      await this.db.from("business_rules").insert({ id: 1, rules: DEFAULT_BUSINESS_RULES, updated_by: "system (defaults)" });
+      return structuredClone(DEFAULT_BUSINESS_RULES);
+    }
+    // Fill in any rule added since the row was saved, then validate.
+    const parsed = businessRulesSchema.safeParse({ ...DEFAULT_BUSINESS_RULES, ...(data.rules as object) });
+    if (!parsed.success) throw new Error(`Stored business rules are invalid: ${parsed.error.message}`);
+    return parsed.data;
+  }
+
+  async getTargets(): Promise<TargetRecord[]> {
+    const rows = await fetchAll<Row>((a, b) => this.db.from("metric_targets").select("*").order("effective_from").range(a, b));
+    return rows.map((r) => ({
+      id: String(r.id),
+      measure: r.measure as MeasureKey,
+      scope: r.scope as TargetRecord["scope"],
+      scopeId: s(r.scope_id),
+      kind: r.kind as TargetRecord["kind"],
+      status: r.status as TargetRecord["status"],
+      value: Number(r.value),
+      effectiveFrom: String(r.effective_from),
+      effectiveTo: s(r.effective_to),
+      source: String(r.source),
+      notes: s(r.notes),
+      createdAt: String(r.created_at),
+      createdBy: s(r.created_by),
+    }));
+  }
+
+  private async useQuickBooksForSales(): Promise<boolean> {
+    return this.getIntegrationSetting("quickbooks.use_for_sales");
+  }
+
+  async getDataset(since: Date): Promise<Dataset> {
+    const rules = await this.getRules();
+    const wide = new Date(since.getTime() - 365 * DAY).toISOString();
+    const recent = new Date(since.getTime() - 180 * DAY).toISOString();
+    const db = this.db;
+
+    const [leadRows, oppRows, quoteRows, actRows] = await Promise.all([
+      fetchAll<Row>((a, b) => db.from("sf_leads").select("*").eq("is_deleted", false).gte("created_at", wide).order("id").range(a, b)),
+      fetchAll<Row>((a, b) => db.from("sf_opportunities").select("*").eq("is_deleted", false).gte("created_at", wide).order("id").range(a, b)),
+      fetchAll<Row>((a, b) => db.from("sf_quotes").select("*").eq("is_deleted", false).gte("created_at", wide).order("id").range(a, b)),
+      fetchAll<Row>((a, b) => db.from("activities").select("*").eq("is_deleted", false).gte("occurred_at", recent).order("id").range(a, b)),
+    ]);
+
+    const leads: Lead[] = leadRows.map((r) => ({
+      id: String(r.id),
+      ownerId: String(r.owner_id),
+      createdAt: new Date(r.created_at as string),
+      name: s(r.name) ?? "(no name)",
+      productLine: s(r.product_line),
+      status: s(r.status),
+      isConverted: Boolean(r.is_converted),
+      convertedOpportunityId: s(r.converted_opportunity_id),
+      convertedContactId: s(r.converted_contact_id),
+      convertedAccountId: s(r.converted_account_id),
+    }));
+    const opportunities: Opportunity[] = oppRows.map((r) => ({
+      id: String(r.id),
+      ownerId: String(r.owner_id),
+      name: s(r.name) ?? "(no name)",
+      accountId: s(r.account_id),
+      accountName: s(r.account_name),
+      contactId: s(r.contact_id),
+      leadId: s(r.lead_id),
+      productLine: s(r.product_line),
+      stage: s(r.stage) ?? "",
+      isClosed: Boolean(r.is_closed),
+      isWon: Boolean(r.is_won),
+      closedAt: d(r.closed_at),
+      createdAt: new Date(r.created_at as string),
+      amount: n(r.amount),
+    }));
+    // Salesforce records the conversion on the Lead; copy it onto the opportunity
+    // so calls made while it was still a lead count toward its quote.
+    const oppById = new Map(opportunities.map((o) => [o.id, o]));
+    for (const l of leads) {
+      const o = l.convertedOpportunityId ? oppById.get(l.convertedOpportunityId) : undefined;
+      if (o && !o.leadId) o.leadId = l.id;
+    }
+    const quotes: Quote[] = quoteRows.map((r) => ({
+      id: String(r.id),
+      opportunityId: String(r.opportunity_id),
+      createdAt: new Date(r.created_at as string),
+      sentAt: d(r.sent_at),
+      amount: n(r.amount),
+      status: s(r.status),
+      name: s(r.name),
+    }));
+    const activities: Activity[] = actRows.map((r) => ({
+      id: String(r.id),
+      ownerId: String(r.owner_id),
+      occurredAt: new Date(r.occurred_at as string),
+      kind: r.kind as Activity["kind"],
+      source: r.source as Activity["source"],
+      leadId: s(r.lead_id),
+      opportunityId: s(r.opportunity_id),
+      contactId: s(r.contact_id),
+      accountId: s(r.account_id),
+      direction: (r.direction as Activity["direction"]) ?? null,
+      result: (r.result as Activity["result"]) ?? null,
+      durationSeconds: n(r.duration_seconds),
+      callKey: s(r.call_key),
+      phoneNumber: s(r.phone_number),
+      isAutomated: Boolean(r.is_automated),
+      isAdministrative: Boolean(r.is_administrative),
+      subject: s(r.subject),
+    }));
+
+    let sales: SaleTransaction[];
+    let salesSource: Dataset["salesSource"];
+    if (await this.useQuickBooksForSales()) {
+      const sinceKey = addDaysToKey(since.toISOString().slice(0, 10), -365);
+      const rows = await fetchAll<Row>((a, b) =>
+        db.from("sales_transactions").select("*").eq("is_deleted", false).not("rep_id", "is", null).gte("txn_date", sinceKey).order("id").range(a, b),
+      );
+      sales = rows.map((r) => ({
+        id: String(r.id),
+        repId: String(r.rep_id),
+        dealKey: String(r.deal_key),
+        // QuickBooks dates have no time: treat as the start of that local day.
+        date: startOfDayInTz(String(r.txn_date), rules.timezone),
+        amount: Number(r.amount),
+        customerName: s(r.customer_name),
+        productLine: s(r.product_line),
+        opportunityId: s(r.opportunity_id),
+      }));
+      salesSource = "quickbooks";
+    } else {
+      // Provisional: Salesforce closed-won opportunities.
+      sales = opportunities
+        .filter((o) => o.isWon && o.closedAt && o.amount !== null)
+        .map((o) => ({
+          id: `sf:${o.id}`,
+          repId: o.ownerId,
+          dealKey: o.id,
+          date: o.closedAt as Date,
+          amount: o.amount as number,
+          customerName: o.accountName ?? o.name,
+          productLine: o.productLine,
+          opportunityId: o.id,
+        }));
+      salesSource = "salesforce_provisional";
+    }
+
+    return { leads, opportunities, quotes, activities, sales, salesSource, isDemo: false };
+  }
+
+  async getSyncStatus(): Promise<SyncStatus> {
+    const now = Date.now();
+    const sources: SourceFreshness[] = [];
+    let lastSuccess: string | null = null;
+    for (const src of SOURCES) {
+      const [{ data: okRow }, { data: lastRow }] = await Promise.all([
+        this.db.from("sync_runs").select("finished_at").eq("source", src.source).eq("status", "success").order("finished_at", { ascending: false }).limit(1).maybeSingle(),
+        this.db.from("sync_runs").select("status, started_at, message").eq("source", src.source).order("started_at", { ascending: false }).limit(1).maybeSingle(),
+      ]);
+      const lastSuccessAt = (okRow?.finished_at as string | undefined) ?? null;
+      const lastStatus = (lastRow?.status as SyncRun["status"] | undefined) ?? null;
+      let state: SourceFreshness["state"];
+      if ((src.source === "salesforce" && !salesforceConfigured()) || (src.source === "quickbooks" && !quickbooksConfigured())) state = "not_configured";
+      else if (!lastRow) state = "never";
+      else if (lastStatus === "failed" || lastStatus === "blocked") state = "failing";
+      else if (!lastSuccessAt || now - new Date(lastSuccessAt).getTime() > src.every * 2.5 * 60000) state = "stale";
+      else state = "fresh";
+      if (lastSuccessAt && (!lastSuccess || lastSuccessAt > lastSuccess) && src.source !== "reconcile") lastSuccess = lastSuccessAt;
+      sources.push({
+        source: src.source,
+        label: src.label,
+        lastSuccessAt,
+        lastAttemptAt: (lastRow?.started_at as string | undefined) ?? null,
+        lastStatus,
+        expectedEveryMinutes: src.every,
+        state,
+        message: (lastRow?.message as string | undefined) ?? null,
+      });
+    }
+    return {
+      sources,
+      lastSuccessfulSync: lastSuccess,
+      anyStale: sources.some((x) => x.source !== "reconcile" && (x.state === "stale" || x.state === "failing")),
+    };
+  }
+
+  async getSyncRuns(limit: number): Promise<SyncRun[]> {
+    const { data, error } = await this.db.from("sync_runs").select("*").order("started_at", { ascending: false }).limit(limit);
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((r: Row) => ({
+      id: String(r.id),
+      source: r.source as SyncSource,
+      job: String(r.job),
+      status: r.status as SyncRun["status"],
+      startedAt: String(r.started_at),
+      finishedAt: s(r.finished_at),
+      recordsRead: Number(r.records_read),
+      recordsWritten: Number(r.records_written),
+      message: s(r.message),
+    }));
+  }
+
+  async getAuditLog(limit: number): Promise<AuditEntry[]> {
+    const { data } = await this.db.from("audit_log").select("*").order("at", { ascending: false }).limit(limit);
+    return (data ?? []).map((r: Row) => ({ at: String(r.at), actor: String(r.actor), action: String(r.action), detail: String(r.detail) }));
+  }
+
+  async listSalesforceUsers(): Promise<SalesforceUser[]> {
+    const rows = await fetchAll<Row>((a, b) => this.db.from("sf_users").select("*").order("name").range(a, b));
+    return rows.map((r) => ({ id: String(r.id), name: s(r.name) ?? String(r.id), email: s(r.email), active: Boolean(r.is_active) }));
+  }
+
+  async listUsers(): Promise<AppUser[]> {
+    const { data, error } = await this.db.from("app_users").select("*").order("name");
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((r: Row) => ({
+      id: String(r.id),
+      email: String(r.email),
+      name: String(r.name),
+      role: r.role as AppUser["role"],
+      repId: s(r.rep_id),
+      active: Boolean(r.active),
+    }));
+  }
+
+  async saveRep(rep: SalesRep, actor: string) {
+    const { error } = await this.db.from("sales_reps").upsert({
+      id: rep.id,
+      name: rep.name,
+      email: rep.email ?? null,
+      product_lines: rep.productLines,
+      active: rep.active,
+      excluded: rep.excluded,
+    });
+    if (error) throw new Error(error.message);
+    await this.audit(actor, "save_rep", `${rep.name} (${rep.id}): ${rep.productLines.join(", ")}; ${rep.active ? "active" : "inactive"}${rep.excluded ? "; excluded" : ""}`);
+  }
+
+  async deleteRep(repId: string, actor: string) {
+    const { error } = await this.db.from("sales_reps").delete().eq("id", repId);
+    if (error) throw new Error(error.message);
+    await this.audit(actor, "remove_rep", repId);
+  }
+
+  async saveRules(rules: BusinessRules, actor: string) {
+    const parsed = businessRulesSchema.parse(rules);
+    const { error } = await this.db.from("business_rules").upsert({ id: 1, rules: parsed, updated_at: new Date().toISOString(), updated_by: actor });
+    if (error) throw new Error(error.message);
+    await this.audit(actor, "update_rules", "Business rules updated");
+  }
+
+  async addTarget(input: NewTargetInput, actor: string) {
+    const dayBefore = addDaysToKey(input.effectiveFrom, -1);
+    // End any record of the same kind still in effect on the new start date.
+    let q = this.db
+      .from("metric_targets")
+      .select("id, effective_from, effective_to")
+      .eq("measure", input.measure)
+      .eq("scope", input.scope)
+      .eq("kind", input.kind)
+      .or(`effective_to.is.null,effective_to.gte.${input.effectiveFrom}`);
+    q = input.scopeId === null ? q.is("scope_id", null) : q.eq("scope_id", input.scopeId);
+    const { data: open, error: e1 } = await q;
+    if (e1) throw new Error(e1.message);
+    for (const row of open ?? []) {
+      const end = dayBefore < (row.effective_from as string) ? (row.effective_from as string) : dayBefore;
+      const { error } = await this.db.from("metric_targets").update({ effective_to: end }).eq("id", row.id);
+      if (error) throw new Error(error.message);
+    }
+    const { error } = await this.db.from("metric_targets").insert({
+      measure: input.measure,
+      scope: input.scope,
+      scope_id: input.scopeId,
+      kind: input.kind,
+      status: input.status,
+      value: input.value,
+      effective_from: input.effectiveFrom,
+      source: input.source,
+      notes: input.notes,
+      created_by: actor,
+    });
+    if (error) throw new Error(error.message);
+    await this.audit(actor, "add_target", `${input.kind} ${input.measure} (${input.scope}${input.scopeId ? `: ${input.scopeId}` : ""}) = ${input.value}, ${input.status}, from ${input.effectiveFrom}`);
+  }
+
+  async endTarget(id: string, effectiveTo: string, actor: string) {
+    const { error } = await this.db.from("metric_targets").update({ effective_to: effectiveTo }).eq("id", id);
+    if (error) throw new Error(error.message);
+    await this.audit(actor, "end_target", `${id} ended ${effectiveTo}`);
+  }
+
+  async saveUser(user: AppUser, actor: string) {
+    const { error } = await this.db.from("app_users").upsert({
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      rep_id: user.repId,
+      active: user.active,
+    });
+    if (error) throw new Error(error.message);
+    await this.audit(actor, "save_user", `${user.email}: ${user.role}${user.repId ? ` → ${user.repId}` : ""}${user.active ? "" : " (inactive)"}`);
+  }
+
+  async createUser(user: Omit<AppUser, "id">, actor: string): Promise<AppUser> {
+    // email_confirm: the account can sign in by magic link straight away.
+    // No invitation email is sent; the administrator tells the person.
+    const { data, error } = await this.db.auth.admin.createUser({ email: user.email, email_confirm: true, user_metadata: { name: user.name } });
+    if (error || !data.user) throw new Error(error?.message ?? "Could not create the sign-in account.");
+    const created: AppUser = { ...user, id: data.user.id };
+    await this.saveUser(created, actor);
+    return created;
+  }
+
+  async getIntegrationSetting(key: IntegrationSettingKey): Promise<boolean> {
+    const { data } = await this.db.from("integration_settings").select("value").eq("key", key).maybeSingle();
+    return data?.value === true;
+  }
+
+  async setIntegrationSetting(key: IntegrationSettingKey, value: boolean, actor: string) {
+    const { error } = await this.db.from("integration_settings").upsert({ key, value, updated_at: new Date().toISOString(), updated_by: actor });
+    if (error) throw new Error(error.message);
+    await this.audit(actor, "integration_setting", `${key} = ${value}`);
+  }
+}

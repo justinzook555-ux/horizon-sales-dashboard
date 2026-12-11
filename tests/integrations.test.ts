@@ -1,0 +1,287 @@
+import { randomBytes } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { decrypt, encrypt, parseKey } from "@/lib/integrations/crypto";
+import { HttpError, fetchWithRetry } from "@/lib/integrations/http";
+import { DEFAULT_QUICKBOOKS_MAPPING, quickBooksMappingProblems, type QuickBooksMapping } from "@/lib/integrations/quickbooks/mapping";
+import { amount, dealKey, productLine, repKey, transactionRow, type QbTransaction } from "@/lib/integrations/quickbooks/normalize";
+import { DEFAULT_SALESFORCE_MAPPING, blockingReason, enabledSections, parseStoredMapping, sectionProblems, type SalesforceMapping } from "@/lib/integrations/salesforce/mapping";
+import { normalizeProductLine, opportunityRow, parseSfDate, taskRow, type TaskContext } from "@/lib/integrations/salesforce/normalize";
+
+const TZ = "America/New_York";
+
+function verifiedMapping(): SalesforceMapping {
+  const m = structuredClone(DEFAULT_SALESFORCE_MAPPING);
+  for (const k of Object.keys(m) as (keyof SalesforceMapping)[]) m[k].verified = true;
+  m.calls.resultField = "CallDisposition";
+  m.calls.connectedValues = ["Connected", "Answered"];
+  m.calls.voicemailValues = ["Voicemail"];
+  m.calls.missedValues = ["Missed", "No Answer"];
+  m.tasks.conversationTypeValues = ["In-person visit"];
+  m.tasks.administrativeTypeValues = ["Internal"];
+  m.tasks.automatedUserIds = ["005AUTOMATION0001"];
+  m.emails.automatedSubjectContains = ["Automatic reply"];
+  m.emails.automatedFromAddresses = ["@marketing.example.com"];
+  m.productLines.aliases = { "Garden Shed": "Sheds" };
+  return m;
+}
+
+function ctx(m: SalesforceMapping, emails: TaskContext["emailByActivityId"] = new Map()): TaskContext {
+  return { mapping: m, tz: TZ, enabled: enabledSections(m), emailByActivityId: emails };
+}
+
+const call = (extra: Record<string, unknown> = {}) => ({
+  Id: "00T000000000001",
+  OwnerId: "005000000000001",
+  CreatedById: "005000000000001",
+  CreatedDate: "2026-11-03T14:22:11.000+0000",
+  CallType: "Outbound",
+  CallDurationInSeconds: 95,
+  CallDisposition: "Connected",
+  CallObject: "rc-session-1",
+  WhoId: "00Q000000000001",
+  WhatId: "006000000000001",
+  IsDeleted: false,
+  SystemModstamp: "2026-11-03T14:22:12.000+0000",
+  ...extra,
+});
+
+describe("Salesforce mapping safety", () => {
+  it("blocks the sync until every required section is verified", () => {
+    expect(blockingReason(DEFAULT_SALESFORCE_MAPPING)).toMatch(/Leads, Opportunities, Quotes, Calls/);
+    expect(blockingReason(verifiedMapping())).toBeNull();
+  });
+
+  it("does not treat a verified call section as ready without direction values or with an unmapped result field", () => {
+    const m = verifiedMapping();
+    m.calls.connectedValues = [];
+    expect(sectionProblems(m, "calls")).toContain("A result field is set but no value is marked as 'connected'.");
+    m.calls.inboundValues = [];
+    expect(sectionProblems(m, "calls").length).toBe(2);
+    expect(blockingReason(m)).toMatch(/Calls/);
+  });
+
+  it("fills in sections added after a mapping was saved, keeping saved choices", () => {
+    const old = { leads: { verified: true, productLineField: "Product_Line__c" } };
+    const m = parseStoredMapping(old);
+    expect(m.leads.productLineField).toBe("Product_Line__c");
+    expect(m.leads.verified).toBe(true);
+    expect(m.calls.verified).toBe(false);
+  });
+
+  it("falls back to the safe defaults when a stored mapping is invalid", () => {
+    const m = parseStoredMapping({ quotes: { object: "Quote; DROP" } });
+    expect(m.quotes.object).toBe("Quote");
+    expect(m.quotes.verified).toBe(false);
+  });
+});
+
+describe("Salesforce records → dashboard rows", () => {
+  it("reads Salesforce datetimes and treats date-only values as the start of the local day", () => {
+    expect(parseSfDate("2026-11-03T14:22:11.000+0000", TZ)?.toISOString()).toBe("2026-11-03T14:22:11.000Z");
+    expect(parseSfDate("2026-11-03", TZ)?.toISOString()).toBe("2026-11-03T05:00:00.000Z");
+    expect(parseSfDate(null, TZ)).toBeNull();
+    expect(parseSfDate("not a date", TZ)).toBeNull();
+  });
+
+  it("matches product lines by name or alias and keeps unknown values visible", () => {
+    const m = verifiedMapping();
+    expect(normalizeProductLine("barns", m)).toBe("Barns");
+    expect(normalizeProductLine("Garden Shed", m)).toBe("Sheds");
+    expect(normalizeProductLine("Gazebos", m)).toBe("Gazebos");
+    expect(normalizeProductLine("", m)).toBeNull();
+  });
+
+  it("never uses an open opportunity's expected close date as a close time", () => {
+    const m = verifiedMapping();
+    const base = { Id: "006000000000001", OwnerId: "005000000000001", CreatedDate: "2026-10-01T12:00:00.000+0000", CloseDate: "2026-12-31", Amount: 42000 };
+    expect(opportunityRow({ ...base, IsClosed: false, IsWon: false }, m, TZ)?.closed_at).toBeNull();
+    const won = opportunityRow({ ...base, IsClosed: true, IsWon: true, CloseDate: "2026-11-20" }, m, TZ);
+    expect(won?.closed_at).toBe("2026-11-20T05:00:00.000Z");
+    expect(won?.is_won).toBe(true);
+    expect(won?.amount).toBe(42000);
+  });
+
+  it("turns a RingCentral call task into a call with direction, outcome, length and links", () => {
+    const row = taskRow(call(), ctx(verifiedMapping()));
+    expect(row).toMatchObject({
+      kind: "call",
+      direction: "outbound",
+      result: "connected",
+      duration_seconds: 95,
+      call_key: "rc-session-1",
+      lead_id: "00Q000000000001",
+      contact_id: null,
+      opportunity_id: "006000000000001",
+      is_automated: false,
+    });
+  });
+
+  it("maps voicemail and missed outcomes, and leaves unrecognised ones unknown", () => {
+    const c = ctx(verifiedMapping());
+    expect(taskRow(call({ CallDisposition: "voicemail" }), c)?.result).toBe("voicemail");
+    expect(taskRow(call({ CallDisposition: "No Answer" }), c)?.result).toBe("missed");
+    expect(taskRow(call({ CallDisposition: "Left message with receptionist" }), c)?.result).toBe("unknown");
+  });
+
+  it("uses call length as 'connected' only when an administrator turned that rule on", () => {
+    const m = verifiedMapping();
+    m.calls.resultField = null;
+    m.calls.connectedValues = [];
+    expect(taskRow(call(), ctx(m))?.result).toBe("unknown");
+    m.calls.connectedIfSecondsAtLeast = 30;
+    expect(taskRow(call(), ctx(m))?.result).toBe("connected");
+    expect(taskRow(call({ CallDurationInSeconds: 12 }), ctx(m))?.result).toBe("unknown");
+  });
+
+  it("skips internal calls and imports nothing from an unverified section", () => {
+    expect(taskRow(call({ CallType: "Internal" }), ctx(verifiedMapping()))).toBeNull();
+    const m = verifiedMapping();
+    m.calls.verified = false;
+    expect(taskRow(call(), ctx(m))).toBeNull();
+  });
+
+  it("marks activity by automation users as automated", () => {
+    expect(taskRow(call({ CreatedById: "005AUTOMATION0001" }), ctx(verifiedMapping()))?.is_automated).toBe(true);
+  });
+
+  it("classifies emails from their EmailMessage and flags automated ones", () => {
+    const m = verifiedMapping();
+    const email = { Id: "00T000000000009", OwnerId: "005000000000001", CreatedDate: "2026-11-04T15:00:00.000+0000", TaskSubtype: "Email", Subject: "Re: your barn quote", WhoId: "003000000000001" };
+    const inbound = taskRow(email, ctx(m, new Map([[email.Id, { incoming: true, fromAddress: "customer@example.com" }]])));
+    expect(inbound).toMatchObject({ kind: "email_inbound", is_automated: false, contact_id: "003000000000001" });
+    const autoReply = taskRow({ ...email, Subject: "Automatic reply: out of office" }, ctx(m, new Map([[email.Id, { incoming: true, fromAddress: "customer@example.com" }]])));
+    expect(autoReply?.is_automated).toBe(true);
+    const marketing = taskRow(email, ctx(m, new Map([[email.Id, { incoming: false, fromAddress: "news@marketing.example.com" }]])));
+    expect(marketing).toMatchObject({ kind: "email_outbound", is_automated: true });
+  });
+
+  it("ignores email tasks with no message unless told to count them as sent", () => {
+    const m = verifiedMapping();
+    const email = { Id: "00T000000000010", OwnerId: "005000000000001", CreatedDate: "2026-11-04T15:00:00.000+0000", TaskSubtype: "Email", Subject: "Quote" };
+    expect(taskRow(email, ctx(m))).toBeNull();
+    m.emails.taskWithoutMessage = "outbound";
+    expect(taskRow(email, ctx(m))?.kind).toBe("email_outbound");
+  });
+
+  it("recognises logged conversations only by the configured task types", () => {
+    const m = verifiedMapping();
+    const visit = { Id: "00T000000000011", OwnerId: "005000000000001", CreatedDate: "2026-11-05T15:00:00.000+0000", Type: "In-person visit", WhatId: "006000000000001" };
+    expect(taskRow(visit, ctx(m))?.kind).toBe("conversation");
+    expect(taskRow({ ...visit, Type: "Meeting" }, ctx(m))).toBeNull();
+  });
+});
+
+describe("QuickBooks transactions → deals", () => {
+  const m: QuickBooksMapping = {
+    ...DEFAULT_QUICKBOOKS_MAPPING,
+    verified: true,
+    repSource: "custom_field",
+    repCustomFieldName: "Sales Rep",
+    dealGrouping: "doc_number_prefix",
+    productLineSource: "class",
+    opportunityCustomFieldName: "SF Opportunity",
+  };
+  const inv = (extra: Partial<QbTransaction> = {}): QbTransaction => ({
+    Id: "145",
+    TxnDate: "2026-11-02",
+    DocNumber: "1042-1",
+    TotalAmt: 10600,
+    TxnTaxDetail: { TotalTax: 600 },
+    CustomerRef: { value: "88", name: "Smith Farm" },
+    ClassRef: { value: "3", name: "Sales:Barns" },
+    CustomField: [
+      { DefinitionId: "1", Name: "Sales Rep", StringValue: "David M" },
+      { DefinitionId: "2", Name: "SF Opportunity", StringValue: "006000000000001AAA" },
+    ],
+    MetaData: { LastUpdatedTime: "2026-11-02T10:00:00-08:00" },
+    ...extra,
+  });
+
+  it("is not ready until rep, deal grouping and verification are all set", () => {
+    expect(quickBooksMappingProblems(DEFAULT_QUICKBOOKS_MAPPING).length).toBeGreaterThan(1);
+    expect(quickBooksMappingProblems(m)).toEqual([]);
+    expect(quickBooksMappingProblems({ ...m, repCustomFieldName: null })).toHaveLength(1);
+  });
+
+  it("groups a deposit and final invoice into one deal by the invoice-number prefix", () => {
+    expect(dealKey("Invoice", inv(), m)).toBe("doc:1042");
+    expect(dealKey("Invoice", inv({ Id: "146", DocNumber: "1042-2" }), m)).toBe("doc:1042");
+    expect(dealKey("Invoice", inv({ DocNumber: undefined }), m)).toBe("txn:Invoice:145");
+  });
+
+  it("groups by a custom field when chosen, falling back to the single transaction", () => {
+    const cf = { ...m, dealGrouping: "custom_field" as const, dealCustomFieldName: "SF Opportunity" };
+    expect(dealKey("Invoice", inv(), cf)).toBe("cf:006000000000001aaa");
+    expect(dealKey("Invoice", inv({ CustomField: [] }), cf)).toBe("txn:Invoice:145");
+  });
+
+  it("excludes sales tax when configured and makes credits negative", () => {
+    expect(amount("Invoice", inv(), m)).toBe(10000);
+    expect(amount("Invoice", inv(), { ...m, amountBasis: "including_tax" })).toBe(10600);
+    expect(amount("CreditMemo", inv({ TotalAmt: 530, TxnTaxDetail: { TotalTax: 30 } }), m)).toBe(-500);
+  });
+
+  it("reads the rep, product line and opportunity from the configured places", () => {
+    expect(repKey(inv(), m)).toBe("David M");
+    expect(repKey(inv(), { ...m, repSource: "class" })).toBe("Sales:Barns");
+    expect(productLine(inv(), m)).toBe("Barns");
+    const row = transactionRow("Invoice", inv(), m, new Map([["david m", "005000000000001"]]));
+    expect(row).toMatchObject({ id: "Invoice:145", rep_id: "005000000000001", rep_key: "David M", deal_key: "doc:1042", amount: 10000, opportunity_id: "006000000000001AAA" });
+    expect(transactionRow("Invoice", inv(), m, new Map())?.rep_id).toBeNull();
+  });
+});
+
+describe("Token encryption", () => {
+  const key = randomBytes(32);
+  it("round-trips and uses a fresh IV each time", () => {
+    const a = encrypt("refresh-token-value", key);
+    const b = encrypt("refresh-token-value", key);
+    expect(a).not.toBe(b);
+    expect(decrypt(a, key)).toBe("refresh-token-value");
+  });
+  it("rejects tampered data and the wrong key", () => {
+    const t = encrypt("secret", key).split(":");
+    t[3] = Buffer.from("tampered!").toString("base64");
+    expect(() => decrypt(t.join(":"), key)).toThrow();
+    expect(() => decrypt(encrypt("secret", key), randomBytes(32))).toThrow();
+  });
+  it("accepts 32-byte keys in base64 or hex only", () => {
+    expect(parseKey(key.toString("base64")).length).toBe(32);
+    expect(parseKey(key.toString("hex")).length).toBe(32);
+    expect(() => parseKey("too-short")).toThrow(/32 random bytes/);
+    expect(() => parseKey(null)).toThrow(/not set/);
+  });
+});
+
+describe("Retrying API calls", () => {
+  const noSleep = { sleep: async () => {}, baseDelayMs: 1 };
+  it("retries rate limits and server errors, then succeeds", async () => {
+    const replies = [new Response("busy", { status: 503 }), new Response("slow down", { status: 429, headers: { "retry-after": "0" } }), new Response("ok")];
+    let calls = 0;
+    const res = await fetchWithRetry("https://x.test", {}, { ...noSleep, fetchImpl: async () => replies[calls++] });
+    expect(calls).toBe(3);
+    expect(await res.text()).toBe("ok");
+  });
+  it("does not retry client errors", async () => {
+    let calls = 0;
+    const res = await fetchWithRetry("https://x.test", {}, { ...noSleep, fetchImpl: async () => (calls++, new Response("bad", { status: 400 })) });
+    expect(calls).toBe(1);
+    expect(res.status).toBe(400);
+  });
+  it("gives up after the retry limit", async () => {
+    let calls = 0;
+    await expect(fetchWithRetry("https://x.test", {}, { ...noSleep, retries: 2, fetchImpl: async () => (calls++, new Response("down", { status: 500 })) })).rejects.toBeInstanceOf(HttpError);
+    expect(calls).toBe(3);
+  });
+  it("retries network failures", async () => {
+    let calls = 0;
+    const res = await fetchWithRetry("https://x.test", {}, {
+      ...noSleep,
+      fetchImpl: async () => {
+        if (calls++ === 0) throw new TypeError("fetch failed");
+        return new Response("ok");
+      },
+    });
+    expect(res.ok).toBe(true);
+  });
+});

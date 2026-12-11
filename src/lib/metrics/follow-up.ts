@@ -1,0 +1,230 @@
+import type { FollowUpMilestone } from "@/lib/config/business-rules";
+import type { Activity } from "@/lib/domain/types";
+import type { DateRange } from "@/lib/time/ranges";
+import {
+  addBusinessDaysToKey,
+  addDaysToKey,
+  businessDayDeadline,
+  businessDayKeyFor,
+  closeOfBusinessDay,
+  dateKeyInTz,
+  startOfDayInTz,
+} from "@/lib/time/calendar";
+import { DAY_MS, ratio, type Coverage, type Ratio, type Scope } from "./common";
+import { byAllowedUser, isFollowUpActivity, isLegacyFollowUpCall } from "./classify";
+import type { MetricContext, QuotedOpportunity } from "./context";
+import { clipToCallCoverage } from "./coverage";
+import { quotedOppsInScope } from "./win-rate";
+
+/**
+ * Metric 3: Follow-up compliance.
+ *
+ * For each quoted opportunity (first quote sent in range), each milestone
+ * has a window measured from the first quote. A milestone is:
+ * - completed: a qualifying activity happened inside its window
+ * - missed: the window closed with no qualifying activity
+ * - in_progress: the window has not closed yet and no follow-up has happened
+ *
+ * Rates only count milestones whose window has closed (or that no longer
+ * apply). A follow-up done while its window is still open shows as completed
+ * on the quote, but joins the rate only once the window closes; otherwise
+ * early successes would be counted while early non-successes were not,
+ * inflating recent figures.
+ * - not_applicable: the opportunity was won or lost before the follow-up
+ *   became due (closed before the window opened, or closed inside the window
+ *   before any follow-up happened)
+ *
+ * One activity can satisfy at most one milestone: milestones are assigned in
+ * order, each taking the earliest unused qualifying activity in its window.
+ */
+
+export type MilestoneStatus = "completed" | "missed" | "in_progress" | "not_applicable";
+
+export interface MilestoneWindow {
+  key: string;
+  label: string;
+  start: Date;
+  end: Date;
+}
+
+export interface FollowUpRow {
+  opportunityId: string;
+  name: string;
+  ownerId: string;
+  productLine: string | null;
+  firstQuoteAt: Date;
+  amount: number | null;
+  milestones: { key: string; label: string; status: MilestoneStatus; final: boolean; windowEnd: Date; activityAt: Date | null }[];
+  allComplete: boolean | null;
+  legacyCallWithin14: boolean | null;
+}
+
+export interface MilestoneSummary {
+  key: string;
+  label: string;
+  /** Completed, window closed. */
+  completed: number;
+  missed: number;
+  /** Window still open (completed early or not yet done). Not in the rate yet. */
+  inProgress: number;
+  notApplicable: number;
+  rate: Ratio;
+}
+
+export interface FollowUpResult {
+  quotes: number;
+  milestones: MilestoneSummary[];
+  /** Headline: quotes that completed every applicable milestone. */
+  allMilestones: Ratio;
+  /** Historical comparison: any outbound call within 14 days of the quote. */
+  legacyCallWithin14: Ratio;
+  excludedBeforeCoverage: number;
+  coverage: Coverage;
+  rows: FollowUpRow[];
+}
+
+export function milestoneWindow(m: FollowUpMilestone, t0: Date, ctx: MetricContext): MilestoneWindow {
+  const tz = ctx.cal.timezone;
+  if (m.basis === "business_days") {
+    const start =
+      m.startOffset === 0
+        ? t0
+        : closeOfBusinessDay(addBusinessDaysToKey(businessDayKeyFor(t0, ctx.cal), m.startOffset - 1, ctx.cal), ctx.cal);
+    return { key: m.key, label: m.label, start, end: businessDayDeadline(t0, m.endOffset, ctx.cal) };
+  }
+  const k0 = dateKeyInTz(t0, tz);
+  const start = m.startOffset === 0 ? t0 : startOfDayInTz(addDaysToKey(k0, m.startOffset), tz);
+  const end = startOfDayInTz(addDaysToKey(k0, m.endOffset + 1), tz);
+  return { key: m.key, label: m.label, start, end };
+}
+
+/**
+ * Evaluate every milestone for one quoted opportunity.
+ * Exported for reuse by the Action Center.
+ */
+export function evaluateMilestones(ctx: MetricContext, q: QuotedOpportunity, activities?: Activity[]) {
+  const acts =
+    activities ??
+    ctx
+      .activitiesFor(q.relationKeys)
+      .filter((a) => isFollowUpActivity(a, ctx.rules) && byAllowedUser(a, q.ownerId, ctx.rules));
+  const used = new Set<string>();
+  const closedAt = q.opp.isClosed ? q.opp.closedAt : null;
+  const now = ctx.asOf.getTime();
+  const t0 = q.firstQuoteAt.getTime();
+
+  return ctx.rules.followUpMilestones.map((m) => {
+    const w = milestoneWindow(m, q.firstQuoteAt, ctx);
+    const ws = w.start.getTime();
+    const we = w.end.getTime();
+    const windowClosed = we <= now;
+    if (closedAt && closedAt.getTime() < ws) {
+      return { window: w, status: "not_applicable" as MilestoneStatus, activityAt: null, final: true };
+    }
+    const latest = Math.min(we, closedAt ? closedAt.getTime() : Infinity, now);
+    const hit = acts.find((a) => {
+      const t = a.occurredAt.getTime();
+      return !used.has(a.id) && t > t0 && t >= ws && t <= latest;
+    });
+    if (hit) {
+      used.add(hit.id);
+      return { window: w, status: "completed" as MilestoneStatus, activityAt: hit.occurredAt, final: windowClosed };
+    }
+    if (closedAt && closedAt.getTime() <= Math.min(we, now)) {
+      return { window: w, status: "not_applicable" as MilestoneStatus, activityAt: null, final: true };
+    }
+    if (!windowClosed) return { window: w, status: "in_progress" as MilestoneStatus, activityAt: null, final: false };
+    return { window: w, status: "missed" as MilestoneStatus, activityAt: null, final: true };
+  });
+}
+
+export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRange): FollowUpResult {
+  const { effective, coverage } = clipToCallCoverage(ctx, range);
+  const summaries: MilestoneSummary[] = ctx.rules.followUpMilestones.map((m) => ({
+    key: m.key,
+    label: m.label,
+    completed: 0,
+    missed: 0,
+    inProgress: 0,
+    notApplicable: 0,
+    rate: ratio(0, 0),
+  }));
+  const rows: FollowUpRow[] = [];
+  let allNum = 0;
+  let allDen = 0;
+  let legacyNum = 0;
+  let legacyDen = 0;
+  let excluded = 0;
+
+  for (const q of quotedOppsInScope(ctx, scope, range)) {
+    if (!effective || q.firstQuoteAt.getTime() < effective.start.getTime()) {
+      excluded++;
+      continue;
+    }
+    const related = ctx.activitiesFor(q.relationKeys).filter((a) => byAllowedUser(a, q.ownerId, ctx.rules));
+    const results = evaluateMilestones(
+      ctx,
+      q,
+      related.filter((a) => isFollowUpActivity(a, ctx.rules)),
+    );
+
+    results.forEach((r, i) => {
+      const s = summaries[i];
+      if (!r.final) s.inProgress++;
+      else if (r.status === "completed") s.completed++;
+      else if (r.status === "missed") s.missed++;
+      else s.notApplicable++;
+    });
+
+    const final = results.every((r) => r.final);
+    const applicable = results.filter((r) => r.status === "completed" || r.status === "missed");
+    let allComplete: boolean | null = null;
+    if (final && applicable.length > 0) {
+      allComplete = applicable.every((r) => r.status === "completed");
+      allDen++;
+      if (allComplete) allNum++;
+    }
+
+    // Historical call-based measure: any outbound call within 14 days.
+    const legacyEnd = q.firstQuoteAt.getTime() + 14 * DAY_MS;
+    let legacy: boolean | null = null;
+    if (legacyEnd <= ctx.asOf.getTime()) {
+      legacy = related.some(
+        (a) => isLegacyFollowUpCall(a) && a.occurredAt.getTime() > q.firstQuoteAt.getTime() && a.occurredAt.getTime() <= legacyEnd,
+      );
+      legacyDen++;
+      if (legacy) legacyNum++;
+    }
+
+    rows.push({
+      opportunityId: q.opp.id,
+      name: q.displayName,
+      ownerId: q.ownerId,
+      productLine: q.productLine,
+      firstQuoteAt: q.firstQuoteAt,
+      amount: q.amount,
+      milestones: results.map((r) => ({
+        key: r.window.key,
+        label: r.window.label,
+        status: r.status,
+        final: r.final,
+        windowEnd: r.window.end,
+        activityAt: r.activityAt,
+      })),
+      allComplete,
+      legacyCallWithin14: legacy,
+    });
+  }
+
+  for (const s of summaries) s.rate = ratio(s.completed, s.completed + s.missed);
+
+  return {
+    quotes: rows.length,
+    milestones: summaries,
+    allMilestones: ratio(allNum, allDen),
+    legacyCallWithin14: ratio(legacyNum, legacyDen),
+    excludedBeforeCoverage: excluded,
+    coverage,
+    rows,
+  };
+}
