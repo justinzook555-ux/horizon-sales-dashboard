@@ -7,9 +7,9 @@ import { z } from "zod";
  * automated-email rules, conversation types) is left empty.
  *
  * Every section starts unverified. The sync refuses to import a section
- * until an administrator has checked it against the real org (run
- * `npm run sf:inspect`, compare, then tick "Verified" in Settings →
- * Integrations). Nothing here is assumed to be correct.
+ * until an administrator has checked it against the real org (Settings →
+ * Connections & data → "Scan Salesforce setup", compare, then tick
+ * "Verified"). Nothing here is assumed to be correct.
  */
 
 const apiName = z

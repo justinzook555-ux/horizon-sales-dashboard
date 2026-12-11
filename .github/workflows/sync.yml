@@ -1,0 +1,65 @@
+# Daytime data refresh (free).
+#
+# Vercel's free plan runs each scheduled job only once a night (vercel.json).
+# This workflow asks the dashboard to sync Salesforce/RingCentral and
+# QuickBooks every 30 minutes on weekdays, 11:00-23:30 UTC (about 7 am-7 pm
+# Eastern in summer, 6 am-6 pm in winter). Keep it in step with
+# src/lib/integrations/schedule.ts.
+#
+# Setup (GitHub -> this repository -> Settings -> Secrets and variables ->
+# Actions):
+#   * Variables tab: APP_URL = the dashboard's address, e.g.
+#     https://horizon-sales.vercel.app (no trailing slash)
+#   * Secrets tab:   CRON_SECRET = the same value as CRON_SECRET in Vercel
+# Until both are set, every run ends quietly without doing anything.
+#
+# Cost: about 600 of the 2,000 free GitHub Actions minutes a month that
+# private repositories get on GitHub's free plan.
+
+name: Sync data
+
+on:
+  schedule:
+    - cron: "*/30 11-23 * * 1-5"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: sync-data
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Sync Salesforce, RingCentral and QuickBooks
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::notice::Not set up yet: add the APP_URL variable and the CRON_SECRET secret (see the top of this file). Nothing was synced."
+            exit 0
+          fi
+          failed=0
+          for job in salesforce quickbooks; do
+            rm -f result.json
+            code=$(curl -sS -o result.json -w '%{http_code}' --max-time 300 \
+              -H "Authorization: Bearer $CRON_SECRET" "${APP_URL%/}/api/cron/$job") || code=000
+            echo "$job: HTTP $code"
+            cat result.json 2>/dev/null || true
+            echo
+            if [ "$code" = "000" ]; then
+              echo "::error::$job: could not reach the dashboard at $APP_URL. Check the APP_URL variable and that the site is up."
+              failed=1
+            elif [ "$code" = "401" ]; then
+              echo "::error::$job: the dashboard refused the request. CRON_SECRET here must match CRON_SECRET in Vercel."
+              failed=1
+            elif [ "$code" -ge 400 ] 2>/dev/null; then
+              echo "::error::$job sync failed (HTTP $code). See Settings -> Connections & data -> Sync history in the dashboard."
+              failed=1
+            fi
+          done
+          exit $failed

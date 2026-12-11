@@ -1,8 +1,8 @@
 # Setup: credentials and where to get them
 
 **Rule one:** credentials are typed only into Vercel's *Environment
-Variables* screen (and, for the one-time setup scripts, into a `.env.local`
-file on your own computer, which git ignores). Never paste a key, secret or
+Variables* screen (plus one copy of `CRON_SECRET` in GitHub's *Actions
+secrets*, see Deployment). Never paste a key, secret or
 password into chat, email, a ticket, a spreadsheet, or any file that is
 committed. If one leaks, rotate it (instructions per service below).
 
@@ -60,30 +60,51 @@ Vercel and redeploy.
 ## 2. App address and cron secret
 
 - `APP_URL`: the dashboard's web address, e.g.
-  `https://horizon-sales.vercel.app` or a company subdomain. No trailing slash.
-- `CRON_SECRET`: a long random value. Generate one on a Mac in Terminal:
+  `https://horizon-sales-dashboard.vercel.app` or a company subdomain. No
+  trailing slash.
+- `CRON_SECRET`: a long random value that the scheduled sync jobs must
+  present; anyone without it is refused. Make one on a Mac: open
+  **Terminal** (Applications → Utilities), type the command below, press
+  Return, and copy the line it prints:
   ```bash
   openssl rand -base64 32
   ```
-  Copy the output straight into Vercel. Vercel sends it automatically to the
-  scheduled sync jobs; anyone without it is refused.
-- `DATA_MODE`: set to `live` only when Supabase is ready. Until then, leave
-  it unset and the site shows labelled demo data.
+  Paste it into Vercel as `CRON_SECRET`, and the same value into GitHub as
+  the `CRON_SECRET` Actions secret (Deployment → "Turning on the daytime
+  refresh"). Don't save it anywhere else.
+- `DATA_MODE`: `live` (set when the Vercel project is created). Without it
+  the site shows labelled demo data with no sign-in, which must not be
+  published.
 
 ---
 
 ## 3. First administrator
 
-Once Supabase is set up, give yourself access (one time). On a computer with
-this project and Node.js:
+Give yourself access once, entirely in Supabase's own screens (nothing to
+install):
 
-1. Copy `.env.example` to `.env.local` and fill in the three Supabase values
-   (this file never leaves your computer and is ignored by git).
-2. Run:
-   ```bash
-   npm run setup:admin -- you@horizonstructures.com "Your Name"
+1. **Authentication → Users → Add user → Create new user.** Enter your work
+   email and any long password (it is never used: sign-in is by emailed
+   link), tick **Auto Confirm User**, and click **Create user**.
+2. **SQL Editor → New query.** Paste the following, change the email (twice)
+   and the name to yours, and click **Run**:
+   ```sql
+   insert into public.app_users (id, email, name, role, active)
+   select id, lower(email), 'Your Name', 'admin', true
+   from auth.users
+   where lower(email) = lower('you@horizonstructures.com')
+   on conflict (id) do update set role = 'admin', active = true;
+
+   insert into public.audit_log (actor, action, detail)
+   values ('Supabase SQL editor', 'user.create_admin', 'you@horizonstructures.com made administrator');
    ```
+   It should report success. If the dashboard later says you have no access,
+   the email typed here didn't match the user created in step 1.
 3. Open `APP_URL/login`, enter your email, and click the link you receive.
+
+(Developers with Node.js can do the same with
+`npm run setup:admin -- you@example.com "Your Name"` and a `.env.local`
+holding the Supabase values.)
 
 Everyone else is then added in **Settings → Users** (no email is sent until
 they request a sign-in link). Reps must be linked to their Salesforce user.
@@ -127,16 +148,15 @@ dashboard **read-only** access and needs a Salesforce edition with API access
      `https://horizonstructures.lightning.force.com` →
      `SALESFORCE_INSTANCE_URL` (only for "Open in Salesforce" links)
 4. **Verify the field mapping** (required before any data is imported):
-   1. In `.env.local` on your computer, add the three Salesforce values.
-   2. Run:
-      ```bash
-      npm run sf:inspect
-      ```
-      It writes `reports/salesforce-schema-<date>.md`: every relevant field,
-      picklist values, and how often each value is actually used (for
-      example which call results RingCentral writes). It changes nothing
-      in Salesforce. The report folder is git-ignored because it can contain
-      user names.
+   1. Put the Salesforce values in Vercel and redeploy.
+   2. In **Settings → Connections & data**, click **Scan Salesforce setup**.
+      It lists every relevant field, its picklist values, and how often each
+      value is actually used (for example which call results RingCentral
+      writes). It changes nothing in Salesforce and stores nothing; only
+      administrators can open it. **Download as a file** saves a copy to
+      share with your Salesforce administrator (it can include user names,
+      so keep it internal). Developers can produce the same report with
+      `npm run sf:inspect`.
    3. In **Settings → Connections & data → Salesforce field mapping**, go
       through each section with the report (and your Salesforce admin),
       correct any field names, list the real values, and tick **Verified**.

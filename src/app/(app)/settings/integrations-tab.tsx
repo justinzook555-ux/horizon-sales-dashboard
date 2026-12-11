@@ -1,4 +1,5 @@
 import { CheckCircle2, CircleDashed, ExternalLink, XCircle } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { ConfirmButton } from "@/components/settings/confirm-button";
 import { PendingButton } from "@/components/settings/pending-button";
@@ -204,7 +205,7 @@ export async function IntegrationsTab({ viewer }: { viewer: Viewer }) {
       )}
       {d.loadError && <Notice tone="warning">Some connection details could not be loaded: {d.loadError}</Notice>}
 
-      <Section title="Sync status" description="Salesforce and RingCentral sync every 15 minutes, QuickBooks hourly, and a reconciliation runs nightly.">
+      <Section title="Sync status" description="Salesforce, RingCentral and QuickBooks sync every 30 minutes during the working day on weekdays and once every night; a reconciliation also runs nightly. Sync now runs one straight away.">
         <div className="grid gap-3 md:grid-cols-3">
           {w.sync.sources.map((s) => (
             <Card key={s.source}>
@@ -219,7 +220,7 @@ export async function IntegrationsTab({ viewer }: { viewer: Viewer }) {
                   <dt className="text-ink-3">Last attempt</dt>
                   <dd>{s.lastAttemptAt ? dateTime(s.lastAttemptAt, tz) : "—"}</dd>
                   <dt className="text-ink-3">Schedule</dt>
-                  <dd>{s.expectedEveryMinutes >= 1440 ? "Nightly" : s.expectedEveryMinutes >= 60 ? "Hourly" : `Every ${s.expectedEveryMinutes} minutes`}</dd>
+                  <dd>{s.schedule}</dd>
                 </dl>
                 {s.message && <p className="text-[12px] text-ink-2">{s.message}</p>}
                 <SyncButton
@@ -273,7 +274,21 @@ export async function IntegrationsTab({ viewer }: { viewer: Viewer }) {
 
       <Section
         title="Salesforce field mapping"
-        description="Which Salesforce fields hold each piece of data. Standard fields are pre-filled as suggestions only. Run npm run sf:inspect to list Horizon's real fields and values, compare, then tick Verified. Nothing is imported from a section until it is verified."
+        description="Which Salesforce fields hold each piece of data. Standard fields are pre-filled as suggestions only. Scan the Salesforce setup to see Horizon's real fields and values, compare each section, then tick Verified. Nothing is imported from a section until it is verified."
+        actions={
+          live && d.salesforceConfigured ? (
+            <Link
+              href="/settings/salesforce-report"
+              className="inline-flex h-9 items-center rounded-md border border-line-strong bg-surface px-3 text-[13px] font-medium hover:bg-hover"
+            >
+              Scan Salesforce setup
+            </Link>
+          ) : (
+            <Button variant="outline" disabled title={live ? "Set the Salesforce settings in Vercel first." : "Not available in demo mode."}>
+              Scan Salesforce setup
+            </Button>
+          )
+        }
       >
         {d.sfBlocked && (
           <div className="mb-3">

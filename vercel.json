@@ -1,8 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
-    { "path": "/api/cron/salesforce", "schedule": "*/15 * * * *" },
-    { "path": "/api/cron/quickbooks", "schedule": "7 * * * *" },
-    { "path": "/api/cron/reconcile", "schedule": "30 7 * * *" }
+    { "path": "/api/cron/salesforce", "schedule": "0 6 * * *" },
+    { "path": "/api/cron/quickbooks", "schedule": "0 7 * * *" },
+    { "path": "/api/cron/reconcile", "schedule": "0 8 * * *" }
   ]
 }

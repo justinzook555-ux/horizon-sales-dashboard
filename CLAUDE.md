@@ -1,0 +1,120 @@
+# CLAUDE.md — Horizon Sales Performance Dashboard
+
+## Who you're working with
+
+The maintainer is **not a software engineer** and is new to git. They know
+the sales team, Salesforce and the business far better than the code.
+
+- **Explain in plain English** what you're about to do and why, in a
+  sentence or two, before doing it. Define unavoidable technical words the
+  first time.
+- **One step at a time.** When they must do something themselves (Vercel,
+  Supabase, GitHub, Salesforce), give numbered, click-by-click steps and
+  wait for them to confirm before moving on.
+- **You run the commands** and report the results in plain words.
+- **Never ask them to paste a key, secret, password or token into chat.**
+  Secrets live only in Vercel → Project → Settings → Environment Variables,
+  plus one copy of `CRON_SECRET` in GitHub → Settings → Secrets and
+  variables → Actions. Point them to the screen; they type the value there.
+- If something goes wrong, say so plainly, say what it means for the live
+  dashboard (usually: nothing has changed yet), and propose the fix.
+
+## What this is
+
+An internal, read-only web app that measures seven sales KPIs per rep and
+for the team, from Salesforce (with RingCentral call logs) and QuickBooks.
+Next.js + TypeScript, Supabase (database and sign-in), hosted on Vercel's
+free (Hobby) plan. See `README.md` for the layout of the code and `docs/`
+for setup, deployment, metric definitions and data validation.
+
+**Pushing to `main` updates the live dashboard** (Vercel deploys it in about
+a minute). Always show a plain-English summary of the change and get a clear
+"yes" before pushing to `main`. Never push something whose checks fail.
+
+## Rules that must not be broken
+
+1. **Read-only.** Never write to Salesforce or QuickBooks, and never contact
+   customers. The integrations only read.
+2. **No made-up data or rules.** Never present demo or invented figures as
+   real, never invent historical numbers, and never assume a Salesforce or
+   QuickBooks field mapping or a business rule. Unknowns stay visible as
+   unverified/unconfirmed in Settings until the maintainer or management
+   decides.
+3. **Missing data is never zero.** RingCentral history starts September 16,
+   2026; earlier call data is "not available", not 0.
+4. **Secrets stay on the server.** Never put credentials in code, in the
+   browser bundle, in docs or in commits. Only `NEXT_PUBLIC_*` values may
+   reach the browser.
+5. **Permissions are checked on the server** for every page, action and API
+   route, and the database enforces the same rules with row-level security.
+   Reps see only their own data.
+6. **Don't publish demo mode.** It has no sign-in. The live site must run
+   with `DATA_MODE=live`.
+7. **Excluded people** (Mark Zook, Nicole Bucala) never appear anywhere.
+8. Keep the repository **private**.
+
+## The routine for every change
+
+1. **Start from the latest version:** `git status`, then `git pull`. If
+   there are leftover uncommitted changes, ask whether they're intentional.
+2. **Make the change.** Metric definitions are in `docs/METRICS.md`; keep
+   it accurate when a calculation changes. Schedules live in three places
+   that must agree: `vercel.json`, `.github/workflows/sync.yml` and
+   `src/lib/integrations/schedule.ts`.
+3. **Check the work** (needs Node.js 20.9 or newer; the maintainer's Mac
+   doesn't have it, so run these in a cloud session, or ask before
+   installing anything):
+   ```bash
+   npm ci
+   ```
+   ```bash
+   npm run typecheck
+   ```
+   ```bash
+   npm test
+   ```
+   ```bash
+   npm run build
+   ```
+   All must pass. Never "fix" a failing test by changing what it expects
+   unless the change was meant to alter that result, and say so.
+4. **Get the maintainer's OK:** plain-English summary, before/after example
+   where numbers change, and the list of files changed. Ask: *"Ready to
+   publish this to the live dashboard?"*
+5. **Commit and push** with a message a non-engineer can read later, e.g.
+   `Count in-person visits as follow-up`.
+6. **Verify:** check the deployment finished (Vercel → Deployments shows
+   **Ready**, or the commit's status on GitHub), then that the live site
+   still refuses unauthenticated sync requests:
+   ```bash
+   curl -s -o /dev/null -w "%{http_code}\n" APP_URL/api/cron/salesforce
+   ```
+   Expect `401`. Ask the maintainer to open the dashboard and confirm the
+   page you changed looks right.
+
+## If something broke on the live dashboard
+
+- **Fastest fix:** Vercel → Deployments → last good deployment → **⋯** →
+  **Promote to Production**. Then fix it in git, because the next push to
+  `main` deploys whatever is there.
+- **Undo in git:** `git revert HEAD`, push, and Vercel redeploys the previous
+  behaviour. Tell the maintainer what you're undoing first.
+- **Data looks wrong or old:** Settings → Connections & data → Sync history
+  shows each run's message; GitHub → Actions → Sync data shows the daytime
+  runs.
+
+## Glossary (for explaining to the maintainer)
+
+- **Repository (repo):** the project's folder plus its full history, kept on
+  GitHub.
+- **Commit:** a saved snapshot with a short note. You can always go back.
+- **Push / pull:** send commits up to GitHub / bring newer ones down.
+- **`main`:** the main line of history. Whatever is on `main` is live.
+- **Deploy:** Vercel taking the latest version from GitHub and putting it on
+  the website. Happens automatically after each push to `main`.
+- **Environment variable:** a setting stored in Vercel (like a key) that the
+  site reads but that isn't in the code.
+- **Sync:** the dashboard copying new and changed records from Salesforce or
+  QuickBooks into its own database. It never changes the originals.
+- **GitHub Actions:** GitHub's free scheduler; here it asks the dashboard to
+  sync every 30 minutes during the working day.

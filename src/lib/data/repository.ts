@@ -24,8 +24,8 @@ export interface SourceFreshness {
   lastSuccessAt: string | null;
   lastAttemptAt: string | null;
   lastStatus: SyncRunStatus | null;
-  /** Expected maximum age before data counts as stale, in minutes. */
-  expectedEveryMinutes: number;
+  /** When this job is scheduled to run, in plain words. */
+  schedule: string;
   state: "fresh" | "stale" | "failing" | "never" | "not_configured" | "demo";
   message: string | null;
 }

@@ -1,3 +1,4 @@
+import { SYNC_SCHEDULE } from "@/lib/integrations/schedule";
 import { DEFAULT_BUSINESS_RULES, type BusinessRules } from "@/lib/config/business-rules";
 import type { Dataset, SalesRep } from "@/lib/domain/types";
 import type { TargetRecord } from "@/lib/metrics/targets";
@@ -112,18 +113,18 @@ export class DemoRepository implements DataRepository {
   }
   async getSyncStatus(): Promise<SyncStatus> {
     const at = this.s.bootedAt;
-    const demo = (source: "salesforce" | "quickbooks" | "reconcile", label: string, every: number) => ({
+    const demo = (source: "salesforce" | "quickbooks" | "reconcile", label: string) => ({
       source,
       label,
       lastSuccessAt: at,
       lastAttemptAt: at,
       lastStatus: "success" as const,
-      expectedEveryMinutes: every,
+      schedule: SYNC_SCHEDULE[source].label,
       state: "demo" as const,
       message: "Demonstration data generated in memory. No external system is connected.",
     });
     return {
-      sources: [demo("salesforce", "Salesforce & RingCentral", 15), demo("quickbooks", "QuickBooks", 60), demo("reconcile", "Nightly reconciliation", 1440)],
+      sources: [demo("salesforce", "Salesforce & RingCentral"), demo("quickbooks", "QuickBooks"), demo("reconcile", "Nightly reconciliation")],
       lastSuccessfulSync: at,
       anyStale: false,
     };

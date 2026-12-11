@@ -1,76 +1,126 @@
-# Deployment (Vercel)
+# Deployment (Vercel free plan + GitHub Actions)
 
-The dashboard lives in the `sales-dashboard/` folder of the private GitHub
-repository `justinzook555-ux/Justin`, next to the shipping calculator. The
-two are completely separate: the shipping calculator deploys to Netlify from
-the repository root (`netlify.toml` publishes only `public/`), and the
-dashboard deploys to Vercel from `sales-dashboard/`. Changing one does not
-change the other.
+The dashboard is its own private GitHub repository,
+`justinzook555-ux/horizon-sales-dashboard`. Vercel builds and hosts it:
+every push to `main` updates the live dashboard about a minute later. It has
+nothing to do with the shipping calculator (Netlify, separate repository).
+
+Everything runs on free plans:
+
+| Service | Plan | Used for |
+|---|---|---|
+| Vercel | Hobby (free) | Hosting, sign-in pages, the nightly sync jobs |
+| GitHub Actions | Included with GitHub Free | The daytime data refresh (every 30 minutes on weekdays) |
+| Supabase | Free | Database, sign-in, history |
+
+Vercel describes Hobby as being for personal, non-commercial use. If Vercel
+asks, or more frequent syncs are wanted, upgrading to Pro needs no code
+change (the daytime schedule can then move into `vercel.json`).
 
 ## One-time setup
 
-1. https://vercel.com → **Add New → Project** → import
-   `justinzook555-ux/Justin` (grant Vercel access to that one repository).
-2. **Root Directory:** `sales-dashboard`. Framework: Next.js (detected).
-   Leave build and install commands as default.
-3. **Settings → Git → Ignored Build Step:** choose "Only build if there are
-   changes in the root directory" (so shipping-calculator commits don't
-   redeploy the dashboard).
-4. **Settings → Environment Variables** (Production): add the values from
-   [SETUP.md](SETUP.md). Start with nothing, or only `DATA_MODE` unset, to
-   publish the demo first.
-5. Deploy. Note the address Vercel gives you; that is `APP_URL` (or add a
-   company subdomain under **Settings → Domains**).
+1. Go to https://vercel.com and **Sign Up → Continue with GitHub**, choosing
+   the Hobby plan.
+2. **Add New → Project**. When Vercel asks for GitHub access, give it access
+   to **only** `horizon-sales-dashboard`. Click **Import** next to it.
+3. Leave the framework (Next.js) and Root Directory as detected.
+4. Open **Environment Variables** on the same screen and add one:
+   `DATA_MODE` = `live`.
+   With live mode and no database yet, the site shows only a "Setup needed"
+   page, so nothing is visible to anyone before sign-in works. (Demo mode
+   has no sign-in; don't publish it, because anyone with the address could
+   open it.)
+5. Click **Deploy**. The address Vercel gives you (for example
+   `https://horizon-sales-dashboard.vercel.app`) is `APP_URL`.
+6. Check **Settings → Functions**: *Fluid Compute* should be on (the default
+   for new projects). It allows each sync request its full 5 minutes.
+7. Continue with [SETUP.md](SETUP.md). After adding or changing any
+   environment variable, redeploy: **Deployments** → the top entry's **⋯**
+   menu → **Redeploy**.
 
 ## Scheduled syncs
 
-`vercel.json` schedules three jobs (times are UTC):
+Times are UTC. 11:00–23:30 UTC is about 7 am–7 pm Eastern in summer and
+6 am–6 pm in winter.
 
-| Job | Schedule | Does |
+| What | When | Run by |
 |---|---|---|
-| `/api/cron/salesforce` | every 15 minutes | Salesforce + RingCentral call logs (incremental) |
-| `/api/cron/quickbooks` | hourly at :07 | QuickBooks invoices, sales receipts, credits |
-| `/api/cron/reconcile` | 07:30 UTC daily (2:30 or 3:30 am Eastern) | compares with Salesforce, removes purged records, writes the data-quality report |
+| Salesforce + RingCentral call logs | Every 30 minutes, Monday–Friday, 11:00–23:30 | GitHub Actions (`.github/workflows/sync.yml`) |
+| QuickBooks | Every 30 minutes, Monday–Friday, 11:00–23:30 | GitHub Actions |
+| Salesforce + RingCentral call logs | Nightly, between 06:00 and 07:00 | Vercel Cron (`vercel.json`) |
+| QuickBooks | Nightly, between 07:00 and 08:00 | Vercel Cron |
+| Reconciliation and data-quality report | Nightly, between 08:00 and 09:00 | Vercel Cron |
 
-- **A 15-minute schedule needs Vercel Pro.** The Hobby plan only allows cron
-  jobs that run once a day, and Vercel refuses to deploy a project whose
-  `vercel.json` asks for more. On Hobby, change all three schedules in
-  `vercel.json` to once a day (administrators can still press *Sync now*
-  in Settings at any time).
-- Cron jobs run only on the **production** deployment. The jobs refuse to
-  run unless `CRON_SECRET` is set (Vercel then sends it automatically as
-  `Authorization: Bearer …`).
-- Each job has a 5-minute limit. A large first sync simply continues on the
-  next run; progress is saved after every page of records.
+Administrators can also press **Sync now** in Settings → Connections & data
+at any time.
+
+**Turning on the daytime refresh (once, after `APP_URL` and `CRON_SECRET`
+are set in Vercel):**
+
+1. On GitHub, open the `horizon-sales-dashboard` repository → **Settings** →
+   **Secrets and variables** → **Actions**.
+2. **Variables** tab → **New repository variable**: name `APP_URL`, value
+   the dashboard address (no trailing slash).
+3. **Secrets** tab → **New repository secret**: name `CRON_SECRET`, value
+   the same one you put in Vercel.
+4. **Actions** tab → **Sync data** → **Run workflow**. A green tick means it
+   worked. A red cross means the dashboard refused or failed. Click it to
+   see why (most often `CRON_SECRET` doesn't match Vercel's).
+
+Until both are set, the workflow ends quietly without doing anything.
+
+Notes:
+
+- The jobs refuse to run unless `CRON_SECRET` is set; Vercel sends it to its
+  own nightly jobs automatically, and the GitHub workflow sends the copy
+  stored in GitHub.
+- Each request has 5 minutes (the Hobby limit). The dashboard stops a sync
+  after 4 minutes and the next run carries on where it left off (progress is
+  saved after every page of records), so a large first import simply takes
+  several runs. Pressing **Sync now** a few times speeds it up.
+- GitHub can start scheduled runs late when it is busy, and Vercel may miss
+  a nightly run now and then. The dashboard allows an hour of lateness
+  before it shows **Behind schedule** (top right of every page).
+- Cost: about 600 of the 2,000 free GitHub Actions minutes a month that
+  private repositories get on GitHub Free.
+- To change the schedule, change `.github/workflows/sync.yml`, `vercel.json`
+  and `src/lib/integrations/schedule.ts` together.
 
 ## Going live checklist
 
-1. Supabase project, migrations, first administrator (SETUP §1–3).
-2. `DATA_MODE=live`, `APP_URL`, `CRON_SECRET` set; redeploy.
-3. Salesforce credentials; `npm run sf:inspect`; mapping verified (SETUP §4).
-   The first sync loads from 1 January two years back. For older history:
-   ```bash
-   npm run sync:backfill -- --from 2024-01-01
-   ```
-4. Reps added on Settings → Representatives, users on Settings → Users.
-5. Settings → Goals: *Load reference figures* (benchmarks from the brief,
+1. Vercel project created with `DATA_MODE=live` (above).
+2. Supabase project, tables, sign-in settings (SETUP §1).
+3. `APP_URL` and `CRON_SECRET` in Vercel; redeploy (SETUP §2).
+4. First administrator (SETUP §3). Sign in.
+5. Daytime refresh turned on in GitHub (above).
+6. Salesforce credentials in Vercel; redeploy. **Settings → Connections &
+   data → Scan Salesforce setup**; go through the field mapping with your
+   Salesforce administrator and tick **Verified** (SETUP §4). The first
+   sync then loads records from 1 January two years back.
+7. Reps on Settings → Representatives, everyone else on Settings → Users.
+8. Settings → Goals: **Load reference figures** (benchmarks from the brief,
    labelled unverified/provisional/proposed), then add approved targets.
-6. Settings → Business rules: review every group with management and tick
+9. Settings → Business rules: review every group with management and tick
    *confirmed*.
-7. QuickBooks (SETUP §5) when ready.
-8. Work through [DATA-VALIDATION.md](DATA-VALIDATION.md) before relying on
-   the numbers.
+10. QuickBooks (SETUP §5) when ready.
+11. Work through [DATA-VALIDATION.md](DATA-VALIDATION.md) before anyone
+    relies on the numbers.
 
 ## Checking it is working
 
-- **Freshness** (top right of every page) shows the last successful sync
-  for each source. Amber or red means behind schedule or failing; open
-  Settings → Connections & data → Sync history for the message.
-- `GET /api/cron/salesforce` without the secret must return 401.
-- A blocked Salesforce run with "field mapping not verified" means step 3
-  is incomplete. Nothing is imported until it is.
+- **Freshness** (top right of every page) shows the last successful sync.
+  Amber or red means behind schedule or failing; open Settings →
+  Connections & data → Sync history for the message.
+- On GitHub, **Actions → Sync data** lists every daytime run with a tick or
+  a cross.
+- Opening `APP_URL/api/cron/salesforce` in a browser must say
+  `Unauthorized` (it needs the secret).
+- A Salesforce run marked *blocked* with "field mapping not verified" means
+  checklist step 6 is incomplete. Nothing is imported until it is.
 
 ## Rolling back
 
-Vercel → **Deployments** → pick the last good deployment → **Promote to
-Production**. The database is unaffected by rolling back code.
+Vercel → **Deployments** → pick the last good deployment → **⋯** →
+**Promote to Production**. The site goes back to that version immediately;
+the database is not affected. Then undo the change in GitHub, because the
+next push to `main` deploys whatever is there.

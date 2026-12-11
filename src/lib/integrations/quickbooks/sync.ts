@@ -7,7 +7,7 @@ import { QuickBooksClient, connectionStatus } from "./client";
 import { entitiesFor, transactionRow, type QbTransaction } from "./normalize";
 
 /**
- * Hourly QuickBooks Online sync (read-only). Reads invoices, sales receipts
+ * QuickBooks Online sync (read-only). Reads invoices, sales receipts
  * and (optionally) credits changed since the last run, and removes deleted
  * ones using QuickBooks' change feed. Rows are stored even before the rep
  * and deal mapping is verified, so the completeness report can show what is

@@ -9,7 +9,7 @@ once they reconcile).
 ## 1. Before trusting any number
 
 1. Every required section of **Settings → Connections & data → Salesforce
-   field mapping** is verified against `npm run sf:inspect`'s report.
+   field mapping** is verified against the **Scan Salesforce setup** report.
 2. The nightly **reconciliation** shows no missing records and no business
    days without call data (Settings → Connections & data → Data
    completeness).

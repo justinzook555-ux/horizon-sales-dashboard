@@ -4,6 +4,7 @@ import type { MeasureKey } from "@/lib/config/metrics";
 import type { Activity, Dataset, Lead, Opportunity, Quote, SaleTransaction, SalesRep } from "@/lib/domain/types";
 import type { TargetRecord } from "@/lib/metrics/targets";
 import { quickbooksConfigured, salesforceConfigured } from "@/lib/env";
+import { SYNC_SCHEDULE, isBehindSchedule } from "@/lib/integrations/schedule";
 import { fetchAll, supabaseAdmin } from "@/lib/supabase/admin";
 import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
 import type {
@@ -31,10 +32,10 @@ const s = (v: unknown) => (v === null || v === undefined ? null : String(v));
 
 const DAY = 86_400_000;
 
-const SOURCES: { source: SyncSource; label: string; every: number }[] = [
-  { source: "salesforce", label: "Salesforce & RingCentral", every: 15 },
-  { source: "quickbooks", label: "QuickBooks", every: 60 },
-  { source: "reconcile", label: "Nightly reconciliation", every: 1440 },
+const SOURCES: { source: SyncSource; label: string }[] = [
+  { source: "salesforce", label: "Salesforce & RingCentral" },
+  { source: "quickbooks", label: "QuickBooks" },
+  { source: "reconcile", label: "Nightly reconciliation" },
 ];
 
 export class SupabaseRepository implements DataRepository {
@@ -225,7 +226,7 @@ export class SupabaseRepository implements DataRepository {
       if ((src.source === "salesforce" && !salesforceConfigured()) || (src.source === "quickbooks" && !quickbooksConfigured())) state = "not_configured";
       else if (!lastRow) state = "never";
       else if (lastStatus === "failed" || lastStatus === "blocked") state = "failing";
-      else if (!lastSuccessAt || now - new Date(lastSuccessAt).getTime() > src.every * 2.5 * 60000) state = "stale";
+      else if (isBehindSchedule(SYNC_SCHEDULE[src.source], lastSuccessAt, new Date(now))) state = "stale";
       else state = "fresh";
       if (lastSuccessAt && (!lastSuccess || lastSuccessAt > lastSuccess) && src.source !== "reconcile") lastSuccess = lastSuccessAt;
       sources.push({
@@ -234,7 +235,7 @@ export class SupabaseRepository implements DataRepository {
         lastSuccessAt,
         lastAttemptAt: (lastRow?.started_at as string | undefined) ?? null,
         lastStatus,
-        expectedEveryMinutes: src.every,
+        schedule: SYNC_SCHEDULE[src.source].label,
         state,
         message: (lastRow?.message as string | undefined) ?? null,
       });

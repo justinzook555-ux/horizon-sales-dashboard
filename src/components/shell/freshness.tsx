@@ -59,10 +59,8 @@ export function Freshness({
                   <span className="text-[13px] font-medium">{s.label}</span>
                   <span className="text-[12px] text-ink-3">{STATE[s.state].text}</span>
                 </div>
-                <div className="text-[12px] text-ink-3">
-                  Last success: {fmt(s.lastSuccessAt)}
-                  {s.expectedEveryMinutes ? ` · expected every ${s.expectedEveryMinutes >= 60 ? `${s.expectedEveryMinutes / 60} hr` : `${s.expectedEveryMinutes} min`}` : ""}
-                </div>
+                <div className="text-[12px] text-ink-3">Last success: {fmt(s.lastSuccessAt)}</div>
+                <div className="text-[12px] text-ink-3">Runs: {s.schedule}</div>
                 {s.message && <div className="mt-0.5 text-[12px] text-ink-2">{s.message}</div>}
               </div>
             </li>

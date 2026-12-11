@@ -32,7 +32,7 @@ banner saying so. Demo numbers are generated, not Horizon's history.
 ## Documents
 
 - [docs/SETUP.md](docs/SETUP.md): every credential, exactly where to get it, and how to enter it safely.
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): putting it on Vercel, scheduled syncs, going live.
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): putting it on Vercel's free plan, scheduled syncs (Vercel nightly + GitHub Actions in the daytime), going live.
 - [docs/METRICS.md](docs/METRICS.md): precise definition of every number on the dashboard.
 - [docs/DATA-VALIDATION.md](docs/DATA-VALIDATION.md): checking real data, reconciling the David and Denise benchmarks, open business questions.
 
@@ -67,7 +67,8 @@ npm run typecheck
 | `src/lib/integrations` | Salesforce, QuickBooks, reconciliation, field mappings, token encryption. |
 | `src/lib/config` | Business rules (configurable), roster, measures, reference benchmarks from the brief. |
 | `supabase/migrations` | Database tables, row-level security, seed values. |
-| `scripts` | `sf:inspect` (list real Salesforce fields), `sync:backfill`, `setup:admin`. |
+| `scripts` | Optional developer tools: `sf:inspect` (same report as Settings → Scan Salesforce setup), `sync:backfill` (history older than the default two years), `setup:admin`. None is needed to go live. |
+| `.github/workflows` | The free daytime data refresh (GitHub Actions). |
 | `tests` | Vitest tests: metrics, missing data, duplicates, date ranges, business hours, permissions, excluded reps, integrations. |
 
 Security in brief: secrets exist only as server environment variables; the
