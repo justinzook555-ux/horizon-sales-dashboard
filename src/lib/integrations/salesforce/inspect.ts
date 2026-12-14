@@ -1,12 +1,13 @@
 import "server-only";
 import { SalesforceClient, type ObjectDescribe } from "./client";
-import { NOTABLE, type ReportObject, type SalesforceSetupReport, type ValueUsage } from "./inspect-report";
+import { NOTABLE, amountRevisionUsage, perOpportunityUsage, type ReportObject, type SalesforceSetupReport, type ValueUsage } from "./inspect-report";
+import { readField } from "./soql";
 
 const CORE = ["Lead", "Opportunity", "Quote", "Task", "Event", "EmailMessage", "User", "OpportunityContactRole"];
 
 /**
  * Reads Horizon's Salesforce setup for the field-mapping check. Read-only:
- * it only describes objects and runs grouped counts (about 25 API calls).
+ * it only describes objects and runs counts (about 40 API calls).
  */
 export async function inspectSalesforce(sf = new SalesforceClient({ maxApiUsageShare: 0.95 })): Promise<SalesforceSetupReport> {
   const problems: string[] = [];
@@ -58,6 +59,54 @@ export async function inspectSalesforce(sf = new SalesforceClient({ maxApiUsageS
       await group(`${obj.name}.${f.name} (last 365 days)`, `SELECT ${f.name}, COUNT(Id) FROM ${obj.name} WHERE CreatedDate = LAST_N_DAYS:365 GROUP BY ${f.name}`);
     }
   }
+
+  // Where each sent quote (first or revised) leaves a dated record.
+  const collect = async (label: string, run: () => Promise<ValueUsage[]>) => {
+    try {
+      usage.push(...(await run()));
+    } catch (e) {
+      usage.push({ label, rows: [], error: (e as Error).message });
+    }
+  };
+  const id = (v: unknown) => (typeof v === "string" ? v : null);
+  const period = "last 60 days";
+  const quoteWords = "Subject LIKE '%quote%'";
+  await group(`Opportunity fields with change history turned on (OpportunityFieldHistory, ${period})`, `SELECT Field, COUNT(Id) FROM OpportunityFieldHistory WHERE ${recent} GROUP BY Field`);
+  await collect("Amount changes on opportunities (OpportunityHistory)", async () => {
+    const rows = await sf.queryAll(`SELECT OpportunityId, Amount, StageName, CreatedDate FROM OpportunityHistory WHERE Opportunity.CreatedDate = LAST_N_DAYS:60`);
+    return amountRevisionUsage(
+      rows.map((r) => ({ opportunityId: String(r.OpportunityId), amount: typeof r.Amount === "number" ? r.Amount : null, stage: id(r.StageName), at: String(r.CreatedDate) })),
+      period,
+    );
+  });
+  const sentQuoteEmails = `FROM EmailMessage WHERE ${recent} AND Incoming = false AND ${quoteWords}`;
+  await group(`Sent emails with 'quote' in the subject, by whether they have an attachment (EmailMessage, ${period})`, `SELECT HasAttachment, COUNT(Id) ${sentQuoteEmails} GROUP BY HasAttachment`);
+  await group(`Most common subjects of sent emails mentioning 'quote' (EmailMessage, ${period}, used 5+ times)`, `SELECT Subject, COUNT(Id) ${sentQuoteEmails} GROUP BY Subject HAVING COUNT(Id) > 4 ORDER BY COUNT(Id) DESC LIMIT 15`);
+  await collect("Sent emails mentioning 'quote' per opportunity", async () => {
+    const rows = await sf.queryAll(`SELECT RelatedToId ${sentQuoteEmails}`);
+    return [perOpportunityUsage(`Sent emails mentioning 'quote' per opportunity (EmailMessage, ${period})`, rows.map((r) => id(r.RelatedToId)))];
+  });
+  const quoteTasks = `FROM Task WHERE ${recent} AND ${quoteWords}`;
+  await group(`Tasks with 'quote' in the subject, by subtype (Task, ${period})`, `SELECT TaskSubtype, COUNT(Id) ${quoteTasks} GROUP BY TaskSubtype`);
+  await group(`Most common task subjects mentioning 'quote' (Task, ${period}, used 5+ times)`, `SELECT Subject, COUNT(Id) ${quoteTasks} GROUP BY Subject HAVING COUNT(Id) > 4 ORDER BY COUNT(Id) DESC LIMIT 15`);
+  await collect("Email tasks mentioning 'quote' per opportunity", async () => {
+    const rows = await sf.queryAll(`SELECT WhatId ${quoteTasks} AND TaskSubtype = 'Email'`);
+    return [perOpportunityUsage(`Email tasks mentioning 'quote' per opportunity (Task, ${period})`, rows.map((r) => id(r.WhatId)))];
+  });
+  await collect("Files on opportunities", async () => {
+    const total = await sf.count(`SELECT COUNT() FROM Opportunity WHERE ${recent}`);
+    const links = await sf.queryAll(`SELECT LinkedEntityId, ContentDocument.FileExtension, ContentDocument.Title FROM ContentDocumentLink WHERE LinkedEntityId IN (SELECT Id FROM Opportunity WHERE ${recent})`);
+    const pdfs = links.filter((r) => String(readField(r, "ContentDocument.FileExtension") ?? "").toLowerCase() === "pdf");
+    const quoteFiles = links.filter((r) => /quote/i.test(String(readField(r, "ContentDocument.Title") ?? "")));
+    return [
+      perOpportunityUsage(`PDF files per opportunity (opportunities created in the ${period}; ${total} in all)`, pdfs.map((r) => id(r.LinkedEntityId)), total),
+      perOpportunityUsage(`Files with 'quote' in the name per opportunity (same opportunities)`, quoteFiles.map((r) => id(r.LinkedEntityId)), total),
+    ];
+  });
+  await collect("Older-style attachments on opportunities", async () => {
+    const rows = await sf.queryAll(`SELECT ParentId FROM Attachment WHERE ${recent} AND Parent.Type = 'Opportunity'`);
+    return [perOpportunityUsage(`Older-style attachments per opportunity (Attachment, ${period})`, rows.map((r) => id(r.ParentId)))];
+  });
 
   const objects: ReportObject[] = described.map((o) => ({
     name: o.name,

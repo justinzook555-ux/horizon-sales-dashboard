@@ -6,6 +6,7 @@ import { DEFAULT_QUICKBOOKS_MAPPING, quickBooksMappingProblems, type QuickBooksM
 import { amount, dealKey, productLine, repKey, transactionQueryPath, transactionRow, type QbTransaction } from "@/lib/integrations/quickbooks/normalize";
 import { DEFAULT_SALESFORCE_MAPPING, blockingReason, enabledSections, parseStoredMapping, sectionProblems, type SalesforceMapping } from "@/lib/integrations/salesforce/mapping";
 import { normalizeProductLine, opportunityRow, parseSfDate, taskRow, type TaskContext } from "@/lib/integrations/salesforce/normalize";
+import { amountRevisionUsage, perOpportunityUsage } from "@/lib/integrations/salesforce/inspect-report";
 
 const TZ = "America/New_York";
 
@@ -203,6 +204,46 @@ describe("Salesforce records → dashboard rows", () => {
     const visit = { Id: "00T000000000011", OwnerId: "005000000000001", CreatedDate: "2026-11-05T15:00:00.000+0000", Type: "In-person visit", WhatId: "006000000000001" };
     expect(taskRow(visit, ctx(m))?.kind).toBe("conversation");
     expect(taskRow({ ...visit, Type: "Meeting" }, ctx(m))).toBeNull();
+  });
+});
+
+describe("Salesforce scan: where revised quotes leave a trace", () => {
+  it("counts related records per opportunity, including opportunities with none", () => {
+    const u = perOpportunityUsage("Files", ["006A", "006A", "006B", "006C", "006C", "006C", "006C", "006C", "00QLEAD", null], 10);
+    expect(u.rows).toEqual([
+      { value: "Opportunities with none", count: 7 },
+      { value: "Opportunities with 1", count: 1 },
+      { value: "Opportunities with 2", count: 1 },
+      { value: "Opportunities with 3", count: 0 },
+      { value: "Opportunities with 4 or more", count: 1 },
+      { value: "Not linked to an opportunity", count: 2 },
+    ]);
+  });
+
+  it("counts amount changes per opportunity and by stage, ignoring the first amount filled in", () => {
+    const h = (opportunityId: string, at: string, amount: number | null, stage = "Quote") => ({ opportunityId, at, amount, stage });
+    const [distinct, byStage] = amountRevisionUsage(
+      [
+        // Quoted at 9,500, revised to 11,200 two days later, then ordered at the same price.
+        h("006A", "2026-12-16T10:00:00Z", 11200),
+        h("006A", "2026-12-14T10:00:00Z", 9500),
+        h("006A", "2026-12-20T10:00:00Z", 11200, "Order"),
+        // Created with no amount, then given one: not a revision.
+        h("006B", "2026-12-01T10:00:00Z", null),
+        h("006B", "2026-12-02T10:00:00Z", 8000),
+        // Never had an amount.
+        h("006C", "2026-12-03T10:00:00Z", null),
+        // Price changed when the order was placed.
+        h("006D", "2026-12-04T10:00:00Z", 5000),
+        h("006D", "2026-12-09T10:00:00Z", 5400, "Order"),
+      ],
+      "last 60 days",
+    );
+    expect(distinct.rows.map((r) => r.count)).toEqual([1, 1, 2, 0, 0]);
+    expect(byStage.rows).toEqual([
+      { value: "Quote", count: 1 },
+      { value: "Order", count: 1 },
+    ]);
   });
 });
 
