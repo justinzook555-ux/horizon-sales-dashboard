@@ -196,6 +196,14 @@ Vercel, redeploy.
    field on invoices; usually a custom field), how a deposit invoice and its
    final invoice are tied together, and whether sales tax counts. Tick
    **Verified**.
+
+   *Horizon's books:* the rep is the custom field **Rep**. It is a dropdown,
+   and QuickBooks reports the option's position (1, 2, … 13), not its label,
+   so the rep table in step 6 shows numbers; the labels are in QuickBooks
+   under Settings → Custom fields → Rep. Big jobs are one estimate billed by
+   several progress invoices, so choose **The estimate it was
+   progress-invoiced from**; invoices not made from an estimate stay one deal
+   each.
 6. After the next sync, match each QuickBooks rep value to a rep in the
    table that appears, then click **Use QuickBooks for dollars sold**. Until
    then, dollars sold come from Salesforce closed-won opportunities and are

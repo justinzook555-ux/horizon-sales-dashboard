@@ -9,6 +9,16 @@ import type { QuickBooksMapping } from "./mapping";
 export const QB_ENTITIES = ["Invoice", "SalesReceipt", "CreditMemo", "RefundReceipt"] as const;
 export type QbEntity = (typeof QB_ENTITIES)[number];
 
+/**
+ * The API path for one page (1,000 rows) of a transaction query. It asks for
+ * enhanced custom fields: on QuickBooks Online Advanced a plain query returns
+ * only the legacy ones, so a field such as Horizon's "Rep" would be missing.
+ */
+export function transactionQueryPath(entity: string, where: string, start: number): string {
+  const q = `SELECT * FROM ${entity}${where ? ` WHERE ${where}` : ""} STARTPOSITION ${start} MAXRESULTS 1000`;
+  return `/query?query=${encodeURIComponent(q)}&include=enhancedAllCustomFields`;
+}
+
 /** Credits reduce sales; invoices and receipts add to them. */
 const SIGN: Record<QbEntity, 1 | -1> = { Invoice: 1, SalesReceipt: 1, CreditMemo: -1, RefundReceipt: -1 };
 
@@ -27,6 +37,8 @@ export interface QbTransaction {
   ClassRef?: QbRef;
   DepartmentRef?: QbRef;
   CustomField?: { DefinitionId?: string; Name?: string; StringValue?: string }[];
+  /** Other transactions this one is tied to, e.g. the estimate a progress invoice bills. */
+  LinkedTxn?: { TxnId?: string; TxnType?: string }[];
   MetaData?: { CreateTime?: string; LastUpdatedTime?: string };
 }
 
@@ -72,6 +84,12 @@ export function dealKey(entity: QbEntity, t: QbTransaction, m: QuickBooksMapping
       if (!doc) return own;
       const i = doc.indexOf(m.docNumberSeparator);
       return `doc:${(i > 0 ? doc.slice(0, i) : doc).toLowerCase()}`;
+    }
+    case "linked_estimate": {
+      // Progress invoices made from one estimate are one order; anything not
+      // invoiced from an estimate is its own deal.
+      const est = t.LinkedTxn?.find((l) => l.TxnType === "Estimate" && l.TxnId)?.TxnId;
+      return est ? `est:${est}` : own;
     }
     default:
       return own;

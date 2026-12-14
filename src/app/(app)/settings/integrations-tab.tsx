@@ -538,6 +538,7 @@ function QuickBooksSection({ d, tz }: { d: IntegrationsData; tz: string }) {
                     <option value="none">Not chosen yet</option>
                     <option value="custom_field">A custom field (order or opportunity number)</option>
                     <option value="doc_number_prefix">Invoice number before a separator (1042-1, 1042-2)</option>
+                    <option value="linked_estimate">The estimate it was progress-invoiced from</option>
                     <option value="each_transaction">Every transaction is its own deal</option>
                   </NativeSelect>
                 </label>

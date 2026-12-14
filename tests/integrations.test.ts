@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { decrypt, encrypt, parseKey } from "@/lib/integrations/crypto";
 import { HttpError, fetchWithRetry } from "@/lib/integrations/http";
 import { DEFAULT_QUICKBOOKS_MAPPING, quickBooksMappingProblems, type QuickBooksMapping } from "@/lib/integrations/quickbooks/mapping";
-import { amount, dealKey, productLine, repKey, transactionRow, type QbTransaction } from "@/lib/integrations/quickbooks/normalize";
+import { amount, dealKey, productLine, repKey, transactionQueryPath, transactionRow, type QbTransaction } from "@/lib/integrations/quickbooks/normalize";
 import { DEFAULT_SALESFORCE_MAPPING, blockingReason, enabledSections, parseStoredMapping, sectionProblems, type SalesforceMapping } from "@/lib/integrations/salesforce/mapping";
 import { normalizeProductLine, opportunityRow, parseSfDate, taskRow, type TaskContext } from "@/lib/integrations/salesforce/normalize";
 
@@ -213,6 +213,25 @@ describe("QuickBooks transactions → deals", () => {
     const cf = { ...m, dealGrouping: "custom_field" as const, dealCustomFieldName: "SF Opportunity" };
     expect(dealKey("Invoice", inv(), cf)).toBe("cf:006000000000001aaa");
     expect(dealKey("Invoice", inv({ CustomField: [] }), cf)).toBe("txn:Invoice:145");
+  });
+
+  it("groups progress invoices under the estimate they bill, other transactions stay their own deal", () => {
+    const est = { ...m, dealGrouping: "linked_estimate" as const };
+    const progress = (id: string) => inv({ Id: id, LinkedTxn: [{ TxnId: "901", TxnType: "Payment" }, { TxnId: "370", TxnType: "Estimate" }] });
+    expect(dealKey("Invoice", progress("145"), est)).toBe("est:370");
+    expect(dealKey("Invoice", progress("146"), est)).toBe("est:370");
+    expect(dealKey("Invoice", inv({ LinkedTxn: [{ TxnId: "901", TxnType: "Payment" }] }), est)).toBe("txn:Invoice:145");
+    expect(dealKey("Invoice", inv(), est)).toBe("txn:Invoice:145");
+    expect(quickBooksMappingProblems(est)).toEqual([]);
+  });
+
+  it("asks QuickBooks for enhanced custom fields, where QuickBooks Online Advanced keeps fields like Rep", () => {
+    const path = transactionQueryPath("Invoice", "TxnDate >= '2026-10-01'", 1001);
+    expect(path).toContain("&include=enhancedAllCustomFields");
+    expect(decodeURIComponent(path)).toContain("SELECT * FROM Invoice WHERE TxnDate >= '2026-10-01' STARTPOSITION 1001 MAXRESULTS 1000");
+    // The shape QuickBooks returns for a dropdown such as Rep: its position, as text.
+    const rep = inv({ CustomField: [{ DefinitionId: "1000000005", Name: "Rep", StringValue: "9" }] });
+    expect(repKey(rep, { ...m, repCustomFieldName: "Rep" })).toBe("9");
   });
 
   it("excludes sales tax when configured and makes credits negative", () => {

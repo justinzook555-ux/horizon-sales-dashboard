@@ -17,7 +17,7 @@ export const quickBooksMappingSchema = z.object({
   repSource: z.enum(["none", "custom_field", "class", "department"]),
   repCustomFieldName: name,
   /** How transactions that belong to one order are grouped into one deal. */
-  dealGrouping: z.enum(["none", "custom_field", "doc_number_prefix", "each_transaction"]),
+  dealGrouping: z.enum(["none", "custom_field", "doc_number_prefix", "linked_estimate", "each_transaction"]),
   dealCustomFieldName: name,
   /** For doc_number_prefix: "1042-1" and "1042-2" share "1042" when the separator is "-". */
   docNumberSeparator: z.string().min(1).max(3),

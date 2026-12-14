@@ -3,6 +3,7 @@ import { env } from "@/lib/env";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { decrypt, encrypt, parseKey } from "../crypto";
 import { describeFailure, fetchWithRetry } from "../http";
+import { transactionQueryPath } from "./normalize";
 
 /**
  * QuickBooks Online: OAuth 2.0 (authorization code) and a read-only API
@@ -158,8 +159,7 @@ export class QuickBooksClient {
   async query<T = Record<string, unknown>>(entity: string, where: string): Promise<T[]> {
     const out: T[] = [];
     for (let start = 1; ; start += 1000) {
-      const q = `SELECT * FROM ${entity}${where ? ` WHERE ${where}` : ""} STARTPOSITION ${start} MAXRESULTS 1000`;
-      const j = await this.get<{ QueryResponse: Record<string, T[] | number | undefined> }>(`/query?query=${encodeURIComponent(q)}`, `QuickBooks ${entity} query`);
+      const j = await this.get<{ QueryResponse: Record<string, T[] | number | undefined> }>(transactionQueryPath(entity, where, start), `QuickBooks ${entity} query`);
       const rows = (j.QueryResponse[entity] as T[] | undefined) ?? [];
       out.push(...rows);
       if (rows.length < 1000) break;
