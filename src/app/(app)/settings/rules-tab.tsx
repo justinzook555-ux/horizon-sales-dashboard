@@ -10,6 +10,12 @@ import { LEADERBOARDS } from "@/lib/metrics/leaderboard";
 import { settingsBase } from "@/lib/services/settings";
 import { saveRulesAction } from "./actions";
 
+const ORIGIN_LABEL: Record<(typeof RULE_GROUPS)[number]["origin"], string> = {
+  specification: "From specification",
+  management: "Management decision",
+  developer_default: "Developer default",
+};
+
 type FieldKey = keyof typeof RULE_FIELDS;
 
 function Field({ k, rules }: { k: FieldKey; rules: BusinessRules }) {
@@ -197,7 +203,7 @@ export async function RulesTab({ viewer }: { viewer: Viewer }) {
                 <CardDescription>{g.note}</CardDescription>
               </div>
               <div className="flex shrink-0 flex-wrap justify-end gap-1">
-                <Badge variant={g.origin === "specification" ? "info" : "outline"}>{g.origin === "specification" ? "From specification" : "Developer default"}</Badge>
+                <Badge variant={g.origin === "developer_default" ? "outline" : "info"}>{ORIGIN_LABEL[g.origin]}</Badge>
                 <Badge variant={confirmed.has(g.key) ? "good" : "warning"}>{confirmed.has(g.key) ? "Confirmed" : "Unconfirmed"}</Badge>
               </div>
             </CardHeader>

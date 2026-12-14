@@ -101,6 +101,41 @@ describe("Salesforce records → dashboard rows", () => {
     expect(won?.amount).toBe(42000);
   });
 
+  it("counts stages listed as a sale (e.g. Order) as won, dated by the mapped date field", () => {
+    const m = verifiedMapping();
+    m.opportunities.wonStageValues = ["Order"];
+    m.opportunities.closedAtField = "c_order_date__c";
+    const base = { Id: "006000000000001", OwnerId: "005000000000001", CreatedDate: "2026-10-01T12:00:00.000+0000", CloseDate: "2026-12-31", Amount: 42000 };
+
+    // Salesforce still has it open, but the business counts an order as a sale.
+    const order = opportunityRow({ ...base, StageName: "Order", IsClosed: false, IsWon: false, c_order_date__c: "2026-11-18" }, m, TZ);
+    expect(order).toMatchObject({ stage: "Order", is_won: true, is_closed: true, closed_at: "2026-11-18T05:00:00.000Z" });
+    // Stage names match regardless of capitalisation.
+    expect(opportunityRow({ ...base, StageName: "order", IsClosed: false, IsWon: false, c_order_date__c: "2026-11-18" }, m, TZ)?.is_won).toBe(true);
+    // No order date filled in: fall back to CloseDate rather than losing the sale.
+    expect(opportunityRow({ ...base, StageName: "Order", IsClosed: false, IsWon: false, c_order_date__c: null }, m, TZ)?.closed_at).toBe("2026-12-31T05:00:00.000Z");
+
+    // Other open stages stay open, with no close time.
+    const quote = opportunityRow({ ...base, StageName: "Quote", IsClosed: false, IsWon: false, c_order_date__c: null }, m, TZ);
+    expect(quote).toMatchObject({ is_won: false, is_closed: false, closed_at: null });
+    // Salesforce's own Closed Won and Closed Lost still work as before.
+    expect(opportunityRow({ ...base, StageName: "Closed Won", IsClosed: true, IsWon: true, c_order_date__c: "2026-11-02" }, m, TZ)).toMatchObject({ is_won: true, closed_at: "2026-11-02T05:00:00.000Z" });
+    expect(opportunityRow({ ...base, StageName: "Closed Lost", IsClosed: true, IsWon: false, CloseDate: "2026-11-05", c_order_date__c: null }, m, TZ)).toMatchObject({
+      is_won: false,
+      is_closed: true,
+      closed_at: "2026-11-05T05:00:00.000Z",
+    });
+  });
+
+  it("leaves stage-based wins off until stages are listed, including for mappings saved before the setting existed", () => {
+    const old = structuredClone(DEFAULT_SALESFORCE_MAPPING) as Record<string, Record<string, unknown>>;
+    delete old.opportunities.wonStageValues;
+    const m = parseStoredMapping(old);
+    expect(m.opportunities.wonStageValues).toEqual([]);
+    const row = opportunityRow({ Id: "006000000000001", OwnerId: "005000000000001", CreatedDate: "2026-10-01T12:00:00.000+0000", StageName: "Order", IsClosed: false, IsWon: false }, m, TZ);
+    expect(row).toMatchObject({ is_won: false, is_closed: false });
+  });
+
   it("turns a RingCentral call task into a call with direction, outcome, length and links", () => {
     const row = taskRow(call(), ctx(verifiedMapping()));
     expect(row).toMatchObject({

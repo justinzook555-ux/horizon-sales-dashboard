@@ -66,6 +66,11 @@ export const businessRulesSchema = z.object({
   // --- Calls ---
   /** "Connected calls over N seconds" benchmark threshold. */
   meaningfulCallSeconds: z.number().int().min(0),
+  /**
+   * Leave inbound calls that were missed or went to voicemail outside office
+   * hours (the work days and times above) out of every call measure.
+   */
+  ignoreAfterHoursMissedCalls: z.boolean(),
 
   // --- Status colors ---
   /** Within this % of target (on the wrong side) shows amber instead of red. */
@@ -124,6 +129,7 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   engagementMinCallSeconds: 0,
   talkBeforeQuoteMinSeconds: 60,
   meaningfulCallSeconds: 60,
+  ignoreAfterHoursMissedCalls: true,
   amberBandPercent: 10,
   baselineDays: 90,
   suggestedImprovementPercent: 10,
@@ -147,7 +153,7 @@ export const RULE_GROUPS: {
   key: string;
   label: string;
   fields: (keyof BusinessRules)[];
-  origin: "specification" | "developer_default";
+  origin: "specification" | "management" | "developer_default";
   note: string;
 }[] = [
   {
@@ -197,6 +203,13 @@ export const RULE_GROUPS: {
     fields: ["engagementWindowDays", "engagementMinCallSeconds"],
     origin: "developer_default",
     note: "14 days is from the specification. Counting any connected call (no minimum duration) is a developer default.",
+  },
+  {
+    key: "after_hours_missed_calls",
+    label: "Missed calls outside office hours",
+    fields: ["ignoreAfterHoursMissedCalls"],
+    origin: "management",
+    note: "Management decision (December 2026): inbound calls missed or sent to voicemail outside the work days and hours under Business calendar don't count against the team. The Action Center still lists them until someone calls back.",
   },
   {
     key: "talk_before_quote",

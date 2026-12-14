@@ -7,6 +7,7 @@ import {
   businessHoursBetween,
   calendarFromRules,
   dateKeyInTz,
+  isWithinBusinessHours,
 } from "@/lib/time/calendar";
 import { et } from "./helpers";
 
@@ -41,6 +42,17 @@ describe("business hours", () => {
     expect(businessHoursBetween(et("2026-03-06", "16:00"), et("2026-03-09", "09:00"), cal)).toBeCloseTo(2);
     // Fall back: Fri Oct 30 → Mon Nov 2 (DST ends Sun Nov 1).
     expect(businessHoursBetween(et("2026-10-30", "16:00"), et("2026-11-02", "09:00"), cal)).toBeCloseTo(2);
+  });
+
+  it("knows whether a moment is inside office hours", () => {
+    expect(isWithinBusinessHours(et("2026-12-08", "08:00"), cal)).toBe(true); // opening time counts
+    expect(isWithinBusinessHours(et("2026-12-08", "16:59"), cal)).toBe(true);
+    expect(isWithinBusinessHours(et("2026-12-08", "17:00"), cal)).toBe(false); // closing time doesn't
+    expect(isWithinBusinessHours(et("2026-12-08", "07:59"), cal)).toBe(false);
+    expect(isWithinBusinessHours(et("2026-12-12", "10:00"), cal)).toBe(false); // Saturday
+    expect(isWithinBusinessHours(et("2026-12-25", "10:00"), cal)).toBe(false); // holiday
+    // 2026-12-08T22:30Z is 5:30pm in New York, after closing, though 10:30am would be "open" in UTC terms.
+    expect(isWithinBusinessHours(new Date("2026-12-08T22:30:00Z"), cal)).toBe(false);
   });
 
   it("uses the configured timezone, not the server's", () => {

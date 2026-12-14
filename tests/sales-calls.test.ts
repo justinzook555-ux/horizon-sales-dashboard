@@ -192,6 +192,37 @@ describe("calls and talk time", () => {
     expect(r.perWeek.outbound).toBe(1);
   });
 
+  it("leaves out inbound calls missed outside office hours, but keeps everything else", () => {
+    const acts = [
+      // In office hours (Mon–Fri 8–5 ET): all count.
+      call({ ownerId: REP_A, occurredAt: et("2026-12-08", "10:00"), direction: "inbound", result: "connected", durationSeconds: 120 }),
+      call({ ownerId: REP_A, occurredAt: et("2026-12-08", "11:00"), direction: "inbound", result: "missed", durationSeconds: 0 }),
+      call({ ownerId: REP_A, occurredAt: et("2026-12-08", "16:59"), direction: "inbound", result: "voicemail", durationSeconds: 20 }),
+      // Outside office hours: missed and voicemail inbound calls are left out...
+      call({ ownerId: REP_A, occurredAt: et("2026-12-08", "17:00"), direction: "inbound", result: "missed", durationSeconds: 0 }),
+      call({ ownerId: REP_A, occurredAt: et("2026-12-09", "06:30"), direction: "inbound", result: "voicemail", durationSeconds: 30 }),
+      call({ ownerId: REP_A, occurredAt: et("2026-12-06", "10:00"), direction: "inbound", result: "missed", durationSeconds: 0 }), // Sunday
+      // ...but an answered after-hours call and the rep's own outbound calls still count.
+      call({ ownerId: REP_A, occurredAt: et("2026-12-09", "18:00"), direction: "inbound", result: "connected", durationSeconds: 60 }),
+      call({ ownerId: REP_A, occurredAt: et("2026-12-09", "19:00"), direction: "outbound", result: "missed", durationSeconds: 0 }),
+    ];
+    const week = range("2026-12-06", "2026-12-11");
+
+    const on = computeCalls(ctx({ activities: acts }, asOf), ONLY_A, week);
+    expect(on.afterHoursMissedInbound).toBe(3);
+    expect([on.inbound, on.outbound, on.missed, on.voicemail, on.missedOrVoicemailInbound]).toEqual([4, 1, 2, 1, 2]);
+    expect(on.inboundAnswerRate.value).toBe(50); // 2 answered of 4
+    expect(on.inboundMissedRate.value).toBe(50);
+    expect(on.daily.find((d) => d.dateKey === "2026-12-06")).toBeUndefined(); // the Sunday call left no trace
+    expect(on.coverage.note).toMatch(/3 inbound calls missed outside office hours are not counted/);
+
+    const off = computeCalls(ctx({ activities: acts }, asOf, { ignoreAfterHoursMissedCalls: false }), ONLY_A, week);
+    expect(off.afterHoursMissedInbound).toBe(0);
+    expect([off.inbound, off.missedOrVoicemailInbound]).toEqual([7, 5]);
+    expect(off.inboundAnswerRate.value).toBeCloseTo((2 / 7) * 100);
+    expect(off.coverage.note ?? "").not.toMatch(/office hours/);
+  });
+
   it("team per-week figures are per rep (combined calls ÷ combined rep-weeks)", () => {
     const acts = [
       ...Array.from({ length: 30 }, (_, i) => call({ ownerId: REP_A, occurredAt: et("2026-12-08", `09:${String(i).padStart(2, "0")}`), direction: "outbound" })),

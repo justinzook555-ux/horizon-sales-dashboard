@@ -1,6 +1,6 @@
 import type { DateRange } from "@/lib/time/ranges";
 import { shortKey } from "@/lib/time/ranges";
-import { addDaysToKey, businessDaysInKeys, dateKeyInTz, isBusinessDay } from "@/lib/time/calendar";
+import { addDaysToKey, businessDaysInKeys, dateKeyInTz, isBusinessDay, isWithinBusinessHours } from "@/lib/time/calendar";
 import { inRange, ratio, type Coverage, type Ratio, type Scope } from "./common";
 import { repsForVolume, type MetricContext } from "./context";
 import { clipToCallCoverage } from "./coverage";
@@ -13,6 +13,11 @@ import { clipToCallCoverage } from "./coverage";
  * per five-day work week, using business days that have call data:
  *   per week = total ÷ (reps × business days ÷ 5)
  * Dates before call data exists are excluded, never counted as zero.
+ *
+ * When the "ignore after-hours missed calls" rule is on, inbound calls that
+ * were missed or went to voicemail outside office hours are left out of
+ * every figure here (they are counted separately and noted). The Action
+ * Center still lists them until someone calls back.
  */
 
 export interface DailyCalls {
@@ -49,6 +54,8 @@ export interface CallsResult {
   perDay: { outbound: number | null; meaningfulOutbound: number | null; inbound: number | null; talkMinutes: number | null };
   /** True when call outcomes are not mapped, so connected/missed counts are unknown. */
   resultMappingMissing: boolean;
+  /** Inbound missed/voicemail calls outside office hours, left out of every figure above. */
+  afterHoursMissedInbound: number;
   daily: DailyCalls[];
   coverage: Coverage;
 }
@@ -59,7 +66,14 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange)
   const tz = ctx.cal.timezone;
   const todayKey = dateKeyInTz(ctx.asOf, tz);
 
-  const calls = effective ? ctx.calls.filter((c) => repIds.has(c.ownerId) && inRange(c.occurredAt, effective)) : [];
+  const inScope = effective ? ctx.calls.filter((c) => repIds.has(c.ownerId) && inRange(c.occurredAt, effective)) : [];
+  const afterHoursMissed = (c: (typeof inScope)[number]) =>
+    ctx.rules.ignoreAfterHoursMissedCalls &&
+    c.direction === "inbound" &&
+    (c.result === "missed" || c.result === "voicemail") &&
+    !isWithinBusinessHours(c.occurredAt, ctx.cal);
+  const calls = inScope.filter((c) => !afterHoursMissed(c));
+  const afterHoursMissedInbound = inScope.length - calls.length;
 
   const startKey = effective ? dateKeyInTz(effective.start, tz) : range.startKey;
   const endKey = range.endKey < todayKey ? range.endKey : todayKey;
@@ -126,6 +140,13 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange)
   const perWeek = (n: number) => (repWeeks > 0 ? n / repWeeks : null);
   const perDay = (n: number) => (repDays > 0 ? n / repDays : null);
   const known = (r: Ratio): Ratio => (resultMappingMissing ? { ...r, value: null } : r);
+  const notes = [
+    coverage.note,
+    resultMappingMissing ? "Call outcomes (connected / missed / voicemail) are not mapped yet." : null,
+    afterHoursMissedInbound > 0
+      ? `${afterHoursMissedInbound} inbound ${afterHoursMissedInbound === 1 ? "call" : "calls"} missed outside office hours ${afterHoursMissedInbound === 1 ? "is" : "are"} not counted.`
+      : null,
+  ].filter(Boolean);
 
   return {
     total,
@@ -159,9 +180,8 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange)
       talkMinutes: resultMappingMissing ? null : perDay(talk / 60),
     },
     resultMappingMissing,
+    afterHoursMissedInbound,
     daily: days,
-    coverage: resultMappingMissing
-      ? { ...coverage, note: [coverage.note, "Call outcomes (connected / missed / voicemail) are not mapped yet."].filter(Boolean).join(" ") }
-      : coverage,
+    coverage: notes.length ? { ...coverage, note: notes.join(" ") } : coverage,
   };
 }

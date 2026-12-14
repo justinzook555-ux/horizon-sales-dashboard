@@ -28,8 +28,17 @@ export const salesforceMappingSchema = z.object({
   opportunities: z.object({
     verified: z.boolean(),
     productLineField: optionalApiName,
-    /** When the opportunity was won or lost. CloseDate is a date only. */
+    /**
+     * When the opportunity was won or lost. CloseDate is a date only. A closed
+     * opportunity with this field empty falls back to CloseDate.
+     */
     closedAtField: apiName,
+    /**
+     * Stage names that count as a sale even though Salesforce still has the
+     * opportunity open (e.g. Horizon's "Order" stage). Salesforce's own
+     * closed-won stages always count.
+     */
+    wonStageValues: valueList,
     amountField: apiName,
     /** Primary contact on the opportunity, if the org fills it. */
     contactField: optionalApiName,
@@ -106,6 +115,7 @@ export const DEFAULT_SALESFORCE_MAPPING: SalesforceMapping = {
     verified: false,
     productLineField: null,
     closedAtField: "CloseDate",
+    wonStageValues: [],
     amountField: "Amount",
     contactField: "ContactId",
   },

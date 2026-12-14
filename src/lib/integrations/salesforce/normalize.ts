@@ -138,9 +138,14 @@ export function opportunityRow(r: SalesforceRecord, m: SalesforceMapping, tz: st
   const created = parseSfDate(r.CreatedDate, tz);
   const owner = str(r.OwnerId);
   if (!created || !owner) return null;
-  const isClosed = Boolean(r.IsClosed);
+  // Stages the business counts as a sale (e.g. "Order") are won and closed
+  // here even when Salesforce still has the opportunity open.
+  const stage = str(r.StageName);
+  const wonByStage = stage !== null && lower(o.wonStageValues).has(stage.toLowerCase());
+  const isWon = Boolean(r.IsWon) || wonByStage;
+  const isClosed = Boolean(r.IsClosed) || wonByStage;
   // CloseDate on an OPEN opportunity is only an expected date: never a close time.
-  const closedAt = isClosed ? parseSfDate(readField(r, o.closedAtField), tz) : null;
+  const closedAt = isClosed ? (parseSfDate(readField(r, o.closedAtField), tz) ?? parseSfDate(r.CloseDate, tz)) : null;
   const closeDate = str(r.CloseDate);
   return {
     id: r.Id,
@@ -150,9 +155,9 @@ export function opportunityRow(r: SalesforceRecord, m: SalesforceMapping, tz: st
     account_name: str(readField(r, "Account.Name")),
     contact_id: str(readField(r, o.contactField)),
     product_line: normalizeProductLine(readField(r, o.productLineField), m),
-    stage: str(r.StageName),
+    stage,
     is_closed: isClosed,
-    is_won: Boolean(r.IsWon),
+    is_won: isWon,
     closed_at: iso(closedAt),
     close_date: closeDate && DATE_ONLY.test(closeDate) ? closeDate : null,
     created_at: iso(created),

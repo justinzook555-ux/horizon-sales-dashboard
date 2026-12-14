@@ -72,7 +72,13 @@ function SectionFields({ k, m }: { k: MappingSection; m: SalesforceMapping }) {
       return (
         <>
           <Text label="Opportunity product line field" name="productLineField" value={o.productLineField} placeholder="e.g. Product_Line__c" />
-          <Text label="Won/lost date field" name="closedAtField" value={o.closedAtField} help="CloseDate holds a date only (treated as the start of that day). Used only once an opportunity is closed." />
+          <List
+            label="Stages that count as a sale"
+            name="wonStageValues"
+            values={o.wonStageValues}
+            help="One per line, e.g. Order. Opportunities in these stages count as won even though Salesforce still has them open. Salesforce's own Closed Won stage always counts."
+          />
+          <Text label="Won/lost date field" name="closedAtField" value={o.closedAtField} help="CloseDate holds a date only (treated as the start of that day). Used only once an opportunity is closed or in a sale stage; if this field is empty on a record, CloseDate is used." />
           <Text label="Amount field" name="amountField" value={o.amountField} />
           <Text label="Primary contact field" name="contactField" value={o.contactField} help="Links calls and emails with the contact to this opportunity. Leave empty if unused." />
         </>

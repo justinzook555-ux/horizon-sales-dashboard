@@ -328,6 +328,7 @@ function readSalesforceSection(form: FormData, key: MappingSection, current: Sal
         verified,
         productLineField: optional(form, "productLineField"),
         closedAtField: str(form, "closedAtField"),
+        wonStageValues: list(form, "wonStageValues"),
         amountField: str(form, "amountField"),
         contactField: optional(form, "contactField"),
       };

@@ -168,6 +168,13 @@ export function closeOfBusinessDay(key: string, cal: BusinessCalendar): Date {
   return zonedInstant(key, cal.endMinutes, cal.timezone);
 }
 
+/** True when an instant falls on a business day, from opening time up to (not including) closing time. */
+export function isWithinBusinessHours(instant: Date, cal: BusinessCalendar): boolean {
+  if (!isBusinessDay(dateKeyInTz(instant, cal.timezone), cal)) return false;
+  const m = minutesOfDayInTz(instant, cal.timezone);
+  return m >= cal.startMinutes && m < cal.endMinutes;
+}
+
 /**
  * The business day an event "belongs to". Something that happens on a
  * business day before closing time belongs to that day (even before opening);
