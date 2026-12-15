@@ -31,6 +31,8 @@ export interface QuotedOpportunity {
   relationKeys: string[];
   /** Name shown in tables: account name, else opportunity name. */
   displayName: string;
+  /** From the 3-D builder: the opportunity or the lead it came from is marked. */
+  is3d: boolean;
 }
 
 export interface Deal {
@@ -286,6 +288,7 @@ export function buildContext(dataset: Dataset, allReps: SalesRep[], rules: Busin
       originAt,
       relationKeys: [...new Set(relationKeys)],
       displayName: opp.accountName || opp.name,
+      is3d: Boolean(opp.is3d || lead?.is3d),
     });
   }
   quotedOpps.sort((a, b) => a.firstQuoteAt.getTime() - b.firstQuoteAt.getTime());

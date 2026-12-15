@@ -43,7 +43,13 @@ export function ActionList({
           {shown.map((i) => (
             <TR key={i.id}>
               <TD>
-                <Badge variant={PRIORITY[i.priority].variant}>{PRIORITY[i.priority].label}</Badge>
+                {i.verified ? (
+                  <Badge variant={PRIORITY[i.priority].variant}>{PRIORITY[i.priority].label}</Badge>
+                ) : (
+                  <span title="Rests on data that hasn't been verified yet: the work may already have been done.">
+                    <Badge variant="neutral">Unverified</Badge>
+                  </span>
+                )}
               </TD>
               <TD>
                 {i.url ? (
@@ -63,8 +69,9 @@ export function ActionList({
               <TD>
                 <ul className="space-y-0.5">
                   {i.reasons.map((r) => (
-                    <li key={r.code} className="text-[13px]">
+                    <li key={r.code} className={r.verified ? "text-[13px]" : "text-[13px] text-ink-3"}>
                       {r.label}
+                      {!r.verified && <span className="ml-1 text-[11px]">(unverified)</span>}
                     </li>
                   ))}
                 </ul>

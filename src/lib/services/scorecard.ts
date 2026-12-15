@@ -3,20 +3,21 @@ import { notFound } from "next/navigation";
 import { ForbiddenError, canCompareReps, canViewRep, visibleRepIds, type Viewer } from "@/lib/auth/permissions";
 import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, scoreBand, type ScoreBand, type ScoreMetricKey } from "@/lib/config/scorecard";
 import {
+  UNSCORED_HELP,
   UNSCORED_LABEL,
   biggestGaps,
+  categoriesWorstFirst,
   computeScorecard,
   measureScope,
-  mostImproved,
-  weakestCategories,
   type CategoryScore,
   type Fact,
   type MetricScore,
   type RepScore,
   type ScoreColor,
   type Scorecard,
+  type UnscoredReason,
 } from "@/lib/metrics/scorecard";
-import { percentWhole, scoreValue } from "@/lib/scorecard-format";
+import { percentWhole, scoreTarget, scoreValue } from "@/lib/scorecard-format";
 import { dateKeyInTz } from "@/lib/time/calendar";
 import { formatKeySpan, trendBuckets, type DateRange } from "@/lib/time/ranges";
 import type { PageFrame } from "./dashboard";
@@ -36,8 +37,23 @@ export interface CellData {
   point: 0 | 1 | null;
   attainment: number | null;
   sample: number;
-  /** Why the cell is gray, in plain words. */
+  reason: UnscoredReason | null;
+  /** Why the cell is gray, in a word or two ("Not verified"). */
   note: string | null;
+  /** The same, as a sentence. */
+  help: string | null;
+}
+
+/** One of a rep's biggest gaps: a missed category, with what is behind it. */
+export interface Opportunity {
+  key: ScoreMetricKey;
+  label: string;
+  actual: string;
+  target: string;
+  /** "36.4% vs 90% target". */
+  text: string;
+  /** What the records show, e.g. "12 quotes missed the day-7 follow-up". */
+  facts: string;
 }
 
 export interface ScoreRow {
@@ -51,46 +67,59 @@ export interface ScoreRow {
   color: ScoreColor;
   previous: { points: number; eligible: number; percent: number | null } | null;
   cells: Record<ScoreMetricKey, CellData>;
+  /** The three missed categories furthest below target. */
+  opportunities: Opportunity[];
 }
 
 export interface CategoryView {
   key: ScoreMetricKey;
   label: string;
+  /** Team value (all records combined). */
   value: number | null;
   target: number | null;
+  /** The target as shown in the list: "90%", "50/week", "By rep", "By product line". */
+  targetText: string;
   attainment: number | null;
   color: ScoreColor;
+  /** Reps meeting target = points earned. */
   repsMet: number;
+  /** Reps scored = points possible. */
   repsScored: number;
+  /** Reps in the scorecard. */
+  repsTotal: number;
+  /** One entry per rep, met first: drawn as a row of marks, like holes on a golf card. */
+  results: ("met" | "missed" | "unscored")[];
   metPercent: number | null;
   previousMetPercent: number | null;
   enabled: boolean;
-  weak: boolean;
+  reason: UnscoredReason | null;
+  /** Short reason when nobody is scored ("Not verified"). */
   note: string | null;
-}
-
-export interface AttentionView {
-  scored: boolean;
-  weakest: { key: ScoreMetricKey; text: string } | null;
-  repsBelow: string | null;
-  gaps: { repId: string; key: ScoreMetricKey; text: string }[];
-  improved: { key: ScoreMetricKey; text: string } | null;
-  coaching: { repId: string; key: ScoreMetricKey; text: string }[];
+  help: string | null;
 }
 
 export interface TeamScoreView {
   points: number;
   eligible: number;
+  /** Reps × categories. */
   possible: number;
   percent: number | null;
   band: ScoreBand | null;
   target: number;
   color: ScoreColor;
+  /** Points still needed to reach the goal. */
+  needed: number;
   previousPercent: number | null;
-  /** Metrics switched on for scoring. */
-  enabledCount: number;
-  /** Yellow starts at this % of target. */
-  yellowFrom: number;
+  /** Categories whose data management has verified. */
+  verifiedCount: number;
+  /** Categories at least one rep was scored on. */
+  scoredCategories: number;
+  categoriesTotal: number;
+  reps: number;
+  /** Categories left out entirely, with the reason (e.g. not verified). */
+  leftOut: { key: ScoreMetricKey; label: string; note: string }[];
+  /** Points left out inside scored categories (a rep without a target or enough records). */
+  partialPointsLeftOut: number;
   previousLabel: string;
 }
 
@@ -116,8 +145,21 @@ function cellOf(m: MetricScore): CellData {
     point: m.point,
     attainment: m.attainment,
     sample: m.sample,
+    reason: m.reason,
     note: m.reason ? UNSCORED_LABEL[m.reason] : null,
+    help: m.reason ? UNSCORED_HELP[m.reason] : null,
   };
+}
+
+/** A rep's three biggest gaps: missed categories, furthest below target first. */
+export function opportunitiesFor(r: RepScore, count = 3): Opportunity[] {
+  return biggestGaps(r)
+    .slice(0, count)
+    .map((m) => {
+      const actual = scoreValue(m.key, m.value);
+      const target = scoreTarget(m.key, m.target);
+      return { key: m.key, label: SCORE_METRIC_DEFS[m.key].label, actual, target, text: `${actual} vs ${target} target`, facts: factText(m.facts) };
+    });
 }
 
 function rowOf(r: RepScore, prev: RepScore | undefined): ScoreRow {
@@ -132,35 +174,52 @@ function rowOf(r: RepScore, prev: RepScore | undefined): ScoreRow {
     color: r.color,
     previous: prev ? { points: prev.points, eligible: prev.eligible, percent: prev.percent } : null,
     cells: Object.fromEntries(SCORE_METRICS.map((k) => [k, cellOf(r.metrics[k])])) as Record<ScoreMetricKey, CellData>,
+    opportunities: opportunitiesFor(r),
   };
 }
 
-function categoryNote(c: CategoryScore): string | null {
-  if (!c.enabled) return "Not switched on for scoring yet";
-  if (!c.team.available || c.team.value === null) return "No data for this period";
-  if (c.repsScored === 0) return "No rep could be scored";
-  return null;
+/**
+ * A category's target in a word or two: the shared target when every rep has
+ * the same one, otherwise where the targets come from ("By rep").
+ */
+function targetTextFor(card: Scorecard, k: ScoreMetricKey): string {
+  const withTarget = card.reps.map((r) => r.metrics[k]).filter((m) => m.target !== null);
+  if (!withTarget.length) return "No target";
+  const shown = new Set(withTarget.map((m) => scoreTarget(k, m.target)));
+  if (shown.size === 1 && withTarget.length === card.reps.length) return [...shown][0];
+  if (withTarget.some((m) => m.targetScope === "rep")) return "By rep";
+  if (withTarget.some((m) => m.targetScope === "product_line")) return "By product line";
+  return [...shown].join(" / ");
 }
 
-function categoryView(c: CategoryScore, prev: CategoryScore, weak: boolean): CategoryView {
+const RESULT_ORDER = { met: 0, missed: 1, unscored: 2 } as const;
+
+function categoryView(card: Scorecard, c: CategoryScore, prev: CategoryScore): CategoryView {
   return {
     key: c.key,
     label: SCORE_METRIC_DEFS[c.key].label,
     value: c.team.value,
     target: c.teamTarget,
+    targetText: targetTextFor(card, c.key),
     attainment: c.teamAttainment,
     color: c.teamColor,
     repsMet: c.repsMet,
     repsScored: c.repsScored,
+    repsTotal: card.reps.length,
+    results: card.reps
+      .map((r) => r.metrics[c.key].point)
+      .map((p) => (p === 1 ? ("met" as const) : p === 0 ? ("missed" as const) : ("unscored" as const)))
+      .sort((a, b) => RESULT_ORDER[a] - RESULT_ORDER[b]),
     metPercent: c.metPercent,
     previousMetPercent: prev.metPercent,
     enabled: c.enabled,
-    weak,
-    note: categoryNote(c),
+    reason: c.reason,
+    note: c.reason ? UNSCORED_LABEL[c.reason] : null,
+    help: c.reason ? UNSCORED_HELP[c.reason] : null,
   };
 }
 
-/** "Target" row: the shared target, or the range when reps have different ones. */
+/** "Target" row of the rep table: the shared target, or the range when reps have different ones. */
 function targetRow(card: Scorecard): Record<ScoreMetricKey, string> {
   return Object.fromEntries(
     SCORE_METRICS.map((k) => {
@@ -168,8 +227,8 @@ function targetRow(card: Scorecard): Record<ScoreMetricKey, string> {
       if (!values.length) return [k, "—"];
       const lo = Math.min(...values);
       const hi = Math.max(...values);
-      const same = scoreValue(k, lo, true) === scoreValue(k, hi, true);
-      return [k, same ? scoreValue(k, lo, true) : `${scoreValue(k, lo, true)}–${scoreValue(k, hi, true)}`];
+      const same = scoreTarget(k, lo, true) === scoreTarget(k, hi, true);
+      return [k, same ? scoreTarget(k, lo, true) : `${scoreTarget(k, lo, true)}–${scoreTarget(k, hi, true)}`];
     }),
   ) as Record<ScoreMetricKey, string>;
 }
@@ -198,63 +257,17 @@ function factText(facts: Fact[]): string {
     .join("; ");
 }
 
-function gapText(r: RepScore, m: MetricScore): string {
-  const label = SCORE_METRIC_DEFS[m.key].label;
-  const of = m.attainment !== null ? ` (${Math.round(m.attainment * 100)}% of target)` : "";
-  return `${r.name}: ${label} ${scoreValue(m.key, m.value)} vs ${scoreValue(m.key, m.target)}${of}`;
-}
-
-function attention(current: Scorecard, previous: Scorecard, weakest: ScoreMetricKey[]): AttentionView {
-  const scored = current.team.eligible > 0;
-  if (!scored) return { scored, weakest: null, repsBelow: null, gaps: [], improved: null, coaching: [] };
-  const w = weakest[0] ? current.categories[weakest[0]] : null;
-  const scoredReps = current.reps.filter((r) => r.eligible > 0);
-  const below = scoredReps.filter((r) => (r.percent ?? 0) < current.team.target);
-  const gaps = current.reps
-    .flatMap((r) => biggestGaps(r).map((m) => ({ r, m })))
-    .sort((a, b) => (a.m.attainment ?? 0) - (b.m.attainment ?? 0))
-    .slice(0, 3)
-    .map(({ r, m }) => ({ repId: r.repId, key: m.key, text: gapText(r, m) }));
-  const imp = mostImproved(current, previous);
-  const coaching = [...scoredReps]
-    .sort((a, b) => (a.percent ?? 0) - (b.percent ?? 0))
-    .map((r) => ({ r, m: biggestGaps(r)[0] }))
-    .filter((x) => x.m)
-    .slice(0, 3)
-    .map(({ r, m }) => {
-      const facts = factText(m.facts);
-      return {
-        repId: r.repId,
-        key: m.key,
-        text: `${r.name}: ${SCORE_METRIC_DEFS[m.key].label.toLowerCase()} (${scoreValue(m.key, m.value)} vs ${scoreValue(m.key, m.target)})${facts ? `. ${facts}.` : "."}`,
-      };
-    });
-  return {
-    scored,
-    weakest: w
-      ? {
-          key: w.key,
-          text: `${SCORE_METRIC_DEFS[w.key].label}: ${w.repsMet} of ${w.repsScored} reps met target; team ${scoreValue(w.key, w.team.value)} vs ${scoreValue(w.key, w.teamTarget)}.`,
-        }
-      : null,
-    repsBelow: scoredReps.length ? `${below.length} of ${scoredReps.length} reps are below the ${current.team.target}% score goal.` : null,
-    gaps,
-    improved: imp
-      ? {
-          key: imp.key,
-          text: `${SCORE_METRIC_DEFS[imp.key].label}: ${Math.round(imp.to)}% of reps met target, up from ${Math.round(imp.from)}%.`,
-        }
-      : null,
-    coaching,
-  };
-}
-
-function teamView(w: World, current: Scorecard, previous: Scorecard): TeamScoreView {
+function teamView(current: Scorecard, previous: Scorecard): TeamScoreView {
+  const cats = SCORE_METRICS.map((k) => current.categories[k]);
   return {
     ...current.team,
     previousPercent: previous.team.percent,
-    enabledCount: w.rules.scorecard.scoredMetrics.length,
-    yellowFrom: w.rules.scorecard.yellowFromPercent,
+    verifiedCount: cats.filter((c) => c.enabled).length,
+    scoredCategories: cats.filter((c) => c.repsScored > 0).length,
+    categoriesTotal: SCORE_METRICS.length,
+    reps: current.reps.length,
+    leftOut: cats.filter((c) => c.repsScored === 0).map((c) => ({ key: c.key, label: SCORE_METRIC_DEFS[c.key].label, note: c.reason ? UNSCORED_LABEL[c.reason] : "Not scored" })),
+    partialPointsLeftOut: cats.filter((c) => c.repsScored > 0).reduce((a, c) => a + (current.reps.length - c.repsScored), 0),
     previousLabel: formatKeySpan(previous.range.startKey, previous.range.endKey),
   };
 }
@@ -276,24 +289,25 @@ export async function getTeamScorecard(viewer: Viewer, sp: SearchParams) {
   const opts = { repIds: all, productLine: filters.productLine };
   const current = computeScorecard(w.ctx, w.targets, { ...opts, range: filters.range });
   const previous = computeScorecard(w.ctx, w.targets, { ...opts, range: filters.previous });
-  const weakest = weakestCategories(current);
   const prevById = new Map(previous.reps.map((r) => [r.repId, r]));
   const rows = current.reps.filter((r) => visible.includes(r.repId)).map((r) => rowOf(r, prevById.get(r.repId)));
-  const totals = Object.fromEntries(
+  const totals = Object.fromEntries(SCORE_METRICS.map((k) => [k, { value: current.categories[k].team.value }])) as Record<ScoreMetricKey, { value: number | null }>;
+  const columnNotes = Object.fromEntries(
     SCORE_METRICS.map((k) => {
-      const c = current.categories[k];
-      return [k, { value: c.team.value, target: c.teamTarget, color: c.teamColor }];
+      const r = current.categories[k].reason;
+      return [k, r ? UNSCORED_LABEL[r] : null];
     }),
-  ) as Record<ScoreMetricKey, { value: number | null; target: number | null; color: ScoreColor }>;
+  ) as Record<ScoreMetricKey, string | null>;
 
   return {
     frame: frameOf(w, viewer, filters),
-    team: teamView(w, current, previous),
-    categories: SCORE_METRICS.map((k) => categoryView(current.categories[k], previous.categories[k], weakest.includes(k))),
+    team: teamView(current, previous),
+    /** Worst first. */
+    categories: categoriesWorstFirst(current).map((k) => categoryView(current, current.categories[k], previous.categories[k])),
     rows,
     targets: targetRow(current),
+    columnNotes,
     totals,
-    attention: attention(current, previous, weakest),
     canCompare: canCompareReps(viewer),
     lagged: SCORE_METRICS.filter((k) => current.categories[k].team.cohortLabel).map((k) => ({ key: k, label: current.categories[k].team.cohortLabel as string })),
     inactive: w.allReps.filter((r) => !r.active && !r.excluded).map((r) => r.name),
@@ -351,11 +365,7 @@ export async function getRepScorecard(viewer: Viewer, repId: string, sp: SearchP
     };
   });
 
-  const opportunities = me
-    ? biggestGaps(me)
-        .slice(0, 3)
-        .map((m) => ({ key: m.key, label: SCORE_METRIC_DEFS[m.key].label, text: gapText(me, m).replace(`${me.name}: `, ""), facts: factText(m.facts) }))
-    : [];
+  const opportunities = me ? opportunitiesFor(me) : [];
 
   return {
     frame: frameOf(w, viewer, filters),
@@ -369,7 +379,7 @@ export async function getRepScorecard(viewer: Viewer, repId: string, sp: SearchP
     primary,
     opportunities,
     previousLabel: formatKeySpan(previous.range.startKey, previous.range.endKey),
-    yellowFrom: w.rules.scorecard.yellowFromPercent,
+    categoriesTotal: SCORE_METRICS.length,
     canCompare: canCompareReps(viewer),
   };
 }
@@ -391,10 +401,9 @@ export async function getMetricScores(viewer: Viewer, key: ScoreMetricKey, sp: S
     // Misses first (furthest from target), then met, then unscored.
     .sort((a, b) => order(a.cell) - order(b.cell) || (a.cell.attainment ?? 9) - (b.cell.attainment ?? 9));
   return {
-    category: categoryView(c, previous.categories[key], false),
+    category: categoryView(current, c, previous.categories[key]),
     cohortLabel: c.team.cohortLabel,
     reps,
-    yellowFrom: w.rules.scorecard.yellowFromPercent,
     canCompare: canCompareReps(viewer),
   };
 }
@@ -458,7 +467,7 @@ export async function getScoreLeaderboard(viewer: Viewer, sp: SearchParams) {
         previous: p && p.eligible ? `${p.points}/${p.eligible}` : "—",
         change: r.percent !== null && p?.percent != null ? Math.round(r.percent) - Math.round(p.percent) : null,
         sample: r.eligible,
-        reason: r.eligible ? null : "No metric could be scored",
+        reason: r.eligible ? null : "No category counted yet",
       };
     }
     const m = r.metrics[board];
@@ -469,7 +478,7 @@ export async function getScoreLeaderboard(viewer: Viewer, sp: SearchParams) {
       productLines: r.productLines,
       value: m.value,
       display: scoreValue(board, m.value),
-      detail: m.target !== null ? `Target ${scoreValue(board, m.target)}` : "No target",
+      detail: m.target !== null ? `Target ${scoreTarget(board, m.target)}` : "No target",
       color: m.color,
       previous: scoreValue(board, p?.metrics[board].value ?? null),
       change: null,
@@ -495,9 +504,17 @@ export async function getScoreLeaderboard(viewer: Viewer, sp: SearchParams) {
     team:
       board === "overall"
         ? { text: current.team.eligible ? `${percentWhole(current.team.percent)} (${current.team.points} of ${current.team.eligible} points)` : "Not scored", target: `${current.team.target}%` }
-        : { text: scoreValue(board, c!.team.value), target: scoreValue(board, c!.teamTarget) },
+        : { text: scoreValue(board, c!.team.value), target: scoreTarget(board, c!.teamTarget) },
     cohortLabel: c?.team.cohortLabel ?? null,
-    yellowFrom: w.rules.scorecard.yellowFromPercent,
+    /** Why this board's category (or, overall, every category) isn't counted toward scores; null when it is. */
+    notCounted:
+      board === "overall"
+        ? current.team.eligible
+          ? null
+          : "No category is being counted yet, so no one has a score. Categories start counting once their data is verified and their targets approved."
+        : c!.reason
+          ? `This category isn't counted toward scores yet (${UNSCORED_LABEL[c!.reason].toLowerCase()}). The ranking is for reference only.`
+          : null,
     canCompare: compare,
   };
 }

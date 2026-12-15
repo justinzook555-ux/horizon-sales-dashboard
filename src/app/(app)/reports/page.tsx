@@ -16,11 +16,15 @@ export const maxDuration = 300;
 
 export const metadata: Metadata = { title: "Reports" };
 
+/** Reports that include dollars sold or deal size (the financial figures kept out of the scorecard). */
+const WITH_DOLLARS = new Set(["weekly_team", "monthly_team", "individual_rep", "product_line", "sales_activity"]);
+
 export default async function ReportsPage() {
   const viewer = await requireViewer();
   if (!canExport(viewer)) return <NoAccess message="Reports and exports are available to management and administrators." />;
   const w = await loadWorld();
   const reps = w.ctx.reps.filter((r) => canViewRep(viewer, r.id));
+  const provisional = !w.isDemo && w.ctx.dataset.salesSource === "salesforce_provisional";
 
   return (
     <>
@@ -35,6 +39,11 @@ export default async function ReportsPage() {
             <CardContent className="pt-4">
               <h2 className="text-[15px] font-semibold">{r.title}</h2>
               <p className="mt-0.5 text-[13px] text-ink-2">{r.description}</p>
+              {provisional && WITH_DOLLARS.has(r.key) && (
+                <p className="mt-1.5 rounded-md bg-warn-wash px-2.5 py-1.5 text-[12px] text-warn-ink">
+                  Dollars sold are provisional (Salesforce closed-won) until QuickBooks is connected and verified.
+                </p>
+              )}
               <form method="get" action="/api/export" className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 <input type="hidden" name="report" value={r.key} />
                 <label className="col-span-2 flex flex-col gap-1 sm:col-span-1">

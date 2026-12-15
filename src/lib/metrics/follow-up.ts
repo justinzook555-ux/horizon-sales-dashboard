@@ -11,7 +11,7 @@ import {
   startOfDayInTz,
 } from "@/lib/time/calendar";
 import { DAY_MS, ratio, type Coverage, type Ratio, type Scope } from "./common";
-import { byAllowedUser, isFollowUpActivity, isLegacyFollowUpCall } from "./classify";
+import { byAllowedUser, isFollowUpActivity, isLegacyFollowUpCall, isPhoneFollowUp, isRealConversation } from "./classify";
 import type { MetricContext, QuotedOpportunity } from "./context";
 import { clipToCallCoverage } from "./coverage";
 import { quotedOppsInScope } from "./win-rate";
@@ -38,6 +38,11 @@ import { quotedOppsInScope } from "./win-rate";
  * order, each taking the earliest unused qualifying activity in its window.
  * When the rule allows it, sending a revised quote (a later quote version)
  * qualifies too; the windows still run from the first quote.
+ *
+ * Emails count (automated ones such as sequences too, when the rule says so),
+ * except where a phone call is required: on a 3-D builder quote, and after
+ * the customer has had a phone conversation. There only calls and logged
+ * conversations count; emails and revised quotes don't.
  */
 
 export type MilestoneStatus = "completed" | "missed" | "in_progress" | "not_applicable";
@@ -59,6 +64,14 @@ export interface FollowUpRow {
   milestones: { key: string; label: string; status: MilestoneStatus; final: boolean; windowEnd: Date; activityAt: Date | null }[];
   allComplete: boolean | null;
   legacyCallWithin14: boolean | null;
+  /** Why only a phone call counts on this quote (from when), or null when emails count too. */
+  phoneOnly: PhoneOnly | null;
+}
+
+export interface PhoneOnly {
+  reason: "3d" | "conversation";
+  /** From when: the first quote for a 3-D quote, else the first phone conversation. */
+  since: Date;
 }
 
 export interface MilestoneSummary {
@@ -100,20 +113,50 @@ export function milestoneWindow(m: FollowUpMilestone, t0: Date, ctx: MetricConte
   return { key: m.key, label: m.label, start, end };
 }
 
+/** Activities on this quote's records by users whose contact counts for its owner. */
+function relatedActivities(ctx: MetricContext, q: QuotedOpportunity): Activity[] {
+  return ctx.activitiesFor(q.relationKeys).filter((a) => byAllowedUser(a, q.ownerId, ctx.rules));
+}
+
 /**
- * Evaluate every milestone for one quoted opportunity.
- * Exported for reuse by the Action Center.
+ * Whether, and from when, only a phone call counts as follow-up on a quote:
+ * a 3-D builder quote from the start; otherwise from the customer's first
+ * phone conversation (any time, before or after the quote).
  */
-export function evaluateMilestones(ctx: MetricContext, q: QuotedOpportunity, activities?: Activity[]) {
-  const acts =
-    activities ??
-    ctx
-      .activitiesFor(q.relationKeys)
-      .filter((a) => isFollowUpActivity(a, ctx.rules) && byAllowedUser(a, q.ownerId, ctx.rules));
-  const revisions = ctx.rules.followUpCountsRevisedQuotes
-    ? q.sentTimes.slice(1).map((occurredAt, i) => ({ id: `revised-quote:${q.quotes[i + 1].id}`, occurredAt }))
+export function phoneOnlyFor(ctx: MetricContext, q: QuotedOpportunity, related: Activity[] = relatedActivities(ctx, q)): PhoneOnly | null {
+  if (ctx.rules.followUpPhoneOnlyFor3D && q.is3d) return { reason: "3d", since: q.firstQuoteAt };
+  if (!ctx.rules.followUpPhoneOnlyAfterConversation) return null;
+  const talk = related.find((a) => isRealConversation(a, ctx.rules));
+  return talk ? { reason: "conversation", since: talk.occurredAt } : null;
+}
+
+/**
+ * Everything that counts as follow-up on one quote, oldest first: qualifying
+ * activities and, when allowed, revised quotes. Where a phone call is
+ * required, only calls and logged conversations count. (The conversation
+ * that starts the requirement counts itself when it was an outbound call.)
+ */
+export function followUpEvents(ctx: MetricContext, q: QuotedOpportunity, related: Activity[] = relatedActivities(ctx, q)): { id: string; occurredAt: Date }[] {
+  const rules = ctx.rules;
+  const phone = phoneOnlyFor(ctx, q, related);
+  const needsCall = (t: Date) => phone !== null && (phone.reason === "3d" || phone.since.getTime() < t.getTime());
+  const acts = related.filter((a) => isFollowUpActivity(a, rules) && (!needsCall(a.occurredAt) || isPhoneFollowUp(a, rules)));
+  const revisions = rules.followUpCountsRevisedQuotes
+    ? q.sentTimes
+        .slice(1)
+        .map((occurredAt, i) => ({ id: `revised-quote:${q.quotes[i + 1].id}`, occurredAt }))
+        .filter((r) => !needsCall(r.occurredAt))
     : [];
-  const events = [...acts.map((a) => ({ id: a.id, occurredAt: a.occurredAt })), ...revisions].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+  return [...acts.map((a) => ({ id: a.id, occurredAt: a.occurredAt })), ...revisions].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+}
+
+/**
+ * Evaluate every milestone for one quoted opportunity. `related` is every
+ * activity on its records by users whose contact counts for the owner (read
+ * here when not given). Exported for reuse by the Action Center.
+ */
+export function evaluateMilestones(ctx: MetricContext, q: QuotedOpportunity, related?: Activity[]) {
+  const events = followUpEvents(ctx, q, related ?? relatedActivities(ctx, q));
   const used = new Set<string>();
   const closedAt = q.opp.isClosed ? q.opp.closedAt : null;
   const now = ctx.asOf.getTime();
@@ -144,7 +187,7 @@ export function evaluateMilestones(ctx: MetricContext, q: QuotedOpportunity, act
   });
 }
 
-type Outcome = { results: ReturnType<typeof evaluateMilestones>; legacy: boolean | null };
+type Outcome = { results: ReturnType<typeof evaluateMilestones>; legacy: boolean | null; phoneOnly: PhoneOnly | null };
 
 // A quote's follow-up outcome depends only on the quote and the moment the
 // figures are as of, never on the filters, so work it out once per quote and
@@ -157,12 +200,8 @@ function followUpOutcome(ctx: MetricContext, q: QuotedOpportunity): Outcome {
   const hit = memo.get(q.opp.id);
   if (hit) return hit;
 
-  const related = ctx.activitiesFor(q.relationKeys).filter((a) => byAllowedUser(a, q.ownerId, ctx.rules));
-  const results = evaluateMilestones(
-    ctx,
-    q,
-    related.filter((a) => isFollowUpActivity(a, ctx.rules)),
-  );
+  const related = relatedActivities(ctx, q);
+  const results = evaluateMilestones(ctx, q, related);
   // Historical call-based measure: any outbound call within 14 days.
   const legacyEnd = q.firstQuoteAt.getTime() + 14 * DAY_MS;
   let legacy: boolean | null = null;
@@ -171,7 +210,7 @@ function followUpOutcome(ctx: MetricContext, q: QuotedOpportunity): Outcome {
       (a) => isLegacyFollowUpCall(a) && a.occurredAt.getTime() > q.firstQuoteAt.getTime() && a.occurredAt.getTime() <= legacyEnd,
     );
   }
-  const out = { results, legacy };
+  const out = { results, legacy, phoneOnly: phoneOnlyFor(ctx, q, related) };
   memo.set(q.opp.id, out);
   return out;
 }
@@ -199,7 +238,7 @@ export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRan
       excluded++;
       continue;
     }
-    const { results, legacy } = followUpOutcome(ctx, q);
+    const { results, legacy, phoneOnly } = followUpOutcome(ctx, q);
 
     results.forEach((r, i) => {
       const s = summaries[i];
@@ -240,6 +279,7 @@ export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRan
       })),
       allComplete,
       legacyCallWithin14: legacy,
+      phoneOnly,
     });
   }
 

@@ -1,9 +1,10 @@
+import type { ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity } from "@/lib/domain/types";
 import { businessDayDeadline } from "@/lib/time/calendar";
 import { DAY_MS, type Scope } from "./common";
-import { byAllowedUser, engagementType, isFirstContactActivity, isFollowUpActivity } from "./classify";
+import { byAllowedUser, engagementType, isFirstContactActivity } from "./classify";
 import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext } from "./context";
-import { evaluateMilestones } from "./follow-up";
+import { evaluateMilestones, followUpEvents } from "./follow-up";
 
 /**
  * Action Center: open leads and quotes that need attention now.
@@ -28,6 +29,29 @@ export const ACTION_REASON_LABELS: Record<ActionReasonCode, string> = {
   high_value_stale: "High-value quote without recent activity",
 };
 
+/**
+ * The scorecard category whose data each reason relies on. A reason is only
+ * trusted once management has marked that category's data verified: until
+ * then a rep may have done the work without it reaching Salesforce (for
+ * example an email that wasn't imported, or a call not linked to the lead).
+ */
+export const REASON_DEPENDS_ON: Record<ActionReasonCode, ScoreMetricKey> = {
+  lead_not_contacted: "first_contact",
+  lead_overdue: "first_contact",
+  follow_up_missed: "follow_up",
+  no_engagement: "engagement",
+  missed_inbound_call: "outbound_calls",
+  high_value_stale: "follow_up",
+};
+
+export interface ActionReason {
+  code: ActionReasonCode;
+  label: string;
+  priority: Priority;
+  /** The data behind this reason has been verified. */
+  verified: boolean;
+}
+
 export interface ActionItem {
   id: string;
   recordType: "Lead" | "Opportunity" | "Task";
@@ -37,8 +61,11 @@ export interface ActionItem {
   productLine: string | null;
   quoteValue: number | null;
   daysSinceLastActivity: number | null;
-  reasons: { code: ActionReasonCode; label: string }[];
+  reasons: ActionReason[];
+  /** The highest priority among verified reasons (or among all, when none is verified). */
   priority: Priority;
+  /** At least one reason rests on verified data. */
+  verified: boolean;
   flaggedAt: Date;
 }
 
@@ -88,8 +115,9 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
       productLine: leadProductLine(ctx, lead),
       quoteValue: null,
       daysSinceLastActivity: daysSince(last?.occurredAt ?? lead.createdAt, ctx.asOf),
-      reasons: [{ code, label: ACTION_REASON_LABELS[code] }],
+      reasons: [{ code, label: ACTION_REASON_LABELS[code], priority: overdue ? "high" : "medium", verified: true }],
       priority: overdue ? "high" : "medium",
+      verified: true,
       flaggedAt: lead.createdAt,
     });
   }
@@ -112,15 +140,17 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
 
     // Follow-up and engagement can only be judged where call data exists.
     if (t0 >= ctx.callsFrom.getTime()) {
-      const followUps = related.filter((a) => isFollowUpActivity(a, rules) && byAllowedUser(a, q.ownerId, rules));
-      const results = evaluateMilestones(ctx, q, followUps);
+      const mine = related.filter((a) => byAllowedUser(a, q.ownerId, rules));
+      const results = evaluateMilestones(ctx, q, mine);
+      const followUps = followUpEvents(ctx, q, mine);
       // Flag the most recent missed milestone, unless follow-up has happened since.
       const missed = [...results].reverse().find((r) => r.status === "missed");
       if (missed) {
         const since = followUps.some((a) => a.occurredAt.getTime() > missed.window.end.getTime());
         if (!since) {
-          reasons.push({ code: "follow_up_missed", label: `Missed follow-up: ${missed.window.label.toLowerCase()}` });
-          priority = maxPriority(priority, highValue ? "high" : "medium");
+          const p: Priority = highValue ? "high" : "medium";
+          reasons.push({ code: "follow_up_missed", label: `Missed follow-up: ${missed.window.label.toLowerCase()}`, priority: p, verified: true });
+          priority = maxPriority(priority, p);
         }
       }
       const engEnd = t0 + rules.engagementWindowDays * DAY_MS;
@@ -129,13 +159,14 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
           (a) => a.occurredAt.getTime() > t0 && engagementType(a, rules) !== null && byAllowedUser(a, q.ownerId, rules),
         );
         if (!engaged) {
-          reasons.push({ code: "no_engagement", label: `No customer engagement since quote (${rules.engagementWindowDays}+ days)` });
-          priority = maxPriority(priority, highValue ? "high" : "medium");
+          const p: Priority = highValue ? "high" : "medium";
+          reasons.push({ code: "no_engagement", label: `No customer engagement since quote (${rules.engagementWindowDays}+ days)`, priority: p, verified: true });
+          priority = maxPriority(priority, p);
         }
       }
     }
     if (highValue && daysIdle !== null && daysIdle >= rules.staleActivityDays) {
-      reasons.push({ code: "high_value_stale", label: `${ACTION_REASON_LABELS.high_value_stale} (${daysIdle} days)` });
+      reasons.push({ code: "high_value_stale", label: `${ACTION_REASON_LABELS.high_value_stale} (${daysIdle} days)`, priority: "high", verified: true });
       priority = maxPriority(priority, "high");
     }
     if (reasons.length) {
@@ -150,6 +181,7 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
         daysSinceLastActivity: daysIdle,
         reasons,
         priority,
+        verified: true,
         flaggedAt: q.firstQuoteAt,
       });
     }
@@ -189,8 +221,16 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
       productLine: pl,
       quoteValue: null,
       daysSinceLastActivity: daysSince(c.occurredAt, ctx.asOf),
-      reasons: [{ code: "missed_inbound_call", label: c.result === "voicemail" ? "Inbound voicemail not returned" : ACTION_REASON_LABELS.missed_inbound_call }],
+      reasons: [
+        {
+          code: "missed_inbound_call",
+          label: c.result === "voicemail" ? "Inbound voicemail not returned" : ACTION_REASON_LABELS.missed_inbound_call,
+          priority: "high",
+          verified: true,
+        },
+      ],
       priority: "high",
+      verified: true,
       flaggedAt: c.occurredAt,
     });
   }
@@ -201,4 +241,28 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
       (b.quoteValue ?? 0) - (a.quoteValue ?? 0) ||
       (b.daysSinceLastActivity ?? 0) - (a.daysSinceLastActivity ?? 0),
   );
+}
+
+/**
+ * Marks each reason verified or not, from the categories management has
+ * verified, and re-ranks: items resting on verified data come first, by the
+ * priority of their verified reasons; the rest follow, marked unverified.
+ */
+export function applyVerification<T extends ActionItem>(items: T[], verifiedCategories: Iterable<string>): T[] {
+  const ok = new Set(verifiedCategories);
+  return items
+    .map((i) => {
+      const reasons = i.reasons.map((r) => ({ ...r, verified: ok.has(REASON_DEPENDS_ON[r.code]) }));
+      const trusted = reasons.filter((r) => r.verified);
+      const pool = trusted.length ? trusted : reasons;
+      const priority = pool.reduce<Priority>((p, r) => maxPriority(p, r.priority), "low");
+      return { ...i, reasons, priority, verified: trusted.length > 0 };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.verified) - Number(a.verified) ||
+        PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
+        (b.quoteValue ?? 0) - (a.quoteValue ?? 0) ||
+        (b.daysSinceLastActivity ?? 0) - (a.daysSinceLastActivity ?? 0),
+    );
 }

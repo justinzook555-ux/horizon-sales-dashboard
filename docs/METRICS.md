@@ -33,8 +33,9 @@ management confirms them. The code for each metric is in
   counts as contact on a rep's lead or quote; the lead or quote stays with
   its current Salesforce owner.
 - **What counts as an activity.** Automated, marketing, auto-reply and
-  system-generated emails, and administrative tasks, never count for
-  anything.
+  system-generated emails, and administrative tasks, don't count, with one
+  exception: automated emails such as sequences count as follow-up (see
+  Follow-up compliance). Administrative tasks never count.
 
 ## Status colors
 
@@ -94,8 +95,18 @@ unknown rather than understated.
   - *Around day 14* (calendar days 12–16).
 - **Qualifying activity:** *outbound calls* and *personal emails* (on by
   default); *logged in-person conversations* (on); *sending a revised quote*
-  (on; needs quote PDFs); *connected inbound calls* (off). The windows always
-  run from the first quote: a revision doesn't restart them.
+  (on; needs quote PDFs); *connected inbound calls* (off); *automated emails
+  such as sequences* (on). The windows always run from the first quote: a
+  revision doesn't restart them.
+- **When only a phone call counts** (management decision, December 2026):
+  on a *3-D builder quote* (its opportunity, or the lead it came from, is
+  marked by the fields chosen under Connections & data), and once the
+  customer has had a *phone conversation* (a connected call longer than the
+  talk-before-quote length, or a logged in-person conversation), at any time
+  before or after the quote. From then on emails and revised quotes don't
+  count; outbound calls (voicemail included) and logged conversations do. The
+  conversation call itself counts when it was outbound. The detail list
+  shows "Phone call needed" and why.
 - **One activity satisfies at most one window.** Windows are filled in
   order, each taking the earliest unused qualifying activity inside it.
 - **Excluded:** a window for an opportunity won or lost before the follow-up

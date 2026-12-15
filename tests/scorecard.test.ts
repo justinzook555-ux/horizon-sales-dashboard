@@ -2,19 +2,37 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_BUSINESS_RULES } from "@/lib/config/business-rules";
 import { SCORE_METRIC_DEFS, scoreBand } from "@/lib/config/scorecard";
 import type { MeasureKey } from "@/lib/config/metrics";
-import { attainmentOf, colorFor, computeScorecard, targetForPeriod, weakestCategories } from "@/lib/metrics/scorecard";
+import { applyVerification, buildActionItems } from "@/lib/metrics/action-center";
+import {
+  attainmentOf,
+  categoriesWorstFirst,
+  colorFor,
+  computeScorecard,
+  pointsToGoal,
+  scoreColor,
+  targetForPeriod,
+  weakestCategories,
+} from "@/lib/metrics/scorecard";
 import type { TargetRecord } from "@/lib/metrics/targets";
 import { REP_A, REP_B, MARK, ctx, et, opp, quote, range, sale } from "./helpers";
 
 let n = 0;
-function target(measure: MeasureKey, scope: TargetRecord["scope"], scopeId: string | null, value: number, effectiveFrom = "2026-01-01", effectiveTo: string | null = null): TargetRecord {
+function target(
+  measure: MeasureKey,
+  scope: TargetRecord["scope"],
+  scopeId: string | null,
+  value: number,
+  effectiveFrom = "2026-01-01",
+  effectiveTo: string | null = null,
+  status: TargetRecord["status"] = "approved",
+): TargetRecord {
   return {
     id: `t${++n}`,
     measure,
     scope,
     scopeId,
     kind: "target",
-    status: "approved",
+    status,
     value,
     effectiveFrom,
     effectiveTo,
@@ -54,21 +72,52 @@ function world(scored: string[]) {
 }
 
 const TARGETS = [
-  // Monthly goals: A 20 quotes, B 14 quotes; everyone $20,000.
+  // Monthly goals: A 20 quotes, B 14 quotes.
   target("monthly_quotes_created", "rep", REP_A, 20),
   target("monthly_quotes_created", "rep", REP_B, 14),
-  target("monthly_sales_dollars", "company", null, 20000),
+  target("win_rate_count", "company", null, 10),
   target("talk_before_quote_pct", "company", null, 75),
 ];
 
+describe("the eight categories", () => {
+  it("scores exactly the eight management categories; dollars and deal size are not scored", () => {
+    expect(Object.keys(SCORE_METRIC_DEFS)).toEqual([
+      "quotes_created",
+      "win_rate",
+      "first_contact",
+      "follow_up",
+      "engagement",
+      "talk_before_quote",
+      "outbound_calls",
+      "talk_time",
+    ]);
+  });
+});
+
 describe("colors and attainment", () => {
-  it("is green at or above target, yellow from 80% of target, red below, gray when unknown", () => {
-    expect(colorFor(1, 80)).toBe("green");
-    expect(colorFor(1.4, 80)).toBe("green");
-    expect(colorFor(0.8, 80)).toBe("yellow");
-    expect(colorFor(0.99, 80)).toBe("yellow");
-    expect(colorFor(0.79, 80)).toBe("red");
-    expect(colorFor(null, 80)).toBe("gray");
+  it("is pass or fail: green at or above target, red below (however close), gray when unknown", () => {
+    expect(colorFor(1)).toBe("green");
+    expect(colorFor(1.4)).toBe("green");
+    expect(colorFor(0.99)).toBe("red");
+    expect(colorFor(0.5)).toBe("red");
+    expect(colorFor(null)).toBe("gray");
+  });
+
+  it("colors an overall score by its band", () => {
+    expect(scoreColor(95)).toBe("green");
+    expect(scoreColor(80)).toBe("green");
+    expect(scoreColor(75)).toBe("yellow");
+    expect(scoreColor(62.5)).toBe("red");
+    expect(scoreColor(null)).toBe("gray");
+  });
+
+  it("counts the points still needed to reach the goal", () => {
+    // The mock-up: 40 of 64 against 90% needs 18 more (58 of 64).
+    expect(pointsToGoal(40, 64, 90)).toBe(18);
+    expect(pointsToGoal(43, 48, 90)).toBe(1);
+    expect(pointsToGoal(9, 10, 90)).toBe(0);
+    expect(pointsToGoal(64, 64, 90)).toBe(0);
+    expect(pointsToGoal(0, 0, 90)).toBe(0);
   });
 
   it("judges the value as displayed, so 89.96% shown as 90.0% meets a 90% target", () => {
@@ -80,6 +129,9 @@ describe("colors and attainment", () => {
     expect(scoreBand(100)).toBe("Excellent");
     expect(scoreBand(90)).toBe("Excellent");
     expect(scoreBand(89.4)).toBe("Good");
+    // Judged at one decimal, as shown: 89.94% shows as 89.9%.
+    expect(scoreBand(89.94)).toBe("Good");
+    expect(scoreBand(62.5)).toBe("Underperforming");
     expect(scoreBand(80)).toBe("Good");
     expect(scoreBand(70)).toBe("Needs improvement");
     expect(scoreBand(60)).toBe("Underperforming");
@@ -119,63 +171,110 @@ describe("prorating monthly goals", () => {
 });
 
 describe("computeScorecard", () => {
-  const card = computeScorecard(world(["quotes_created", "dollars_sold", "win_rate"]), TARGETS, { repIds: [REP_A, REP_B, MARK], productLine: null, range: DEC });
+  const card = computeScorecard(world(["quotes_created", "talk_before_quote", "win_rate"]), TARGETS, { repIds: [REP_A, REP_B, MARK], productLine: null, range: DEC });
   const a = card.reps.find((r) => r.repId === REP_A)!;
   const b = card.reps.find((r) => r.repId === REP_B)!;
 
   it("never includes excluded people", () => {
     expect(card.reps.map((r) => r.repId).sort()).toEqual([REP_A, REP_B].sort());
-    expect(card.team.possible).toBe(20);
+    // 2 reps × 8 categories.
+    expect(card.team.possible).toBe(16);
   });
 
   it("gives a point only for meeting or beating target", () => {
     expect(a.metrics.quotes_created).toMatchObject({ value: 12, target: 10, color: "green", point: 1 });
-    // 6 of a prorated 7: yellow, and yellow earns nothing.
+    // 6 of a prorated 7 is close, but close earns nothing and is a plain miss.
     expect(b.metrics.quotes_created.target).toBeCloseTo(7, 6);
-    expect(b.metrics.quotes_created).toMatchObject({ value: 6, color: "yellow", point: 0 });
-    expect(a.metrics.dollars_sold).toMatchObject({ value: 12000, color: "green", point: 1 });
-    expect(b.metrics.dollars_sold).toMatchObject({ value: 5000, color: "red", point: 0 });
+    expect(b.metrics.quotes_created).toMatchObject({ value: 6, color: "red", point: 0 });
+    expect(a.metrics.talk_before_quote).toMatchObject({ value: 0, sample: 12, color: "red", point: 0 });
   });
 
-  it("leaves unscored metrics out instead of counting them as failures", () => {
+  it("leaves unscored categories out, with the reason, instead of counting them as failures", () => {
+    // Not verified comes first, whatever else is true.
+    expect(a.metrics.first_contact).toMatchObject({ point: null, color: "gray", reason: "not_verified" });
     // Win rate is judged on quotes 90+ days old, and there are none.
     expect(a.metrics.win_rate).toMatchObject({ point: null, color: "gray", reason: "no_data", cohortLabel: "Quotes sent Sep 2 – Sep 16, 2026" });
-    const noTalkTarget = computeScorecard(world(["talk_before_quote"]), TARGETS.slice(0, 3), { repIds: [REP_A], productLine: null, range: DEC });
-    expect(noTalkTarget.reps[0].metrics.talk_before_quote).toMatchObject({ value: 0, sample: 12, point: null, color: "gray", reason: "no_target" });
-    // Target exists but management hasn't switched the metric on.
-    expect(a.metrics.talk_before_quote).toMatchObject({ point: null, color: "gray", reason: "not_enabled" });
     // Rep B has only 6 quotes, below the minimum of 10.
     expect(b.metrics.talk_before_quote).toMatchObject({ point: null, color: "gray", reason: "too_few" });
-    // Call logs exist for December, so no calls is a real zero (here with no target).
-    expect(a.metrics.outbound_calls).toMatchObject({ value: 0, reason: "no_target" });
+    const noTalkTarget = computeScorecard(world(["talk_before_quote"]), TARGETS.slice(0, 3), { repIds: [REP_A], productLine: null, range: DEC });
+    expect(noTalkTarget.reps[0].metrics.talk_before_quote).toMatchObject({ value: 0, sample: 12, point: null, color: "gray", reason: "no_target" });
     // Before call logs began there is no data at all: never scored as zero.
     const august = computeScorecard(world(["outbound_calls"]), [target("outbound_calls_per_week", "company", null, 50)], { repIds: [REP_A], productLine: null, range: range("2026-08-01", "2026-08-31") });
     expect(august.reps[0].metrics.outbound_calls).toMatchObject({ value: null, point: null, color: "gray", reason: "no_data" });
   });
 
-  it("scores reps on points earned of metrics scored, and the team on all points", () => {
-    expect(a).toMatchObject({ points: 2, eligible: 2, percent: 100, band: "Excellent" });
-    expect(b).toMatchObject({ points: 0, eligible: 2, percent: 0, band: "Critical" });
-    expect(card.team).toMatchObject({ points: 2, eligible: 4, percent: 50, band: "Underperforming", target: 90, color: "red" });
+  it("only counts approved targets", () => {
+    const proposed = [target("talk_before_quote_pct", "company", null, 75, "2026-01-01", null, "proposed")];
+    const c = computeScorecard(world(["talk_before_quote"]), proposed, { repIds: [REP_A], productLine: null, range: DEC });
+    expect(c.reps[0].metrics.talk_before_quote).toMatchObject({ target: 75, point: null, color: "gray", reason: "target_not_approved" });
+    // A monthly goal is only approved when every month's goal used is.
+    const mixed = [target("monthly_quotes_created", "rep", REP_A, 20, "2026-01-01", "2026-11-30"), target("monthly_quotes_created", "rep", REP_A, 20, "2026-12-01", null, "provisional")];
+    const t = targetForPeriod(world([]), mixed, SCORE_METRIC_DEFS.quotes_created, { repId: REP_A, productLine: null, repProductLines: [] }, range("2026-11-01", "2026-12-15"));
+    expect(t.approved).toBe(false);
   });
 
-  it("summarises each category from all records combined, against the team's combined goal", () => {
+  it("scores reps on points earned of categories counted, and the team on all points", () => {
+    expect(a).toMatchObject({ points: 1, eligible: 2, percent: 50, band: "Underperforming", color: "red" });
+    expect(b).toMatchObject({ points: 0, eligible: 1, percent: 0, band: "Critical" });
+    expect(card.team).toMatchObject({ points: 1, eligible: 3, target: 90, color: "red", needed: 2 });
+    expect(card.team.percent).toBeCloseTo(100 / 3, 6);
+  });
+
+  it("summarises each category from all records combined, with the reason when nobody is scored", () => {
     const q = card.categories.quotes_created;
     expect(q.team.value).toBe(18);
     expect(q.teamTarget).toBeCloseTo(17, 6);
-    expect(q).toMatchObject({ repsMet: 1, repsScored: 2, metPercent: 50, teamColor: "green" });
-    const d = card.categories.dollars_sold;
-    expect(d.team.value).toBe(17000);
-    expect(d.teamTarget).toBeCloseTo(20000, 6);
-    expect(d.teamColor).toBe("yellow");
+    expect(q).toMatchObject({ repsMet: 1, repsScored: 2, metPercent: 50, teamColor: "green", reason: null });
+    expect(card.categories.talk_before_quote).toMatchObject({ repsMet: 0, repsScored: 1, teamColor: "red", reason: null });
+    expect(card.categories.win_rate).toMatchObject({ repsScored: 0, reason: "no_data", teamColor: "gray" });
+    expect(card.categories.first_contact).toMatchObject({ repsScored: 0, reason: "not_verified", enabled: false });
   });
 
-  it("picks the weakest categories by reps meeting goal, then distance from target", () => {
-    expect(weakestCategories(card)).toEqual(["dollars_sold", "quotes_created"]);
+  it("lists categories worst first, unscored ones last", () => {
+    expect(categoriesWorstFirst(card)).toEqual(["talk_before_quote", "quotes_created", "win_rate", "first_contact", "follow_up", "engagement", "outbound_calls", "talk_time"]);
+    expect(weakestCategories(card)).toEqual(["talk_before_quote", "quotes_created"]);
   });
 
   it("limits to reps selling a product line when one is chosen", () => {
     const kennels = computeScorecard(world(["quotes_created"]), TARGETS, { repIds: [REP_A, REP_B], productLine: "Kennels", range: DEC });
     expect(kennels.reps.map((r) => r.repId)).toEqual([REP_B]);
+  });
+});
+
+describe("Action Center verification", () => {
+  it("keeps items that rest on unverified data apart and never high priority", () => {
+    const c = world([]);
+    const items = buildActionItems(c, { repIds: [REP_A, REP_B], productLine: null });
+    expect(items.length).toBeGreaterThan(0);
+    const none = applyVerification(items, []);
+    expect(none.every((i) => !i.verified && i.reasons.every((r) => !r.verified))).toBe(true);
+    const codes = new Set(items.flatMap((i) => i.reasons.map((r) => r.code)));
+    // Verifying the categories behind every reason makes them all actionable again, with their own priority.
+    const all = applyVerification(items, ["first_contact", "follow_up", "engagement", "outbound_calls"]);
+    expect(all.every((i) => i.verified)).toBe(true);
+    expect(all.map((i) => i.priority).sort()).toEqual(items.map((i) => i.priority).sort());
+    expect(codes.size).toBeGreaterThan(0);
+  });
+
+  it("ranks verified items first, by the priority of their verified reasons only", () => {
+    const base = { recordType: "Opportunity" as const, customerName: "X", repId: REP_A, productLine: null, quoteValue: null, daysSinceLastActivity: 3, flaggedAt: new Date(), verified: true };
+    const items = [
+      { ...base, id: "1", recordId: "1", priority: "high" as const, reasons: [{ code: "high_value_stale" as const, label: "stale", priority: "high" as const, verified: true }] },
+      {
+        ...base,
+        id: "2",
+        recordId: "2",
+        priority: "high" as const,
+        reasons: [
+          { code: "no_engagement" as const, label: "no engagement", priority: "medium" as const, verified: true },
+          { code: "follow_up_missed" as const, label: "missed", priority: "high" as const, verified: true },
+        ],
+      },
+    ];
+    const out = applyVerification(items, ["engagement"]);
+    expect(out.map((i) => [i.id, i.verified, i.priority])).toEqual([
+      ["2", true, "medium"],
+      ["1", false, "high"],
+    ]);
   });
 });

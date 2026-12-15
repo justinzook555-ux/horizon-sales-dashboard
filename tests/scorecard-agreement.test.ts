@@ -22,7 +22,8 @@ describe("one set of scores everywhere", () => {
     expect(team.rows.length).toBe(8);
     expect(team.rows.map((r) => r.name)).not.toContain("Mark Zook");
     expect(team.rows.map((r) => r.name)).not.toContain("Nicole Bucala");
-    expect(team.team.possible).toBe(80);
+    // 8 reps × 8 categories.
+    expect(team.team.possible).toBe(64);
 
     const board = await getScoreLeaderboard(admin, { ...sp, board: "overall" });
     const byRep = new Map([...board.ranked, ...board.unranked].map((e) => [e.repId, e]));

@@ -45,7 +45,7 @@ async function run(action: (f: FormData) => Promise<unknown>, fields: Record<str
   throw new Error("action did not redirect");
 }
 
-const { applyRecommendedTargetsAction, saveScorecardSettingsAction, saveScorecardTargetsAction } = await import("@/app/(app)/settings/actions");
+const { applyRecommendedTargetsAction, approveScorecardTargetsAction, saveScorecardSettingsAction, saveScorecardTargetsAction } = await import("@/app/(app)/settings/actions");
 const { getRepository } = await import("@/lib/data");
 const { resetDemoState } = await import("@/lib/data/demo/demo-repository");
 
@@ -58,23 +58,24 @@ describe("scorecard settings", () => {
     current = viewers.admin;
   });
 
-  it("saves the team goal, yellow threshold and which metrics count", async () => {
-    const r = await run(saveScorecardSettingsAction, { teamScoreTarget: "85", yellowFromPercent: "75", "score:follow_up": "on", "score:win_rate": "on" });
-    expect(r.ok).toMatch(/2 of 10 metrics/);
+  it("saves the team goal and which categories are verified", async () => {
+    const r = await run(saveScorecardSettingsAction, { teamScoreTarget: "85", "score:follow_up": "on", "score:win_rate": "on", "score:dollars_sold": "on" });
+    expect(r.ok).toMatch(/2 of 8 categories/);
     const rules = await getRepository().getRules();
-    expect(rules.scorecard).toEqual({ teamScoreTarget: 85, yellowFromPercent: 75, scoredMetrics: ["win_rate", "follow_up"] });
+    expect(rules.scorecard).toEqual({ teamScoreTarget: 85, scoredMetrics: ["win_rate", "follow_up"] });
   });
 
-  it("rejects out-of-range scoring settings and leaves the rules alone", async () => {
+  it("rejects an out-of-range team goal and leaves the rules alone", async () => {
     const before = (await getRepository().getRules()).scorecard;
-    expect((await run(saveScorecardSettingsAction, { teamScoreTarget: "120", yellowFromPercent: "80" })).error).toMatch(/between 1% and 100%/);
-    expect((await run(saveScorecardSettingsAction, { teamScoreTarget: "90", yellowFromPercent: "100" })).error).toMatch(/Yellow/);
+    expect((await run(saveScorecardSettingsAction, { teamScoreTarget: "120" })).error).toMatch(/between 1% and 100%/);
+    expect((await run(saveScorecardSettingsAction, { teamScoreTarget: "0" })).error).toMatch(/between 1% and 100%/);
     expect((await getRepository().getRules()).scorecard).toEqual(before);
   });
 
   it("management can look but not change", async () => {
     current = viewers.manager;
-    expect((await run(saveScorecardSettingsAction, { teamScoreTarget: "80", yellowFromPercent: "80" })).error).toMatch(/Only administrators/);
+    expect((await run(saveScorecardSettingsAction, { teamScoreTarget: "80" })).error).toMatch(/Only administrators/);
+    expect((await run(approveScorecardTargetsAction, { scope: "company" })).error).toMatch(/Only administrators/);
     expect((await run(saveScorecardTargetsAction, { status: "proposed", "t|same_day_contact_pct|company|": "50" })).error).toMatch(/Only administrators/);
   });
 
@@ -105,6 +106,8 @@ describe("scorecard settings", () => {
     expect((await run(saveScorecardTargetsAction, { status: "proposed", "t|follow_up_all_pct|company|": "150" })).error).toMatch(/more than 100/);
     expect((await run(saveScorecardTargetsAction, { status: "proposed", "t|follow_up_all_pct|rep|NOPE": "50" })).error).toMatch(/not on the roster/);
     expect((await run(saveScorecardTargetsAction, { status: "proposed", "t|inbound_calls_per_week|company|": "5" })).error).toMatch(/Unknown measure/);
+    // Dollars sold is no longer a scorecard category.
+    expect((await run(saveScorecardTargetsAction, { status: "proposed", "t|monthly_sales_dollars|company|": "5000" })).error).toMatch(/Unknown measure/);
     expect((await run(saveScorecardTargetsAction, { status: "maybe", "t|follow_up_all_pct|company|": "50" })).error).toMatch(/proposed, provisional or approved/);
     expect((await getRepository().getTargets()).length).toBe(before);
   });
@@ -115,5 +118,20 @@ describe("scorecard settings", () => {
     expect(r.ok).toMatch(/Added 1 recommended company target/);
     expect((await open("engagement_pct", "company", null)).map((t) => [t.value, t.status])).toEqual([[75, "proposed"]]);
     expect((await run(applyRecommendedTargetsAction, {})).ok).toMatch(/already in effect/);
+  });
+
+  it("approves the targets in effect for one scope, keeping their value and start date", async () => {
+    await run(applyRecommendedTargetsAction, {});
+    await run(saveScorecardTargetsAction, { status: "proposed", "t|engagement_pct|company|": "70" });
+    const before = await open("engagement_pct", "company", null);
+    expect(before.map((t) => [t.value, t.status])).toEqual([[70, "proposed"]]);
+    const r = await run(approveScorecardTargetsAction, { scope: "company" });
+    expect(r.ok).toMatch(/Approved \d+ company-wide target/);
+    const after = await open("engagement_pct", "company", null);
+    expect(after.map((t) => [t.value, t.status, t.effectiveFrom])).toEqual([[70, "approved", before[0].effectiveFrom]]);
+    expect(after[0].notes).toMatch(/Approved by Admin/);
+    // Product-line and rep targets are untouched; a second approval finds nothing to do.
+    expect((await run(approveScorecardTargetsAction, { scope: "company" })).ok).toMatch(/already approved/);
+    expect((await run(approveScorecardTargetsAction, { scope: "everyone" })).error).toMatch(/Unknown scope/);
   });
 });

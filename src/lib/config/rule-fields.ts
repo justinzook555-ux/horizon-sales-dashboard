@@ -41,6 +41,21 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
     type: "bool",
     help: "Needs quote PDFs turned on in the Quotes mapping. The timers still run from the first quote.",
   },
+  followUpCountsAutomatedEmails: {
+    label: "Automated emails (e.g. sequences) count as follow-up",
+    type: "bool",
+    help: "Except where a phone call is required (the two rules below). Automated emails never count as first contact or engagement.",
+  },
+  followUpPhoneOnlyFor3D: {
+    label: "3-D builder quotes need a phone call",
+    type: "bool",
+    help: "Emails and revised quotes don't count as follow-up on them. Which Salesforce field marks a 3-D quote is set under Connections & data.",
+  },
+  followUpPhoneOnlyAfterConversation: {
+    label: "After a phone conversation, only a phone call counts",
+    type: "bool",
+    help: "Once the customer has had a real conversation (a connected call longer than the talk-before-quote length, or a logged in-person conversation), later emails and revised quotes don't count as follow-up.",
+  },
   engagementWindowDays: { label: "Engagement window (days after quote)", type: "int" },
   engagementMinCallSeconds: { label: "Minimum connected-call length for engagement (seconds)", type: "int" },
   talkBeforeQuoteMinSeconds: { label: "Talk before quote: call must be longer than (seconds)", type: "int" },

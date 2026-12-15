@@ -202,21 +202,19 @@ export async function loadReferenceFiguresAction() {
 // Scorecard
 // ---------------------------------------------------------------------------
 
-/** Team score goal, where yellow starts, and which metrics count toward scores. */
+/** Team score goal, and which categories' data management has verified (only those count toward scores). */
 export async function saveScorecardSettingsAction(form: FormData) {
   const viewer = await guard("scorecard", canManageGoals);
   const repo = getRepository();
   const current = await repo.getRules();
   const teamScoreTarget = Number(str(form, "teamScoreTarget"));
-  const yellowFromPercent = Number(str(form, "yellowFromPercent"));
   if (!Number.isFinite(teamScoreTarget) || teamScoreTarget < 1 || teamScoreTarget > 100) done("scorecard", "error", "The team score goal must be between 1% and 100%.");
-  if (!Number.isFinite(yellowFromPercent) || yellowFromPercent < 1 || yellowFromPercent > 99) done("scorecard", "error", "Yellow must start between 1% and 99% of target.");
   const scoredMetrics = SCORE_METRICS.filter((k) => form.get(`score:${k}`) === "on");
-  const parsed = businessRulesSchema.safeParse({ ...current, scorecard: { teamScoreTarget, yellowFromPercent, scoredMetrics } });
+  const parsed = businessRulesSchema.safeParse({ ...current, scorecard: { teamScoreTarget, scoredMetrics } });
   if (!parsed.success) done("scorecard", "error", parsed.error.issues[0].message);
   await repo.saveRules(parsed.data, actorOf(viewer));
   refresh();
-  done("scorecard", "ok", `Saved. ${scoredMetrics.length} of ${SCORE_METRICS.length} metrics now count toward scores.`);
+  done("scorecard", "ok", `Saved. ${scoredMetrics.length} of ${SCORE_METRICS.length} categories are marked verified and count toward scores.`);
 }
 
 const SCORE_MEASURES = new Set<string>(SCORE_METRICS.map((k) => SCORE_METRIC_DEFS[k].measure));
@@ -280,6 +278,57 @@ export async function saveScorecardTargetsAction(form: FormData) {
   done("scorecard", "ok", `Saved ${changes.length} target${changes.length === 1 ? "" : "s"} from ${effectiveFrom}. Earlier values stay in the history.`);
 }
 
+const APPROVE_SCOPES = ["company", "product_line", "rep"] as const;
+const SCOPE_WORDS: Record<(typeof APPROVE_SCOPES)[number], string> = { company: "company-wide", product_line: "product-line", rep: "rep" };
+
+/**
+ * Approves the scorecard targets in effect today for one scope (company,
+ * product line or rep). Only approved targets count toward scores. The
+ * approval is a new record with the same value and start date, so the
+ * history shows what was proposed and when it was approved.
+ */
+export async function approveScorecardTargetsAction(form: FormData) {
+  const viewer = await guard("scorecard", canManageGoals);
+  const scope = str(form, "scope");
+  if (!(APPROVE_SCOPES as readonly string[]).includes(scope)) done("scorecard", "error", "Unknown scope.");
+  const repo = getRepository();
+  const rules = await repo.getRules();
+  const today = dateKeyInTz(new Date(), rules.timezone);
+  const targets = await repo.getTargets();
+  const waiting = targets.filter((t) => t.kind === "target" && t.scope === scope && SCORE_MEASURES.has(t.measure) && isEffective(t, today) && t.status !== "approved");
+  // One per measure and scope id: the record in effect today.
+  const byKey = new Map<string, TargetRecord>();
+  for (const t of waiting) {
+    const k = `${t.measure}|${t.scopeId ?? ""}`;
+    const cur = currentTarget(targets, t.measure, t.scope, t.scopeId ?? null, today);
+    if (cur && cur.id === t.id) byKey.set(k, t);
+  }
+  const words = SCOPE_WORDS[scope as (typeof APPROVE_SCOPES)[number]];
+  if (!byKey.size) done("scorecard", "ok", `Every ${words} target in effect is already approved.`);
+  try {
+    for (const t of byKey.values()) {
+      await repo.addTarget(
+        {
+          measure: t.measure,
+          scope: t.scope,
+          scopeId: t.scopeId,
+          kind: "target",
+          status: "approved",
+          value: t.value,
+          effectiveFrom: t.effectiveFrom,
+          source: t.source,
+          notes: `Approved by ${viewer.name} on ${today}${t.notes ? `. ${t.notes}` : ""}`,
+        },
+        actorOf(viewer),
+      );
+    }
+  } catch (e) {
+    done("scorecard", "error", (e as Error).message);
+  }
+  refresh();
+  done("scorecard", "ok", `Approved ${byKey.size} ${words} target${byKey.size === 1 ? "" : "s"}. They now count toward scores in verified categories.`);
+}
+
 /** Adds the recommended company-wide starting targets (as proposed) where they differ from what is in effect. */
 export async function applyRecommendedTargetsAction() {
   const viewer = await guard("scorecard", canManageGoals);
@@ -310,7 +359,13 @@ export async function applyRecommendedTargetsAction() {
     added++;
   }
   refresh();
-  done("scorecard", "ok", added ? `Added ${added} recommended company target${added === 1 ? "" : "s"} as proposed, starting today.` : "The recommended company targets are already in effect.");
+  done(
+    "scorecard",
+    "ok",
+    added
+      ? `Added ${added} recommended company target${added === 1 ? "" : "s"} as proposed, starting today. They count toward scores once approved.`
+      : "The recommended company targets are already in effect.",
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -439,11 +494,12 @@ function readSalesforceSection(form: FormData, key: MappingSection, current: Sal
   const verified = form.get("verified") === "on";
   switch (key) {
     case "leads":
-      return { verified, productLineField: optional(form, "productLineField") };
+      return { verified, productLineField: optional(form, "productLineField"), threeDFields: list(form, "threeDFields") };
     case "opportunities":
       return {
         verified,
         productLineField: optional(form, "productLineField"),
+        threeDFields: list(form, "threeDFields"),
         closedAtField: str(form, "closedAtField"),
         wonStageValues: list(form, "wonStageValues"),
         amountField: str(form, "amountField"),

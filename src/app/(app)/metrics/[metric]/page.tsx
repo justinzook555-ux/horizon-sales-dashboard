@@ -11,7 +11,7 @@ import { canExport } from "@/lib/auth/permissions";
 import { requireViewer } from "@/lib/auth/session";
 import { MetricScoresPanel } from "@/components/scorecard/metric-scores";
 import { ScoreLegend } from "@/components/scorecard/score-style";
-import type { KpiKey } from "@/lib/config/metrics";
+import { KPI_LABELS, type KpiKey } from "@/lib/config/metrics";
 import { SCORE_METRIC_DEFS, isScoreMetricKey, type ScoreMetricKey } from "@/lib/config/scorecard";
 import type { SearchParams } from "@/lib/services/filters";
 import { getMetricDetail, isKpiKey } from "@/lib/services/metric-detail";
@@ -20,38 +20,44 @@ import { getMetricScores } from "@/lib/services/scorecard";
 // Reading every record can take a while on a cold start; same allowance as Settings.
 export const maxDuration = 300;
 
-/** Older links (before the scorecard) open the matching scorecard metric. */
-const LEGACY: Partial<Record<KpiKey, ScoreMetricKey>> = { speed_to_contact: "first_contact", sales: "dollars_sold", calls: "outbound_calls" };
+/** Older links (before the scorecard) open the matching scorecard category. */
+const LEGACY: Partial<Record<KpiKey, ScoreMetricKey>> = { speed_to_contact: "first_contact", calls: "outbound_calls" };
 
-function scoreKeyFor(metric: string): ScoreMetricKey | null {
-  if (isScoreMetricKey(metric)) return metric;
-  if (isKpiKey(metric)) return LEGACY[metric] ?? null;
-  return null;
+/**
+ * What a /metrics/<x> address shows: a scorecard category (with every rep
+ * against target), or a reporting figure that is not scored (dollars sold).
+ */
+function resolve(requested: string): { key: ScoreMetricKey | null; metric: KpiKey } | null {
+  if (isScoreMetricKey(requested)) return { key: requested, metric: SCORE_METRIC_DEFS[requested].detail };
+  if (!isKpiKey(requested)) return null;
+  const key = LEGACY[requested] ?? null;
+  return key ? { key, metric: SCORE_METRIC_DEFS[key].detail } : { key: null, metric: requested };
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ metric: string }> }): Promise<Metadata> {
   const { metric } = await params;
-  const key = scoreKeyFor(metric);
-  return { title: key ? SCORE_METRIC_DEFS[key].label : "Metric" };
+  const r = resolve(metric);
+  return { title: !r ? "Metric" : r.key ? SCORE_METRIC_DEFS[r.key].label : KPI_LABELS[r.metric] };
 }
 
 export default async function MetricPage({ params, searchParams }: { params: Promise<{ metric: string }>; searchParams: Promise<SearchParams> }) {
   const { metric: requested } = await params;
-  const key = scoreKeyFor(requested);
-  if (!key) notFound();
-  const def = SCORE_METRIC_DEFS[key];
-  const metric = def.detail;
+  const r = resolve(requested);
+  if (!r) notFound();
+  const { key, metric } = r;
   const viewer = await requireViewer();
   const sp = await searchParams;
   const onlyMissed = sp.missed === "1";
   const [d, scores] = await Promise.all([
     getMetricDetail(viewer, metric, sp, { uncohorted: key === "quotes_created", onlyMissed }),
-    getMetricScores(viewer, key, sp),
+    key ? getMetricScores(viewer, key, sp) : Promise.resolve(null),
   ]);
   const { frame, card } = d;
   const qNoRep = frameQuery(frame, {}, false);
   const unit = key === "quotes_created" ? "count" : chartUnitFor(card.unit);
-  const here = (extra: Record<string, string | null>, withRep = true) => `/metrics/${key}${frameQuery(frame, { missed: onlyMissed ? "1" : null, ...extra }, withRep)}`;
+  const slug = key ?? metric;
+  const title = key ? SCORE_METRIC_DEFS[key].label : KPI_LABELS[metric];
+  const here = (extra: Record<string, string | null>, withRep = true) => `/metrics/${slug}${frameQuery(frame, { missed: onlyMissed ? "1" : null, ...extra }, withRep)}`;
   const selectedRep = frame.filters.repId ? frame.reps.find((r) => r.id === frame.filters.repId) : null;
 
   return (
@@ -62,7 +68,7 @@ export default async function MetricPage({ params, searchParams }: { params: Pro
         </Link>
       </div>
       <PageHeader
-        title={def.label}
+        title={title}
         description={
           <>
             {frame.filters.range.label}
@@ -77,26 +83,35 @@ export default async function MetricPage({ params, searchParams }: { params: Pro
             )}
           </>
         }
-        actions={<Toolbar frame={frame} exportReport={canExport(viewer) ? `metric_${key}` : null} />}
+        actions={<Toolbar frame={frame} exportReport={canExport(viewer) ? `metric_${slug}` : null} />}
       >
         <Filters frame={frame} showRep={d.canCompare} />
       </PageHeader>
 
-      <section aria-label="Reps against target">
-        <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
-          <h2 className="text-[14px] font-semibold text-ink">{d.canCompare ? "Every rep against target" : "You against target"}</h2>
-          <ScoreLegend yellowFrom={scores.yellowFrom} />
+      {key && scores ? (
+        <section aria-label="Reps against target">
+          <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+            <h2 className="text-[14px] font-semibold text-ink">{d.canCompare ? "Who met the target and who missed" : "You against target"}</h2>
+            <ScoreLegend />
+          </div>
+          <MetricScoresPanel
+            metric={key}
+            category={scores.category}
+            reps={scores.reps}
+            selectedRepId={frame.filters.repId}
+            repHref={d.canCompare ? (id) => `/reps/${id}${qNoRep}` : null}
+            recordsHref={(id) => `${here({ rep: id })}#records`}
+          />
+          {scores.cohortLabel && <p className="mt-1.5 text-[11px] text-ink-3">Judged on {scores.cohortLabel.charAt(0).toLowerCase() + scores.cohortLabel.slice(1)}: quotes from the selected dates are too recent to judge.</p>}
+        </section>
+      ) : (
+        <div className="space-y-2">
+          <Notice>Reporting only: {title.toLowerCase()} is not part of the scorecard.</Notice>
+          {metric === "sales" && frame.salesSource === "salesforce_provisional" && (
+            <Notice tone="warning">Dollars sold are provisional (Salesforce closed-won) until QuickBooks is connected and verified.</Notice>
+          )}
         </div>
-        <MetricScoresPanel
-          metric={key}
-          category={scores.category}
-          reps={scores.reps}
-          selectedRepId={frame.filters.repId}
-          repHref={d.canCompare ? (id) => `/reps/${id}${qNoRep}` : null}
-          recordsHref={(id) => `${here({ rep: id })}#records`}
-        />
-        {scores.cohortLabel && <p className="mt-1.5 text-[11px] text-ink-3">Judged on {scores.cohortLabel.charAt(0).toLowerCase() + scores.cohortLabel.slice(1)}: quotes from the selected dates are too recent to judge.</p>}
-      </section>
+      )}
 
       <div className={key === "quotes_created" ? "mt-8" : "mt-8 grid gap-4 lg:grid-cols-[320px_1fr]"}>
         {key !== "quotes_created" && <KpiCard card={card} href={`#records`} />}

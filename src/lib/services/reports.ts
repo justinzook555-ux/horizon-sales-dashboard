@@ -3,7 +3,7 @@ import { KPI_LABELS, KPI_ORDER, MEASURES, type KpiKey } from "@/lib/config/metri
 import { PRODUCT_LINES } from "@/lib/config/roster";
 import { ForbiddenError, canExport, canViewRep, type Viewer } from "@/lib/auth/permissions";
 import { dateTime, formatDelta, formatMeasure } from "@/lib/format";
-import { buildActionItems } from "@/lib/metrics/action-center";
+import { applyVerification, buildActionItems } from "@/lib/metrics/action-center";
 import { computeCalls } from "@/lib/metrics/calls";
 import { cohortRange, rangeForMetric } from "@/lib/metrics/cohort";
 import type { Scope } from "@/lib/metrics/common";
@@ -12,13 +12,13 @@ import { buildKpiCards, computeKpiRaw, kpiValue, type KpiCardData } from "@/lib/
 import { LEADERBOARDS, computeLeaderboard, isLeaderboardKey } from "@/lib/metrics/leaderboard";
 import { computeSales } from "@/lib/metrics/sales";
 import { computeTeamTable, type TeamRow } from "@/lib/metrics/team-table";
-import { UNSCORED_LABEL, type MetricScore, type Scorecard } from "@/lib/metrics/scorecard";
+import { UNSCORED_LABEL, categoriesWorstFirst, type MetricScore, type Scorecard } from "@/lib/metrics/scorecard";
 import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, type ScoreMetricKey, type ScoreUnit } from "@/lib/config/scorecard";
 import { percentWhole, scoreGap, scoreValue } from "@/lib/scorecard-format";
 import { salesforceRecordUrl } from "@/lib/env";
 import { formatKeySpan, type RangePreset } from "@/lib/time/ranges";
 import { parseFilterState, resolveFilters, type Filters, type SearchParams } from "./filters";
-import { getMetricDetail, isKpiKey } from "./metric-detail";
+import { getMetricDetail, isKpiKey, phoneOnlyText } from "./metric-detail";
 import { getScoreLeaderboard, factLine, isScoreBoardKey, scorecardsFor } from "./scorecard";
 import { loadWorld, type World } from "./world";
 
@@ -54,12 +54,12 @@ export interface Report {
 }
 
 export const REPORT_CATALOG: { key: string; title: string; description: string; defaultRange: RangePreset; needsRep?: boolean }[] = [
-  { key: "scorecard", title: "Scorecard", description: "Team score, the ten categories and every rep's scorecard, with the previous period.", defaultRange: "this_month" },
+  { key: "scorecard", title: "Scorecard", description: "Team score, the eight categories (worst first) and every rep's scorecard, with the previous period.", defaultRange: "this_month" },
   { key: "weekly_team", title: "Weekly team report", description: "All seven KPIs against target, and every rep side by side, for a week.", defaultRange: "last_week" },
   { key: "monthly_team", title: "Monthly team report", description: "The same summary for a month, with the previous month for comparison.", defaultRange: "last_month" },
   { key: "individual_rep", title: "Individual rep report", description: "One rep's KPIs, comparisons and deals sold.", defaultRange: "last_month", needsRep: true },
   { key: "product_line", title: "Product line report", description: "Each KPI by product line (Barns, Sheds, Kennels, Greenhouses, Coops).", defaultRange: "last_month" },
-  { key: "sales_activity", title: "Sales activity report", description: "Dollars sold, deals and call activity by rep, plus the list of deals.", defaultRange: "last_month" },
+  { key: "sales_activity", title: "Sales activity report", description: "Dollars sold, deals, average deal size and call activity by rep, plus the list of deals. Not part of the scorecard.", defaultRange: "last_month" },
   { key: "follow_up_compliance", title: "Follow-up compliance report", description: "Milestone compliance by rep and the status of every quote's follow-up.", defaultRange: "last_month" },
 ];
 
@@ -178,8 +178,8 @@ function teamSection(rows: TeamRow[], total: TeamRow | null): ReportSection {
 // Scorecard sections: the same central scores as every page
 // ---------------------------------------------------------------------------
 
-const SCORE_COLUMN_UNIT: Record<ScoreUnit, ColumnUnit> = { count: "count", percent: "percent", currency: "currency", per_week: "decimal", hours_per_week: "decimal" };
-const SCORE_UNIT_LABEL: Record<ScoreUnit, string> = { count: "", percent: " (%)", currency: " ($)", per_week: " (per week)", hours_per_week: " (hours per week)" };
+const SCORE_COLUMN_UNIT: Record<ScoreUnit, ColumnUnit> = { count: "count", percent: "percent", per_week: "decimal", hours_per_week: "decimal" };
+const SCORE_UNIT_LABEL: Record<ScoreUnit, string> = { count: "", percent: " (%)", per_week: " (per week)", hours_per_week: " (hours per week)" };
 
 /** Numbers as exported: talk time in hours, everything else as measured. */
 function scoreNumber(key: ScoreMetricKey, v: number | null): number | null {
@@ -189,46 +189,49 @@ function scoreNumber(key: ScoreMetricKey, v: number | null): number | null {
 
 function resultText(m: MetricScore): string {
   if (m.reason) return `Not scored: ${UNSCORED_LABEL[m.reason].toLowerCase()}`;
-  return m.point === 1 ? "Met" : m.color === "yellow" ? "Close, not met" : "Missed";
+  return m.point === 1 ? "Met" : "Missed";
 }
 
-const SCORING_NOTE = "1 point for each metric at or above target; close (yellow) earns 0. Metrics without data, a target, enough records or scoring switched on are left out, not counted as misses.";
+const SCORING_NOTE =
+  "Each sales rep earns 1 point for every category where they meet their target. Categories that are not verified, have no approved target, or have missing or too few records are left out of the possible points, never counted as misses.";
 
 function teamScoreSection(cur: Scorecard, prev: Scorecard): ReportSection {
   const t = cur.team;
   return {
     title: "Team score",
-    note: `${SCORING_NOTE} Team score = all points earned ÷ all points scored.`,
+    note: `${SCORING_NOTE} Team score = all points earned ÷ all points counted.`,
     columns: [
       { label: "Team score (%)", unit: "percent" },
       { label: "Points earned", unit: "count" },
-      { label: "Points scored", unit: "count" },
-      { label: "Points possible", unit: "count" },
+      { label: "Points counted", unit: "count" },
+      { label: "Points possible (reps × 8)", unit: "count" },
       { label: "Rating", unit: "text" },
       { label: "Team score goal (%)", unit: "percent" },
+      { label: "Points needed to reach goal", unit: "count" },
       { label: "Previous period (%)", unit: "percent" },
       { label: "Change (percentage points)", unit: "decimal" },
     ],
-    rows: [[t.percent, t.points, t.eligible, t.possible, t.band ?? "Not scored", t.target, prev.team.percent, t.percent !== null && prev.team.percent !== null ? t.percent - prev.team.percent : null]],
+    rows: [[t.percent, t.points, t.eligible, t.possible, t.band ?? "Not scored", t.target, t.needed, prev.team.percent, t.percent !== null && prev.team.percent !== null ? t.percent - prev.team.percent : null]],
   };
 }
 
 function categoriesSection(cur: Scorecard): ReportSection {
   return {
-    title: "By category",
-    note: "Team actuals combine everyone's records. Volume targets are the sum of the reps' prorated goals.",
+    title: "Where we're losing points (worst first)",
+    note: "Points earned = reps meeting target; points possible = reps counted. Team actuals combine everyone's records. Volume targets are the sum of the reps' prorated goals.",
     columns: [
-      { label: "Metric", unit: "text" },
+      { label: "Category", unit: "text" },
       { label: "Team actual", unit: "text" },
       { label: "Team target", unit: "text" },
       { label: "Gap", unit: "text" },
       { label: "Reps meeting target", unit: "count" },
       { label: "Reps scored", unit: "count" },
       { label: "Reps meeting target (%)", unit: "percent" },
-      { label: "Counts toward scores", unit: "text" },
+      { label: "Data verified", unit: "text" },
+      { label: "Not counted because", unit: "text" },
       { label: "Judged on", unit: "text" },
     ],
-    rows: SCORE_METRICS.map((k) => {
+    rows: categoriesWorstFirst(cur).map((k) => {
       const c = cur.categories[k];
       return [
         SCORE_METRIC_DEFS[k].label,
@@ -239,6 +242,7 @@ function categoriesSection(cur: Scorecard): ReportSection {
         c.repsScored,
         c.metPercent,
         c.enabled ? "Yes" : "No",
+        c.reason ? UNSCORED_LABEL[c.reason] : "",
         c.team.cohortLabel ?? "Selected range",
       ];
     }),
@@ -255,7 +259,7 @@ function repScoresSection(cur: Scorecard, prev: Scorecard, repIds?: string[]): R
       { label: "Rep", unit: "text" },
       { label: "Product lines", unit: "text" },
       { label: "Points", unit: "count" },
-      { label: "Metrics scored", unit: "count" },
+      { label: "Categories counted", unit: "count" },
       { label: "Score (%)", unit: "percent" },
       { label: "Rating", unit: "text" },
       { label: "Previous score (%)", unit: "percent" },
@@ -292,7 +296,7 @@ function oneRepSection(cur: Scorecard, prev: Scorecard, repId: string): ReportSe
     title: `Scorecard: ${r.eligible ? `${r.points} of ${r.eligible} (${percentWhole(r.percent)}, ${r.band})` : "not scored"}${p && p.eligible ? `; previous period ${p.points} of ${p.eligible}` : ""}`,
     note: SCORING_NOTE,
     columns: [
-      { label: "Metric", unit: "text" },
+      { label: "Category", unit: "text" },
       { label: "Actual", unit: "text" },
       { label: "Target", unit: "text" },
       { label: "Result", unit: "text" },
@@ -529,6 +533,7 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
             { label: "Quote sent", unit: "date" },
             { label: "Amount", unit: "currency" },
             ...ms.map((m) => ({ label: m.label, unit: "text" as const })),
+            { label: "Phone call needed", unit: "text" },
             { label: "Salesforce link", unit: "text" },
           ],
           rows: quotes.map((q) => [
@@ -537,6 +542,7 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
             q.firstQuoteAt,
             q.amount,
             ...q.milestones.map((m) => label(m.status)),
+            q.phoneOnly ? phoneOnlyText(q.phoneOnly, w.rules.timezone) : "No",
             salesforceRecordUrl("Opportunity", q.opportunityId),
           ]),
         },
@@ -611,12 +617,13 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
     }
 
     case key === "action_center": {
-      const items = buildActionItems(w.ctx, scope);
+      const items = applyVerification(buildActionItems(w.ctx, scope), w.rules.scorecard.scoredMetrics);
       return base("Action Center", "action-center", [
         {
           title: "Items needing attention",
-          note: "Read-only list. Links open the record in Salesforce.",
+          note: "Read-only list. Links open the record in Salesforce. \"Unverified\" items rest on data management hasn't verified yet (for example emails not imported or calls not linked), so the work may already have been done.",
           columns: [
+            { label: "Data verified", unit: "text" },
             { label: "Priority", unit: "text" },
             { label: "Customer", unit: "text" },
             { label: "Record type", unit: "text" },
@@ -628,12 +635,13 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
             { label: "Salesforce link", unit: "text" },
           ],
           rows: items.map((i) => [
+            i.verified ? "Yes" : "Unverified",
             i.priority,
             i.customerName,
             i.recordType === "Opportunity" ? "Quote" : i.recordType,
             w.ctx.repById.get(i.repId)?.name ?? i.repId,
             i.productLine,
-            i.reasons.map((r) => r.label).join("; "),
+            i.reasons.map((r) => (r.verified ? r.label : `${r.label} (unverified)`)).join("; "),
             i.quoteValue,
             i.daysSinceLastActivity,
             salesforceRecordUrl(i.recordType, i.recordId),

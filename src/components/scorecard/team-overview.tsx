@@ -1,19 +1,21 @@
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import Link from "next/link";
-import { SCORE_METRIC_DEFS } from "@/lib/config/scorecard";
-import { percentWhole, scoreGap, scoreValue } from "@/lib/scorecard-format";
-import type { AttentionView, CategoryView, TeamScoreView } from "@/lib/services/scorecard";
+import { scorePercent } from "@/lib/scorecard-format";
+import type { CategoryView, TeamScoreView } from "@/lib/services/scorecard";
 import { cn } from "@/lib/utils";
-import { SCORE_STYLE, ScoreMark, ScorePill, TargetBar } from "./score-style";
+import { SCORE_STYLE, ScorePill } from "./score-style";
+
+/** The one sentence that explains the whole scorecard. Shown wherever a score is. */
+export const HOW_WE_SCORE = "Each sales rep earns 1 point for every category where they meet their target.";
 
 /** "+6 pct. pts" / "−3 pct. pts" against the previous period, with an arrow. */
 export function ChangeBadge({ now, before, unit = "pct. pts", className }: { now: number | null; before: number | null; unit?: string; className?: string }) {
   if (now === null || before === null) return <span className={cn("text-[12px] text-ink-3", className)}>No earlier score</span>;
-  const d = Math.round(now) - Math.round(before);
+  const d = Math.round((now - before) * 10) / 10;
   const Icon = d > 0 ? ArrowUpRight : d < 0 ? ArrowDownRight : Minus;
   const cls = d > 0 ? "text-good-ink" : d < 0 ? "text-bad-ink" : "text-ink-3";
   return (
-    <span className={cn("inline-flex items-center gap-0.5 text-[12px] font-medium", cls, className)} title="Change in percentage points from the previous period">
+    <span className={cn("inline-flex items-center gap-0.5 text-[12px] font-medium whitespace-nowrap", cls, className)} title="Change in percentage points from the previous period">
       <Icon className="size-3.5" aria-hidden />
       {d > 0 ? "+" : d < 0 ? "−" : "±"}
       {Math.abs(d)} {unit}
@@ -21,183 +23,175 @@ export function ChangeBadge({ now, before, unit = "pct. pts", className }: { now
   );
 }
 
-export function TeamScoreHero({ team, settingsHref }: { team: TeamScoreView; settingsHref: string | null }) {
-  const s = SCORE_STYLE[team.color];
-  const scored = team.eligible > 0;
+/** Progress to the goal: filled to the score, with a tick at the goal. */
+function GoalBar({ percent, goal, color }: { percent: number; goal: number; color: keyof typeof SCORE_STYLE }) {
   return (
-    <div className="flex flex-1 flex-col rounded-lg border border-line bg-surface p-4">
-      <div className="text-[12px] font-medium text-ink-3">Team score</div>
-      {scored ? (
-        <>
-          <div className="mt-1 flex items-end gap-2">
-            <span className={cn("text-[48px] leading-none font-semibold tracking-tight tabular", s.ink)}>{percentWhole(team.percent)}</span>
-            <ScoreMark color={team.color} className="mb-2" />
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <ScorePill color={team.color}>{team.band}</ScorePill>
-            <ChangeBadge now={team.percent} before={team.previousPercent} />
-          </div>
-          <dl className="mt-auto grid grid-cols-2 gap-x-3 gap-y-0.5 pt-3 text-[12px]">
-            <dt className="text-ink-3">Points</dt>
-            <dd className="text-right font-medium tabular">
-              {team.points} of {team.eligible}
-            </dd>
-            <dt className="text-ink-3">Target</dt>
-            <dd className="text-right font-medium tabular">{team.target}%</dd>
-            <dt className="text-ink-3">Previous</dt>
-            <dd className="text-right font-medium tabular">{percentWhole(team.previousPercent)}</dd>
-            <dt className="text-ink-3">Scored</dt>
-            <dd className="text-right font-medium tabular">
-              {team.eligible} of {team.possible}
-            </dd>
-          </dl>
-        </>
-      ) : (
-        <>
-          <div className="mt-1 text-[40px] leading-none font-semibold text-none-ink">—</div>
-          <p className="mt-2 text-[12px] leading-snug text-ink-2">
-            Not scored yet.{" "}
-            {team.enabledCount === 0
-              ? "No metric is switched on for scoring."
-              : "No rep has a metric with enough data and a target in this period."}
-          </p>
-          {settingsHref && (
-            <Link href={settingsHref} className="mt-auto pt-3 text-[12px] font-medium text-brand-ink hover:underline">
-              Set targets and switch on scoring →
-            </Link>
-          )}
-        </>
-      )}
+    <div className="relative mt-3 h-2.5 w-full rounded-full bg-[#eceef2]" aria-hidden>
+      <div className={cn("h-full rounded-full", SCORE_STYLE[color].bar)} style={{ width: `${Math.max(1, Math.min(100, percent))}%` }} />
+      <div className="absolute -top-1 -bottom-1 w-0.5 rounded bg-ink" style={{ left: `${Math.min(100, goal)}%` }} />
     </div>
   );
 }
 
-export function CategoryTile({ c, href }: { c: CategoryView; href: string }) {
-  const s = SCORE_STYLE[c.color];
-  const def = SCORE_METRIC_DEFS[c.key];
-  return (
-    <Link
-      href={href}
-      className={cn(
-        "group flex min-w-0 flex-col rounded-lg border bg-surface px-3 py-2.5 transition-colors hover:border-line-strong hover:bg-hover/40",
-        c.weak ? "border-bad/50 ring-1 ring-bad/30" : "border-line",
-      )}
-    >
-      <span className="truncate text-[12px] font-medium text-ink-2 group-hover:text-ink" title={def.label}>
-        {def.label}
-      </span>
-      <div className="mt-1 flex items-center gap-1.5">
-        <span className={cn("text-[22px] leading-tight font-semibold tabular", c.color === "gray" ? "text-ink-2" : s.ink)}>{scoreValue(c.key, c.value, true)}</span>
-        <ScoreMark color={c.color} label={c.note ?? undefined} />
-      </div>
-      <div className="mt-0.5 truncate text-[11px] text-ink-3 tabular">
-        {c.target !== null ? (
-          <>
-            Target {scoreValue(c.key, c.target, true)} · <span className="font-medium text-ink-2">{scoreGap(c.key, c.value, c.target)}</span>
-          </>
-        ) : (
-          "No target set"
-        )}
-      </div>
-      <TargetBar attainment={c.attainment} color={c.color} className="mt-1.5" />
-      <div className="mt-1.5 flex items-center justify-between gap-1 text-[11px] text-ink-3">
-        <span className="truncate">{c.note ? c.note : `${c.repsMet} of ${c.repsScored} reps met`}</span>
-        {c.weak && <span className="shrink-0 rounded bg-bad-wash px-1.5 py-px text-[10px] font-semibold text-bad-ink">Bottom 3</span>}
-      </div>
-    </Link>
-  );
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 }
 
-export function CategoryGrid({ categories, hrefFor }: { categories: CategoryView[]; hrefFor: (key: string) => string }) {
+/** What the possible points are and what is left out, in a line or two. */
+function Coverage({ team }: { team: TeamScoreView }) {
+  const lines: string[] = [];
+  if (team.leftOut.length) {
+    const groups = new Map<string, string[]>();
+    for (const c of team.leftOut) groups.set(c.note, [...(groups.get(c.note) ?? []), c.label]);
+    const entries = [...groups.entries()];
+    lines.push(
+      entries.length === 1 && team.leftOut.length === team.categoriesTotal
+        ? `Not counted: all ${team.categoriesTotal} categories (${entries[0][0].toLowerCase()}).`
+        : `Not counted: ${entries.map(([note, labels]) => `${labels.join(", ")} (${note.toLowerCase()})`).join("; ")}.`,
+    );
+  }
+  if (team.partialPointsLeftOut > 0) lines.push(`${plural(team.partialPointsLeftOut, "point")} left out where a rep has no approved target or too few records.`);
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-      {categories.map((c) => (
-        <CategoryTile key={c.key} c={c} href={hrefFor(c.key)} />
+    <div className="space-y-0.5 text-[12px] leading-snug text-ink-3">
+      <p>
+        Possible: {team.reps} reps × {team.categoriesTotal} categories = {team.possible} points
+        {team.eligible < team.possible && team.eligible > 0 && <> · {team.eligible} counted</>}
+      </p>
+      {lines.map((l) => (
+        <p key={l}>{l}</p>
       ))}
     </div>
   );
 }
 
-function Item({ title, children }: { title: string; children: React.ReactNode }) {
+export function TeamScoreHero({ team, settingsHref }: { team: TeamScoreView; settingsHref: string | null }) {
+  const scored = team.eligible > 0;
+  const s = SCORE_STYLE[team.color];
   return (
-    <div className="rounded-lg border border-line bg-surface px-3.5 py-3">
-      <div className="text-[12px] font-semibold text-ink-3">{title}</div>
-      <div className="mt-1 text-[13px] leading-snug text-ink">{children}</div>
+    <div className="flex h-full flex-col rounded-lg border border-line bg-surface p-5">
+      <div className="text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">Horizon Structures · Team score</div>
+      {scored ? (
+        <>
+          <div className="mt-2 flex flex-wrap items-end gap-x-4 gap-y-2">
+            <span className={cn("text-[64px] leading-[0.9] font-semibold tracking-tight tabular", s.ink)}>{scorePercent(team.percent)}</span>
+            <div className="mb-1 flex flex-col items-start gap-1">
+              <ScorePill color={team.color}>{team.band}</ScorePill>
+              <ChangeBadge now={team.percent} before={team.previousPercent} />
+            </div>
+          </div>
+          <p className="mt-3 text-[15px] text-ink">
+            <strong className="tabular">{team.points}</strong> of <strong className="tabular">{team.eligible}</strong> points earned
+          </p>
+          <GoalBar percent={team.percent ?? 0} goal={team.target} color={team.color} />
+          <p className="mt-2 text-[13px] text-ink-2">
+            Team goal: <strong className="text-ink">{team.target}%</strong>
+            {" · "}
+            {team.needed > 0 ? (
+              <span>
+                <strong className="text-bad-ink tabular">{team.needed}</strong> more {team.needed === 1 ? "point" : "points"} needed
+              </span>
+            ) : (
+              <span className="font-medium text-good-ink">Goal reached</span>
+            )}
+          </p>
+        </>
+      ) : (
+        <>
+          <div className="mt-2 text-[36px] leading-none font-semibold text-none-ink">Not scored yet</div>
+          <p className="mt-3 text-[13px] leading-snug text-ink-2">
+            {team.verifiedCount === 0
+              ? "No category has been verified yet, so no points are counted. Nobody is marked down while the data is being checked."
+              : "No rep has an approved target and enough records in a verified category for this period."}
+          </p>
+          {settingsHref && (
+            <Link href={settingsHref} className="mt-2 text-[13px] font-medium text-brand-ink hover:underline">
+              Check the data and set targets →
+            </Link>
+          )}
+        </>
+      )}
+      <div className="mt-4 rounded-md bg-brand-wash/60 px-3 py-2 text-[13px] leading-snug text-ink">
+        <span className="font-semibold">How we score: </span>
+        {HOW_WE_SCORE}
+      </div>
+      <div className="mt-2">
+        <Coverage team={team} />
+      </div>
     </div>
   );
 }
 
-export function AttentionPanel({
-  a,
-  metricHref,
-  repHref,
-}: {
-  a: AttentionView;
-  metricHref: (key: string, repId?: string) => string;
-  repHref: ((repId: string) => string) | null;
-}) {
-  if (!a.scored) {
-    return (
-      <p className="rounded-lg border border-dashed border-line-strong bg-surface px-4 py-3 text-[13px] text-ink-2">
-        The summary of where to focus appears here once metrics are scored.
-      </p>
-    );
-  }
+/** One mark per rep: green for a point earned, red for a point lost, hollow when not scored. */
+function RepMarks({ results }: { results: CategoryView["results"] }) {
   return (
-    <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
-      <Item title="Weakest metric">
-        {a.weakest ? (
-          <Link href={metricHref(a.weakest.key)} className="hover:underline">
-            {a.weakest.text}
-          </Link>
-        ) : (
-          "—"
-        )}
-        {a.repsBelow && <p className="mt-1.5 text-ink-2">{a.repsBelow}</p>}
-      </Item>
-      <Item title="Largest gaps">
-        {a.gaps.length ? (
-          <ul className="space-y-1">
-            {a.gaps.map((g) => (
-              <li key={`${g.repId}-${g.key}`}>
-                <Link href={metricHref(g.key, g.repId)} className="hover:underline">
-                  {g.text}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          "No rep is below target on a scored metric."
-        )}
-      </Item>
-      <Item title="Most improved">
-        {a.improved ? (
-          <Link href={metricHref(a.improved.key)} className="hover:underline">
-            {a.improved.text}
-          </Link>
-        ) : (
-          "No metric improved on the previous period."
-        )}
-      </Item>
-      <Item title="Coaching priorities">
-        {a.coaching.length ? (
-          <ol className="list-decimal space-y-1 pl-4">
-            {a.coaching.map((c) => (
-              <li key={`${c.repId}-${c.key}`}>
-                {repHref ? (
-                  <Link href={repHref(c.repId)} className="hover:underline">
-                    {c.text}
+    <span className="inline-flex gap-[3px]" aria-hidden>
+      {results.map((r, i) => (
+        <span key={i} className={cn("size-2.5 rounded-full", r === "met" ? "bg-good" : r === "missed" ? "bg-bad" : "border border-line-strong")} />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * Every category, worst first: its target, and how many reps met it (= points
+ * earned) out of how many were scored (= points possible).
+ */
+export function LosingPointsList({ categories, hrefFor }: { categories: CategoryView[]; hrefFor: (key: string) => string }) {
+  return (
+    <div className="h-full overflow-x-auto rounded-lg border border-line bg-surface">
+      <table className="w-full border-collapse text-[13px]">
+        <thead className="border-b border-line bg-[#fafbfc] text-[11px] font-semibold text-ink-3">
+          <tr>
+            <th className="px-4 py-2 text-left">Category</th>
+            <th className="px-3 py-2 text-left">Target</th>
+            <th className="px-3 py-2 text-left">Reps meeting target</th>
+            <th className="px-4 py-2 text-right">Points</th>
+          </tr>
+        </thead>
+        <tbody>
+          {categories.map((c) => {
+            const scored = c.repsScored > 0;
+            const all = scored && c.repsMet === c.repsScored;
+            const none = scored && c.repsMet === 0;
+            const notScored = c.repsTotal - c.repsScored;
+            return (
+              <tr key={c.key} className="group border-b border-line last:border-0 hover:bg-hover/50">
+                <td className="px-4 py-[7px] whitespace-nowrap">
+                  <Link href={hrefFor(c.key)} className="font-medium text-ink group-hover:underline">
+                    {c.label}
                   </Link>
-                ) : (
-                  c.text
-                )}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          "Everyone scored is meeting target."
-        )}
-      </Item>
+                </td>
+                <td className="px-3 py-[7px] whitespace-nowrap text-ink-2 tabular">{c.targetText}</td>
+                <td className="px-3 py-[7px] whitespace-nowrap">
+                  {scored ? (
+                    <span className="inline-flex items-center gap-2">
+                      <RepMarks results={c.results} />
+                      <span className="text-[12px] text-ink-3">
+                        {c.repsMet} of {c.repsScored}
+                        {notScored > 0 && ` · ${notScored} not scored`}
+                      </span>
+                    </span>
+                  ) : (
+                    <span title={c.help ?? undefined}>
+                      <ScorePill color="gray">{c.note ?? "Not scored"}</ScorePill>
+                    </span>
+                  )}
+                </td>
+                <td className="px-4 py-[7px] text-right whitespace-nowrap">
+                  {scored ? (
+                    <span className={cn("text-[15px] font-semibold tabular", all ? "text-good-ink" : none ? "text-bad-ink" : "text-ink")}>
+                      {c.repsMet}
+                      <span className="text-[12px] font-medium text-ink-3">/{c.repsScored}</span>
+                    </span>
+                  ) : (
+                    <span className="text-ink-3">—</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

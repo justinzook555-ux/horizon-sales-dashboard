@@ -76,6 +76,13 @@ describe("a revised quote counts as follow-up", () => {
     const r = computeFollowUp(ctx({ opportunities: [o], quotes }, et("2026-12-11", "12:00"), { followUpCountsRevisedQuotes: false }), ONLY_A, R);
     expect(r.milestones[0].missed).toBe(1);
   });
+
+  it("doesn't on a 3-D builder quote, which needs a phone call", () => {
+    const o3 = { ...o, is3d: true };
+    const q3 = quotes.map((q) => ({ ...q, opportunityId: o3.id }));
+    const r = computeFollowUp(ctx({ opportunities: [o3], quotes: q3 }, et("2026-12-11", "12:00")), ONLY_A, R);
+    expect(r.milestones[0].missed).toBe(1);
+  });
 });
 
 describe("reading quote PDFs from Salesforce", () => {

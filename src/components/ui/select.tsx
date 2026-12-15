@@ -71,3 +71,7 @@ SelectItem.displayName = "SelectItem";
 export function SelectSeparator() {
   return <SelectPrimitive.Separator className="-mx-1 my-1 h-px bg-line" />;
 }
+
+export function SelectLabel({ children }: { children: React.ReactNode }) {
+  return <SelectPrimitive.Label className="px-2 pt-1.5 pb-1 text-[11px] font-semibold text-ink-3">{children}</SelectPrimitive.Label>;
+}

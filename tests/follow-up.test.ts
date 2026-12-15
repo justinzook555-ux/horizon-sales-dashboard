@@ -84,9 +84,18 @@ describe("follow-up compliance", () => {
     expect(computeFollowUp(setup(acts, undefined, { followUpCountsConnectedInboundCalls: true }).c, ONLY_A, R).milestones[0].completed).toBe(1);
   });
 
-  it("ignores automated emails", () => {
-    const { c } = setup((id) => [email({ ownerId: REP_A, occurredAt: et("2026-10-07", "09:00"), kind: "email_outbound", isAutomated: true, opportunityId: id })]);
-    expect(computeFollowUp(c, ONLY_A, R).milestones[0].completed).toBe(0);
+  it("counts automated emails such as sequences, unless the rule is turned off", () => {
+    const acts = (id: string) => [email({ ownerId: REP_A, occurredAt: et("2026-10-07", "09:00"), kind: "email_outbound", isAutomated: true, opportunityId: id })];
+    expect(computeFollowUp(setup(acts).c, ONLY_A, R).milestones[0].completed).toBe(1);
+    expect(computeFollowUp(setup(acts, undefined, { followUpCountsAutomatedEmails: false }).c, ONLY_A, R).milestones[0].completed).toBe(0);
+  });
+
+  it("never counts administrative records or automated calls", () => {
+    const { c } = setup((id) => [
+      email({ ownerId: REP_A, occurredAt: et("2026-10-07", "09:00"), kind: "email_outbound", isAdministrative: true, opportunityId: id }),
+      call({ ownerId: REP_A, occurredAt: et("2026-10-13", "09:00"), direction: "outbound", isAutomated: true, opportunityId: id }),
+    ]);
+    expect(computeFollowUp(c, ONLY_A, R).milestones.map((m) => m.completed)).toEqual([0, 0, 0]);
   });
 
   it("reports the historical call-based measure separately (outbound call within 14 days)", () => {
@@ -104,6 +113,68 @@ describe("follow-up compliance", () => {
     const r = computeFollowUp(c, ONLY_A, range("2026-09-01", "2026-09-30"));
     expect(r.excludedBeforeCoverage).toBe(1);
     expect(r.coverage.partial).toBe(true);
+  });
+
+  describe("quotes that need a phone call", () => {
+    const followUp = (id: string) => [
+      email({ ownerId: REP_A, occurredAt: et("2026-10-07", "09:00"), kind: "email_outbound", opportunityId: id }),
+      email({ ownerId: REP_A, occurredAt: et("2026-10-13", "09:00"), kind: "email_outbound", isAutomated: true, opportunityId: id }),
+      call({ ownerId: REP_A, occurredAt: et("2026-10-20", "14:00"), direction: "outbound", result: "voicemail", durationSeconds: 0, opportunityId: id }),
+    ];
+
+    it("a 3-D builder quote only counts phone calls", () => {
+      const { c } = setup(followUp, opp({ ownerId: REP_A, is3d: true }));
+      const r = computeFollowUp(c, ONLY_A, R);
+      expect(r.milestones.map((m) => [m.completed, m.missed])).toEqual([[0, 1], [0, 1], [1, 0]]);
+      expect(r.rows[0].phoneOnly).toEqual({ reason: "3d", since: Q });
+    });
+
+    it("a quote is 3-D when the lead it came from is marked", () => {
+      const o = opp({ ownerId: REP_A, leadId: "00QLEAD3D" });
+      const lead = { id: "00QLEAD3D", ownerId: REP_A, createdAt: et("2026-10-01", "09:00"), name: "L", productLine: null, status: null, isConverted: true, convertedOpportunityId: o.id, convertedContactId: null, convertedAccountId: null, is3d: true };
+      const c = ctx({ opportunities: [o], leads: [lead], quotes: [quote(o.id, Q)], activities: followUp(o.id) }, asOf);
+      expect(computeFollowUp(c, ONLY_A, R).rows[0].phoneOnly?.reason).toBe("3d");
+    });
+
+    it("after a phone conversation, emails stop counting; calls still do", () => {
+      const { c } = setup((id) => [
+        email({ ownerId: REP_A, occurredAt: et("2026-10-07", "09:00"), kind: "email_outbound", opportunityId: id }),
+        // A real conversation between the day-2 and day-7 windows (customer called in, 3 minutes).
+        call({ ownerId: REP_A, occurredAt: et("2026-10-09", "11:00"), direction: "inbound", result: "connected", durationSeconds: 180, opportunityId: id }),
+        email({ ownerId: REP_A, occurredAt: et("2026-10-13", "09:00"), kind: "email_outbound", opportunityId: id }),
+        call({ ownerId: REP_A, occurredAt: et("2026-10-20", "14:00"), direction: "outbound", result: "voicemail", durationSeconds: 0, opportunityId: id }),
+      ]);
+      const r = computeFollowUp(c, ONLY_A, R);
+      expect(r.milestones.map((m) => [m.completed, m.missed])).toEqual([[1, 0], [0, 1], [1, 0]]);
+      expect(r.rows[0].phoneOnly).toEqual({ reason: "conversation", since: et("2026-10-09", "11:00") });
+    });
+
+    it("a conversation before the quote means calls from the start; the conversation call itself counts when it was outbound", () => {
+      const { c } = setup((id) => [
+        call({ ownerId: REP_A, occurredAt: et("2026-10-02", "10:00"), direction: "inbound", result: "connected", durationSeconds: 300, opportunityId: id }),
+        email({ ownerId: REP_A, occurredAt: et("2026-10-07", "09:00"), kind: "email_outbound", opportunityId: id }),
+        call({ ownerId: REP_A, occurredAt: et("2026-10-12", "10:00"), direction: "outbound", result: "connected", durationSeconds: 240, opportunityId: id }),
+      ]);
+      expect(computeFollowUp(c, ONLY_A, R).milestones.map((m) => m.completed)).toEqual([0, 1, 0]);
+    });
+
+    it("a short connected call is not a conversation", () => {
+      const { c } = setup((id) => [
+        call({ ownerId: REP_A, occurredAt: et("2026-10-02", "10:00"), direction: "inbound", result: "connected", durationSeconds: 30, opportunityId: id }),
+        email({ ownerId: REP_A, occurredAt: et("2026-10-07", "09:00"), kind: "email_outbound", opportunityId: id }),
+      ]);
+      const r = computeFollowUp(c, ONLY_A, R);
+      expect(r.milestones[0].completed).toBe(1);
+      expect(r.rows[0].phoneOnly).toBeNull();
+    });
+
+    it("both rules can be turned off", () => {
+      const rules = { followUpPhoneOnlyFor3D: false, followUpPhoneOnlyAfterConversation: false };
+      const { c } = setup(followUp, opp({ ownerId: REP_A, is3d: true }), rules);
+      const r = computeFollowUp(c, ONLY_A, R);
+      expect(r.milestones.map((m) => m.completed)).toEqual([1, 1, 1]);
+      expect(r.rows[0].phoneOnly).toBeNull();
+    });
   });
 
   it("default milestones match the documented windows", () => {

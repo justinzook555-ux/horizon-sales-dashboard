@@ -312,6 +312,9 @@ export function generateDemoWorld(asOf: Date, rules: BusinessRules = DEFAULT_BUS
           createdAt: oppCreated,
           amount: null,
         };
+        // About a quarter of barn and kennel quotes come from the 3-D builder
+        // (picked from the id so the random sequence, and every other figure, is unchanged).
+        opp.is3d = (pl === "Barns" || pl === "Kennels") && Number(opp.id.slice(-1)) % 4 === 0;
         lead.isConverted = true;
         lead.status = "Converted";
         lead.convertedOpportunityId = opp.id;

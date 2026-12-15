@@ -10,7 +10,8 @@ import {
   type Viewer,
 } from "@/lib/auth/permissions";
 import { salesforceRecordUrl } from "@/lib/env";
-import { ACTION_REASON_LABELS, buildActionItems, type ActionItem, type ActionReasonCode, type Priority } from "@/lib/metrics/action-center";
+import { ACTION_REASON_LABELS, applyVerification, buildActionItems, type ActionItem, type ActionReasonCode, type Priority } from "@/lib/metrics/action-center";
+import { isScoreMetricKey } from "@/lib/config/scorecard";
 import { computeBaseline, type Baseline } from "@/lib/metrics/baseline";
 import { computeCalls } from "@/lib/metrics/calls";
 import type { Scope } from "@/lib/metrics/common";
@@ -247,7 +248,8 @@ export interface DecoratedAction extends ActionItem {
 }
 
 function decorateActions(items: ActionItem[], w: World): DecoratedAction[] {
-  return items.map((i) => ({
+  // Same "data verified" switches as the scorecard.
+  return applyVerification(items, w.rules.scorecard.scoredMetrics).map((i) => ({
     ...i,
     repName: w.ctx.repById.get(i.repId)?.name ?? i.repId,
     url: salesforceRecordUrl(i.recordType, i.recordId),
@@ -266,17 +268,22 @@ export async function getActionCenter(viewer: Viewer, sp: SearchParams) {
   const priority = one("priority") as Priority | null;
   const reason = one("reason") as ActionReasonCode | null;
 
-  let items = decorateActions(buildActionItems(w.ctx, { repIds, productLine: filters.productLine }), w);
+  const showUnverified = one("show") === "unverified";
+  const all = decorateActions(buildActionItems(w.ctx, { repIds, productLine: filters.productLine }), w);
+  const verified = all.filter((i) => i.verified);
+  const unverified = all.filter((i) => !i.verified);
+  let items = showUnverified ? unverified : verified;
   const counts = {
-    total: items.length,
-    high: items.filter((i) => i.priority === "high").length,
-    medium: items.filter((i) => i.priority === "medium").length,
-    low: items.filter((i) => i.priority === "low").length,
+    total: verified.length,
+    high: verified.filter((i) => i.priority === "high").length,
+    medium: verified.filter((i) => i.priority === "medium").length,
+    low: verified.filter((i) => i.priority === "low").length,
+    unverified: unverified.length,
     byReason: Object.fromEntries(
       (Object.keys(ACTION_REASON_LABELS) as ActionReasonCode[]).map((c) => [c, items.filter((i) => i.reasons.some((r) => r.code === c)).length]),
     ) as Record<ActionReasonCode, number>,
   };
-  if (priority) items = items.filter((i) => i.priority === priority);
+  if (priority && !showUnverified) items = items.filter((i) => i.priority === priority);
   if (reason) items = items.filter((i) => i.reasons.some((r) => r.code === reason));
 
   return {
@@ -286,6 +293,9 @@ export async function getActionCenter(viewer: Viewer, sp: SearchParams) {
     counts,
     priority,
     reason,
+    showUnverified,
+    /** Categories whose data is verified, for explaining what counts. */
+    verifiedCategories: w.rules.scorecard.scoredMetrics.filter(isScoreMetricKey),
     salesforceLinked: items.some((i) => i.url !== null) || items.length === 0,
     rules: {
       leadDays: w.rules.actionLeadLookbackDays,

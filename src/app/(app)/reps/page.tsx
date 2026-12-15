@@ -4,11 +4,11 @@ import { redirect } from "next/navigation";
 import { NoAccess } from "@/components/shell/no-access";
 import { PageHeader } from "@/components/shell/page-header";
 import { Filters, Toolbar, frameQuery } from "@/components/shell/toolbar";
-import { SCORE_STYLE, ScoreLegend, ScoreMark, ScorePill } from "@/components/scorecard/score-style";
+import { SCORE_STYLE, ScoreMark } from "@/components/scorecard/score-style";
+import { HOW_WE_SCORE } from "@/components/scorecard/team-overview";
 import { canCompareReps } from "@/lib/auth/permissions";
 import { requireViewer } from "@/lib/auth/session";
 import { SCORE_METRICS, SCORE_METRIC_DEFS } from "@/lib/config/scorecard";
-import { scoreValue } from "@/lib/scorecard-format";
 import type { SearchParams } from "@/lib/services/filters";
 import { getTeamScorecard } from "@/lib/services/scorecard";
 import { cn } from "@/lib/utils";
@@ -32,18 +32,16 @@ export default async function RepsPage({ searchParams }: { searchParams: Promise
     <>
       <PageHeader
         title="Sales Representatives"
-        description={`${rows.length} active representative${rows.length === 1 ? "" : "s"} · ${d.frame.filters.range.label}. Open a rep for their full scorecard.`}
+        description={`${rows.length} active representative${rows.length === 1 ? "" : "s"} · ${d.frame.filters.range.label}. Open a rep for their full scorecard and action items.`}
         actions={<Toolbar frame={d.frame} />}
       >
         <Filters frame={d.frame} />
       </PageHeader>
-      <div className="mb-3">
-        <ScoreLegend yellowFrom={d.team.yellowFrom} />
-      </div>
+      <p className="mb-3 text-[13px] text-ink-2">{HOW_WE_SCORE} Each card shows the rep&apos;s score and their three biggest gaps to target.</p>
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {rows.map((r) => (
-          <Link key={r.repId} href={`/reps/${r.repId}${q}`} className="group rounded-lg border border-line bg-surface p-4 transition-shadow hover:shadow-[0_2px_10px_rgba(21,32,51,0.08)]">
+          <Link key={r.repId} href={`/reps/${r.repId}${q}`} className="group flex flex-col rounded-lg border border-line bg-surface p-4 transition-shadow hover:shadow-[0_2px_10px_rgba(21,32,51,0.08)]">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="truncate text-[15px] font-semibold text-ink group-hover:underline">{r.name}</div>
@@ -52,33 +50,41 @@ export default async function RepsPage({ searchParams }: { searchParams: Promise
               <div className="shrink-0 text-right">
                 {r.eligible ? (
                   <>
-                    <div className={cn("text-[22px] leading-none font-semibold tabular", SCORE_STYLE[r.color].ink)}>
+                    <div className={cn("text-[24px] leading-none font-semibold tabular", SCORE_STYLE[r.color].ink)}>
                       {r.points}
                       <span className="text-[13px] font-medium text-ink-3">/{r.eligible}</span>
                     </div>
-                    <ScorePill color={r.color} className="mt-1">
-                      {r.band}
-                    </ScorePill>
+                    <div className="mt-0.5 text-[11px] text-ink-3">{r.band}</div>
                   </>
                 ) : (
                   <span className="text-[13px] text-ink-3">Not scored</span>
                 )}
               </div>
             </div>
-            <dl className="mt-3 space-y-1 text-[13px]">
-              {SCORE_METRICS.map((k) => {
-                const c = r.cells[k];
-                return (
-                  <div key={k} className="flex items-center justify-between gap-2">
-                    <dt className="text-ink-3">{SCORE_METRIC_DEFS[k].label}</dt>
-                    <dd className="flex items-center gap-1.5 font-medium tabular">
-                      <span className={c.color === "gray" ? "font-normal text-ink-3" : undefined}>{scoreValue(k, c.value)}</span>
-                      <ScoreMark color={c.color} label={c.note ?? undefined} />
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
+            <div className="mt-2 flex gap-1" aria-label="Result in each category">
+              {SCORE_METRICS.map((k) => (
+                <ScoreMark key={k} color={r.cells[k].color} label={`${SCORE_METRIC_DEFS[k].label}: ${r.cells[k].note ?? (r.cells[k].point === 1 ? "met" : "missed")}`} />
+              ))}
+            </div>
+            <div className="mt-3 border-t border-line pt-2.5">
+              <div className="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">Biggest opportunities</div>
+              {r.opportunities.length ? (
+                <ol className="mt-1.5 space-y-1.5">
+                  {r.opportunities.map((o, i) => (
+                    <li key={o.key} className="flex gap-2 text-[13px] leading-snug">
+                      <span className="mt-px flex size-4 shrink-0 items-center justify-center rounded-full bg-bad-wash text-[10px] font-semibold text-bad-ink">{i + 1}</span>
+                      <span className="min-w-0">
+                        <span className="font-medium text-ink">{o.label}</span> <span className="text-ink-2 tabular">{o.text}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="mt-1.5 text-[13px] text-ink-2">
+                  {r.eligible === 0 ? "None yet: no category is being counted." : `Met every target that counts (${r.points} of ${r.eligible}).`}
+                </p>
+              )}
+            </div>
           </Link>
         ))}
       </div>

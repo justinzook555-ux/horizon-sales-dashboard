@@ -18,16 +18,33 @@ const apiName = z
   .regex(/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)?$/, "Use a Salesforce API name such as Product_Line__c or Account.Name");
 const optionalApiName = z.union([apiName, z.literal("").transform(() => null), z.null()]);
 const valueList = z.array(z.string().trim().min(1)).default([]);
+/**
+ * Fields that mark a record, one per entry: "Field__c" (marked when ticked or
+ * filled in) or "Field__c = Value 1, Value 2" (marked when it holds one of
+ * those values).
+ */
+const flagFields = z
+  .array(
+    z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)?(\s*=\s*\S.*)?$/, "Use a Salesforce API name, optionally followed by = and the values that count"),
+  )
+  .default([]);
 
 export const salesforceMappingSchema = z.object({
   leads: z.object({
     verified: z.boolean(),
     /** Field holding the product line on a Lead (custom in most orgs). */
     productLineField: optionalApiName,
+    /** Fields that mark a lead as coming from the 3-D builder. Empty: none is. */
+    threeDFields: flagFields,
   }),
   opportunities: z.object({
     verified: z.boolean(),
     productLineField: optionalApiName,
+    /** Fields that mark an opportunity as coming from the 3-D builder. Empty: none is. */
+    threeDFields: flagFields,
     /**
      * When the opportunity was won or lost. CloseDate is a date only. A closed
      * opportunity with this field empty falls back to CloseDate.
@@ -116,10 +133,11 @@ export type SalesforceMapping = z.infer<typeof salesforceMappingSchema>;
 export type MappingSection = keyof SalesforceMapping;
 
 export const DEFAULT_SALESFORCE_MAPPING: SalesforceMapping = {
-  leads: { verified: false, productLineField: null },
+  leads: { verified: false, productLineField: null, threeDFields: [] },
   opportunities: {
     verified: false,
     productLineField: null,
+    threeDFields: [],
     closedAtField: "CloseDate",
     wonStageValues: [],
     amountField: "Amount",
@@ -174,13 +192,13 @@ export const MAPPING_SECTIONS: {
     key: "leads",
     label: "Leads",
     required: true,
-    explains: "Lead owner, created date, status and product line. Used for speed to first contact.",
+    explains: "Lead owner, created date, status, product line and 3-D builder. Used for speed to first contact and follow-up.",
   },
   {
     key: "opportunities",
     label: "Opportunities",
     required: true,
-    explains: "Won/lost, close date, amount and product line. Used for win rate and provisional sales.",
+    explains: "Won/lost, close date, amount, product line and 3-D builder. Used for win rate, follow-up and provisional sales.",
   },
   {
     key: "quotes",

@@ -62,7 +62,7 @@ export default async function RepPage({ params, searchParams }: { params: Promis
   const q = frameQuery(frame);
   const manager = canCompareReps(viewer);
   const goalPct = header.pctOfGoal;
-  const metricHref = (key: string) => `/metrics/${key}${frameQuery(frame, { rep: d.rep.id })}`;
+  const metricHref = (key: string, extra: Record<string, string> = {}) => `/metrics/${key}${frameQuery(frame, { rep: d.rep.id, ...extra })}`;
 
   return (
     <>
@@ -90,36 +90,52 @@ export default async function RepPage({ params, searchParams }: { params: Promis
         <Filters frame={frame} />
       </PageHeader>
 
-      <section aria-label="Score" className="grid gap-3 xl:grid-cols-[220px_1fr_1.3fr]">
+      <section aria-label="Score and biggest opportunities" className="grid gap-3 lg:grid-cols-[minmax(300px,380px)_1fr]">
         <RepScoreHero d={sc} />
-        <div className="rounded-lg border border-line bg-surface p-4">
-          <div className="text-[12px] font-medium text-ink-3">Score by month</div>
-          {sc.trend.some((t) => t.percent !== null) ? (
-            <BarTrendChart
-              data={sc.trend.map((t) => ({ label: t.label, value: t.percent }))}
-              unit="percent"
-              target={sc.teamTarget}
-              height={170}
-              name="Score"
-              ariaLabel="Score by month, as a percent of points available"
-            />
-          ) : (
-            <EmptyChart height={170} message="No scored months yet" />
-          )}
-        </div>
         <Opportunities d={sc} hrefFor={metricHref} />
       </section>
 
       <section aria-label="Actual versus target" className="mt-5">
         <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
-          <h2 className="text-[14px] font-semibold text-ink">Actual vs target</h2>
-          <ScoreLegend yellowFrom={sc.yellowFrom} />
+          <h2 className="text-[15px] font-semibold text-ink">Actual vs target</h2>
+          <ScoreLegend />
         </div>
         <RepMetricTable d={sc} hrefFor={metricHref} />
       </section>
 
-      {/* Sales snapshot */}
-      <div className="mt-5">
+      <h2 className="mt-8 text-[15px] font-semibold text-ink">Action items</h2>
+      <div className="mt-2 grid gap-4 xl:grid-cols-2">
+        <Section title="Quotes needing attention" description="Open quotes with a missed follow-up, no engagement, or a high value and no recent activity.">
+          <ActionList items={d.quotesNeedingAttention} timezone={frame.timezone} showRep={false} empty="No quotes need attention right now." />
+        </Section>
+        <Section title="Leads awaiting first contact" description="New leads not yet contacted, or past the response-time target.">
+          <ActionList items={d.leadsAwaiting} timezone={frame.timezone} showRep={false} empty="Every new lead has been contacted." />
+        </Section>
+      </div>
+
+      <details className="mt-8 rounded-lg border border-line bg-surface px-4 py-3">
+        <summary className="cursor-pointer text-[14px] font-semibold text-ink">More detail: score by month, sales, trends and baseline comparison</summary>
+      <Section className="mt-4" title="Score by month" description="Points earned as a percent of points counted, using the targets in effect each month.">
+        <Card>
+          <CardContent className="pt-4">
+            {sc.trend.some((t) => t.percent !== null) ? (
+              <BarTrendChart
+                data={sc.trend.map((t) => ({ label: t.label, value: t.percent }))}
+                unit="percent"
+                target={sc.teamTarget}
+                height={190}
+                name="Score"
+                ariaLabel="Score by month, as a percent of points counted"
+              />
+            ) : (
+              <EmptyChart height={190} message="No scored months yet" />
+            )}
+          </CardContent>
+        </Card>
+      </Section>
+
+      <h3 className="mt-6 text-[14px] font-semibold text-ink">Sales (not part of the score)</h3>
+      <div className="mt-6">
         <Card>
           <CardContent className="pt-4">
             <div className="flex flex-wrap items-end justify-between gap-4">
@@ -170,15 +186,6 @@ export default async function RepPage({ params, searchParams }: { params: Promis
         </Card>
       </div>
 
-      <div className="mt-8 grid gap-4 xl:grid-cols-2">
-        <Section title="Quotes needing attention" description="Open quotes with a missed follow-up, no engagement, or a high value and no recent activity.">
-          <ActionList items={d.quotesNeedingAttention} timezone={frame.timezone} showRep={false} empty="No quotes need attention right now." />
-        </Section>
-        <Section title="Leads awaiting first contact" description="New leads not yet contacted, or past the response-time target.">
-          <ActionList items={d.leadsAwaiting} timezone={frame.timezone} showRep={false} empty="Every new lead has been contacted." />
-        </Section>
-      </div>
-
       <Section className="mt-8" title="Recently sold" description={`Deals sold in ${frame.filters.range.label.toLowerCase()} (most recent first).`}>
         <Card>
           <Table>
@@ -226,8 +233,6 @@ export default async function RepPage({ params, searchParams }: { params: Promis
         )}
       </Section>
 
-      <details className="mt-8 rounded-lg border border-line bg-surface px-4 py-3">
-        <summary className="cursor-pointer text-[14px] font-semibold text-ink">Trends and baseline comparison</summary>
       <Section
         className="mt-4"
         title="Baseline comparison"

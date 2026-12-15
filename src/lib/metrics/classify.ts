@@ -24,14 +24,25 @@ export function isFirstContactActivity(a: Activity): boolean {
   return isOutboundCall(a) || a.kind === "email_outbound";
 }
 
-/** Follow-up compliance: rep-initiated outreach as configured. */
+/**
+ * Follow-up compliance: outreach as configured. Automated emails (e.g.
+ * sequences) count here when the rule says so, unlike everywhere else.
+ * Whether a particular quote needs a phone call instead is decided per quote
+ * (see followUpEvents).
+ */
 export function isFollowUpActivity(a: Activity, rules: BusinessRules): boolean {
+  if (a.isAdministrative) return false;
+  if (a.isAutomated) return rules.followUpCountsAutomatedEmails && a.kind === "email_outbound";
+  if (isPhoneFollowUp(a, rules)) return true;
+  return rules.followUpCountsPersonalEmails && a.kind === "email_outbound";
+}
+
+/** Follow-up a quote that needs a phone call accepts: calls and logged conversations, never emails. */
+export function isPhoneFollowUp(a: Activity, rules: BusinessRules): boolean {
   if (!isGenuine(a)) return false;
   if (rules.followUpCountsOutboundCalls && isOutboundCall(a)) return true;
-  if (rules.followUpCountsPersonalEmails && a.kind === "email_outbound") return true;
   if (rules.followUpCountsConnectedInboundCalls && a.kind === "call" && a.direction === "inbound" && a.result === "connected") return true;
-  if (rules.followUpCountsManualConversations && a.kind === "conversation") return true;
-  return false;
+  return rules.followUpCountsManualConversations && a.kind === "conversation";
 }
 
 /**

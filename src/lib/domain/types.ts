@@ -34,6 +34,8 @@ export interface Lead {
   convertedOpportunityId: string | null;
   convertedContactId: string | null;
   convertedAccountId: string | null;
+  /** Came from the 3-D builder (Settings → Connections & data says which field marks it). */
+  is3d?: boolean;
 }
 
 export interface Opportunity {
@@ -53,6 +55,8 @@ export interface Opportunity {
   closedAt: Date | null;
   createdAt: Date;
   amount: number | null;
+  /** Came from the 3-D builder (Settings → Connections & data says which field marks it). */
+  is3d?: boolean;
 }
 
 /** One quote document. Several revisions can belong to one opportunity. */

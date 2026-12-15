@@ -11,7 +11,7 @@ import { scoreValue } from "@/lib/scorecard-format";
 import { scorecardSettingsData } from "@/lib/services/settings";
 import { dateKeyInTz } from "@/lib/time/calendar";
 import { formatKeySpan } from "@/lib/time/ranges";
-import { applyRecommendedTargetsAction, saveScorecardSettingsAction, saveScorecardTargetsAction } from "./actions";
+import { applyRecommendedTargetsAction, approveScorecardTargetsAction, saveScorecardSettingsAction, saveScorecardTargetsAction } from "./actions";
 
 const UNIT_HINT: Record<ScoreMetricKey, string> = {
   quotes_created: "quotes per rep per month",
@@ -20,8 +20,6 @@ const UNIT_HINT: Record<ScoreMetricKey, string> = {
   follow_up: "%",
   engagement: "%",
   talk_before_quote: "%",
-  dollars_sold: "$ per rep per month",
-  avg_deal_size: "$ per deal",
   outbound_calls: "calls per rep per week",
   talk_time: "hours per rep per week",
 };
@@ -68,17 +66,33 @@ function SaveRow({ today, admin, label = "Save targets" }: { today: string; admi
   );
 }
 
-function Cell({ name, value, placeholder, admin, wide }: { name: string; value: string; placeholder?: string; admin: boolean; wide?: boolean }) {
+function Cell({ name, value, placeholder, admin, wide, status }: { name: string; value: string; placeholder?: string; admin: boolean; wide?: boolean; status?: string | null }) {
   return (
-    <Input
-      name={name}
-      defaultValue={value}
-      placeholder={placeholder}
-      inputMode="decimal"
-      disabled={!admin}
-      className={`h-8 text-right tabular-nums ${wide ? "w-32" : "w-24"}`}
-      aria-label={name}
-    />
+    <span className="inline-flex flex-col items-end">
+      <Input
+        name={name}
+        defaultValue={value}
+        placeholder={placeholder}
+        inputMode="decimal"
+        disabled={!admin}
+        className={`h-8 text-right tabular-nums ${wide ? "w-32" : "w-24"}`}
+        aria-label={name}
+      />
+      {status && status !== "approved" && <span className="text-[10px] font-medium text-warn-ink">{status}, not approved</span>}
+    </span>
+  );
+}
+
+/** Button that approves every target in effect for one scope. */
+function ApproveButton({ scope, admin }: { scope: "company" | "product_line" | "rep"; admin: boolean }) {
+  if (!admin) return null;
+  return (
+    <form action={approveScorecardTargetsAction}>
+      <input type="hidden" name="scope" value={scope} />
+      <Button type="submit" variant="outline" size="sm">
+        Approve targets shown
+      </Button>
+    </form>
   );
 }
 
@@ -89,51 +103,49 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
   const sc = w.rules.scorecard;
   const enabled = new Set(sc.scoredMetrics);
   const reps = w.allReps.filter((r) => !r.excluded && r.active);
-  const lineMetrics: ScoreMetricKey[] = ["win_rate", "avg_deal_size", "quotes_created", "dollars_sold"];
-  const repMetrics: ScoreMetricKey[] = ["quotes_created", "dollars_sold"];
+  const lineMetrics: ScoreMetricKey[] = ["win_rate", "quotes_created"];
+  const repMetrics: ScoreMetricKey[] = ["quotes_created"];
+  /** Reps whose target in effect today is approved, per category. */
+  const approvedReps = (k: ScoreMetricKey) =>
+    reps.filter((r) => resolveTarget(w.targets, SCORE_METRIC_DEFS[k].measure, { repId: r.id, repProductLines: r.productLines }, today)?.status === "approved").length;
 
   return (
     <div className="space-y-8">
       <Notice>
-        Each rep earns 1 point for every metric at or above target (yellow means close, but still 0 points). A metric only counts once it
-        is switched on below, has a target, and has enough records; otherwise it shows gray and is left out, never counted as a miss.
-        Targets are never changed automatically. A rep&apos;s own target wins over their product line&apos;s, which wins over the
-        company&apos;s. Quote and dollar goals are prorated by working days for partial months.
+        Each sales rep earns 1 point for every category where they meet their target. A category only counts when its data is marked
+        verified below <strong>and</strong> the rep has an <strong>approved</strong> target and enough records. Otherwise the scorecard
+        shows gray with the reason (not verified, no target, target not approved, missing data) and the point is left out, never counted as
+        a miss. Targets are never changed automatically. A rep&apos;s own target wins over their product line&apos;s, which wins over the
+        company&apos;s. Monthly quote goals are prorated by working days for partial months.
       </Notice>
 
       <Section
-        title="Scoring"
+        title="Verified categories"
         description={
           <>
-            Switch a metric on once its data has been checked (see{" "}
+            Tick a category only once its numbers have been checked against Salesforce (see{" "}
             <Link href="/settings?tab=data" className="underline hover:text-ink">
               Data checks
             </Link>
-            ) and it has targets. The last 90 days ({formatKeySpan(range.startKey, range.endKey)}) are shown to help spot figures that look wrong.
+            ). The last 90 days ({formatKeySpan(range.startKey, range.endKey)}) are shown to help spot figures that look wrong.
           </>
         }
       >
         <Card>
           <CardContent className="pt-4">
             <form action={saveScorecardSettingsAction}>
-              <div className="flex flex-wrap gap-4">
-                <label className="block space-y-1">
-                  <span className="text-[12px] font-medium text-ink-2">Team score goal (%)</span>
-                  <Input name="teamScoreTarget" defaultValue={sc.teamScoreTarget} inputMode="numeric" disabled={!admin} className="w-28 text-right" />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[12px] font-medium text-ink-2">Yellow starts at (% of target)</span>
-                  <Input name="yellowFromPercent" defaultValue={sc.yellowFromPercent} inputMode="numeric" disabled={!admin} className="w-28 text-right" />
-                </label>
-              </div>
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-ink-2">Team score goal (%)</span>
+                <Input name="teamScoreTarget" defaultValue={sc.teamScoreTarget} inputMode="numeric" disabled={!admin} className="w-28 text-right" />
+              </label>
               <table className="mt-4 w-full border-collapse text-[13px]">
                 <thead className="border-b border-line text-[11px] font-semibold text-ink-3">
                   <tr>
-                    <th className="py-2 pr-3 text-left">Metric</th>
-                    <th className="px-3 py-2 text-left">Counts toward scores</th>
+                    <th className="py-2 pr-3 text-left">Category</th>
+                    <th className="px-3 py-2 text-left">Data verified</th>
                     <th className="px-3 py-2 text-right">Team, last 90 days</th>
                     <th className="px-3 py-2 text-right">Records</th>
-                    <th className="px-3 py-2 text-right">Company target now</th>
+                    <th className="px-3 py-2 text-right">Reps with an approved target</th>
                     <th className="px-3 py-2 text-left">Recommended start</th>
                   </tr>
                 </thead>
@@ -141,7 +153,7 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
                   {SCORE_METRICS.map((k) => {
                     const def = SCORE_METRIC_DEFS[k];
                     const m = team[k];
-                    const company = exact(w.targets, k, "company", null, today);
+                    const approved = approvedReps(k);
                     const value = def.basis === "monthly_volume" && m.value !== null ? m.value / Math.max(1, reps.length) / 3 : m.value;
                     return (
                       <tr key={k} className="border-b border-line last:border-0">
@@ -152,7 +164,7 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
                             name={`score:${k}`}
                             defaultChecked={enabled.has(k)}
                             disabled={!admin}
-                            aria-label={`Count ${def.label.toLowerCase()} toward scores`}
+                            aria-label={`${def.label}: data verified, count toward scores`}
                             className="size-4 accent-navy"
                           />
                         </td>
@@ -164,7 +176,9 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
                         <td className="px-3 py-2 text-right text-ink-2 tabular-nums">
                           {m.sample.toLocaleString("en-US")} {def.sampleNoun}
                         </td>
-                        <td className="px-3 py-2 text-right tabular-nums">{company ? scoreValue(k, company.value) : "—"}</td>
+                        <td className={`px-3 py-2 text-right tabular-nums ${approved < reps.length ? "text-warn-ink" : "text-good-ink"}`}>
+                          {approved} of {reps.length}
+                        </td>
                         <td className="px-3 py-2 text-ink-2">{def.recommendation.text}</td>
                       </tr>
                     );
@@ -173,7 +187,7 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
               </table>
               {admin && (
                 <div className="mt-4 border-t border-line pt-4">
-                  <Button type="submit">Save scoring settings</Button>
+                  <Button type="submit">Save</Button>
                 </div>
               )}
             </form>
@@ -186,36 +200,37 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
         description="Apply to every rep unless a product line or the rep has their own. Leave a box empty to keep what is there; end a target under Goals & benchmarks."
         actions={
           admin ? (
-            <form action={applyRecommendedTargetsAction}>
-              <Button type="submit" variant="outline" size="sm">
-                Use recommended starting targets
-              </Button>
-            </form>
+            <div className="flex gap-2">
+              <form action={applyRecommendedTargetsAction}>
+                <Button type="submit" variant="outline" size="sm">
+                  Use recommended starting targets
+                </Button>
+              </form>
+              <ApproveButton scope="company" admin={admin} />
+            </div>
           ) : undefined
         }
       >
         <Card>
           <CardContent className="pt-4">
             <form action={saveScorecardTargetsAction}>
-              <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-5">
+              <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
                 {SCORE_METRICS.map((k) => {
                   const def = SCORE_METRIC_DEFS[k];
                   const t = exact(w.targets, k, "company", null, today);
                   return (
                     <label key={k} className="block space-y-1">
                       <span className="block text-[12px] font-medium text-ink-2">{def.label}</span>
-                      <Cell name={field(k, "company", null)} value={inputValue(k, t?.value)} admin={admin} wide />
-                      <span className="block text-[11px] text-ink-3">
-                        {UNIT_HINT[k]}
-                        {t ? ` · ${t.status}` : ""}
-                      </span>
+                      <Cell name={field(k, "company", null)} value={inputValue(k, t?.value)} admin={admin} wide status={t?.status} />
+                      <span className="block text-[11px] text-ink-3">{UNIT_HINT[k]}</span>
                     </label>
                   );
                 })}
               </div>
               <p className="mt-3 text-[12px] text-ink-3">
-                Recommended start: first contact 95%, follow-up 90%, engagement 75%, talk before quote 75%, 50 outbound calls and 5 hours of
-                talk time per week. Quotes, dollars, win rate and deal size are better set per product line or per rep below.
+                Recommended start: same-day contact 95%, follow-up 90%, customer engagement 75%, conversation before quote 75%, 50 outbound calls
+                and 5 hours of talk time per week. Quote win rate is set per product line and quotes created per rep, below. New values are saved
+                with the status you choose; nothing counts toward scores until it is approved.
               </p>
               <SaveRow today={today} admin={admin} />
             </form>
@@ -223,7 +238,11 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
         </Card>
       </Section>
 
-      <Section title="Product-line targets" description="Used for reps without their own target, by their first product line (or the line chosen in the filter). Quote and dollar figures are per rep per month.">
+      <Section
+        title="Product-line targets"
+        description="Used for reps without their own target, by their first product line (or the line chosen in the filter). Quotes are per rep per month."
+        actions={<ApproveButton scope="product_line" admin={admin} />}
+      >
         <Card>
           <CardContent className="pt-4">
             <form action={saveScorecardTargetsAction}>
@@ -246,7 +265,13 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
                       {lineMetrics.map((k) => (
                         <td key={k} className="px-3 py-1.5 text-right">
                           <div className="flex justify-end">
-                            <Cell name={field(k, "product_line", pl)} value={inputValue(k, exact(w.targets, k, "product_line", pl, today)?.value)} admin={admin} wide />
+                            <Cell
+                              name={field(k, "product_line", pl)}
+                              value={inputValue(k, exact(w.targets, k, "product_line", pl, today)?.value)}
+                              status={exact(w.targets, k, "product_line", pl, today)?.status}
+                              admin={admin}
+                              wide
+                            />
                           </div>
                         </td>
                       ))}
@@ -260,7 +285,11 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
         </Card>
       </Section>
 
-      <Section title="Rep goals" description="Each rep's own monthly goals. Gray figures show what applies now when the box is empty (from their product line or the company).">
+      <Section
+        title="Rep goals"
+        description="Each rep's own monthly quote goal. Gray figures show what applies now when the box is empty (from their product line or the company)."
+        actions={<ApproveButton scope="rep" admin={admin} />}
+      >
         <Card>
           <CardContent className="pt-4">
             <form action={saveScorecardTargetsAction}>
@@ -293,6 +322,7 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
                                 name={field(k, "rep", r.id)}
                                 value={inputValue(k, own?.value)}
                                 placeholder={inherited ? inputValue(k, inherited.value) : "—"}
+                                status={own?.status}
                                 admin={admin}
                                 wide
                               />
@@ -311,8 +341,9 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
       </Section>
 
       <p className="text-[12px] text-ink-3">
-        Other overrides (for example a different first-contact target for one rep) can be added under Goals &amp; benchmarks, which also
-        keeps the full history.
+        Other overrides (for example a different same-day contact target for one rep) can be added under Goals &amp; benchmarks, which also
+        keeps the full history. Dollars sold and average deal size are not scored; their goals are under Goals &amp; benchmarks and they
+        appear in Reports.
       </p>
     </div>
   );

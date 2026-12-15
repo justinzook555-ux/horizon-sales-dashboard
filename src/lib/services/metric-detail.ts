@@ -7,7 +7,7 @@ import { computeCalls } from "@/lib/metrics/calls";
 import { cohortRange } from "@/lib/metrics/cohort";
 import type { Scope } from "@/lib/metrics/common";
 import { computeEngagement } from "@/lib/metrics/engagement";
-import { computeFollowUp } from "@/lib/metrics/follow-up";
+import { computeFollowUp, type PhoneOnly } from "@/lib/metrics/follow-up";
 import { buildKpiCard, type KpiCardData } from "@/lib/metrics/kpis";
 import { computeSales } from "@/lib/metrics/sales";
 import { computeSpeedToContact, type ContactStatus } from "@/lib/metrics/speed-to-contact";
@@ -24,6 +24,11 @@ import { loadWorld, type World } from "./world";
  * longer trend, and the underlying records (with Salesforce links).
  * Values are formatted here so the page stays a plain renderer.
  */
+
+/** Why a quote needs a phone call for follow-up, in a few words. */
+export function phoneOnlyText(p: PhoneOnly, tz: string): string {
+  return p.reason === "3d" ? "Yes: 3-D quote" : `Yes: talked by phone ${dateOnly(p.since, tz)}`;
+}
 
 export interface Cell {
   text: string;
@@ -370,6 +375,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "amount", label: "Amount", numeric: true },
           ...ms.map((m) => ({ key: m.key, label: m.label })),
           { key: "missedAt", label: "Missed at" },
+          { key: "phone", label: "Phone call needed" },
         ],
         rows: rr.slice(0, MAX_RECORDS).map((x) => ({
           id: x.opportunityId,
@@ -386,6 +392,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
                 .join(", ") || "—",
               { tone: x.milestones.some((m) => m.status === "missed") ? "bad" : null },
             ),
+            phone: x.phoneOnly ? c(phoneOnlyText(x.phoneOnly, tz)) : c("—", { muted: true }),
           },
         })),
       };

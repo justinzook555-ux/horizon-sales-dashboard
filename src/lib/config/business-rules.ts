@@ -55,6 +55,12 @@ export const businessRulesSchema = z.object({
   followUpCountsManualConversations: z.boolean(),
   /** Sending a revised quote (another quote version) counts as follow-up. */
   followUpCountsRevisedQuotes: z.boolean(),
+  /** Automated emails (e.g. sequences) count as follow-up, like personal ones. */
+  followUpCountsAutomatedEmails: z.boolean(),
+  /** Quotes from the 3-D builder only accept a phone call as follow-up. */
+  followUpPhoneOnlyFor3D: z.boolean(),
+  /** Once a phone conversation has happened, only a phone call counts as follow-up. */
+  followUpPhoneOnlyAfterConversation: z.boolean(),
 
   // --- Engagement ---
   engagementWindowDays: z.number().int().min(1),
@@ -102,11 +108,10 @@ export const businessRulesSchema = z.object({
   scorecard: z.object({
     /** Team score goal: percent of possible points earned. */
     teamScoreTarget: z.number().min(0).max(100),
-    /** Below target but at least this % of it shows yellow; lower shows red. Yellow still earns no point. */
-    yellowFromPercent: z.number().min(0).max(100),
     /**
-     * Scorecard metrics management has checked against Salesforce and
-     * switched on. Every other metric shows gray (unscored).
+     * Scorecard categories whose data management has verified against
+     * Salesforce. Every other category shows gray ("Not verified") and is
+     * left out of the possible points.
      */
     scoredMetrics: z.array(z.string()),
   }),
@@ -141,6 +146,9 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   followUpCountsConnectedInboundCalls: false,
   followUpCountsManualConversations: true,
   followUpCountsRevisedQuotes: true,
+  followUpCountsAutomatedEmails: true,
+  followUpPhoneOnlyFor3D: true,
+  followUpPhoneOnlyAfterConversation: true,
   engagementWindowDays: 14,
   engagementMinCallSeconds: 0,
   talkBeforeQuoteMinSeconds: 60,
@@ -158,7 +166,7 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   staleActivityDays: 7,
   missedCallLookbackDays: 7,
   actionIgnoreLeadStatuses: ["Unqualified", "Closed - Not Converted", "Disqualified", "Junk", "Duplicate"],
-  scorecard: { teamScoreTarget: 90, yellowFromPercent: 80, scoredMetrics: [] },
+  scorecard: { teamScoreTarget: 90, scoredMetrics: [] },
   confirmedRules: [],
 };
 
@@ -211,9 +219,12 @@ export const RULE_GROUPS: {
       "followUpCountsConnectedInboundCalls",
       "followUpCountsManualConversations",
       "followUpCountsRevisedQuotes",
+      "followUpCountsAutomatedEmails",
+      "followUpPhoneOnlyFor3D",
+      "followUpPhoneOnlyAfterConversation",
     ],
     origin: "developer_default",
-    note: "The specification says 'within two business days', 'around day 7' and 'around day 14'. The exact windows (days 5–9 and 12–16) and which activities qualify are developer defaults, except that a revised quote counts as follow-up (management decision, December 2026).",
+    note: "The specification says 'within two business days', 'around day 7' and 'around day 14'. The exact windows (days 5–9 and 12–16) are developer defaults. Management decisions (December 2026): a revised quote counts as follow-up; emails count, automated ones (such as sequences) included; but a 3-D builder quote, or a quote whose customer has already had a phone conversation, needs a phone call: emails and revised quotes don't count for it.",
   },
   {
     key: "engagement",

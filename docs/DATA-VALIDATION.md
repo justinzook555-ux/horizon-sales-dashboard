@@ -77,8 +77,11 @@ and editable in Settings → Business rules (marked *developer default* /
    days 12–16 (calendar days) are developer choices; "within two business
    days" ends at close of business on day 2.
 5. **What counts as follow-up.** Default: outbound calls (any outcome),
-   personal emails and logged in-person conversations count; connected
-   inbound calls don't.
+   emails (automated ones such as sequences included) and logged in-person
+   conversations count; connected inbound calls don't. Decided (December
+   2026): 3-D builder quotes, and quotes whose customer has had a phone
+   conversation, need a phone call; emails don't count for them. Check a few
+   3-D quotes in Salesforce against the "Phone call needed" column.
 6. **Engagement call length.** Default: any connected call counts (no
    minimum). Talk-before-quote uses the specified "longer than 60 seconds".
 7. **Credit for contact by someone other than the owner.** Default: counts.

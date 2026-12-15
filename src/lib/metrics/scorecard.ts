@@ -1,4 +1,4 @@
-import { SCORE_METRICS, SCORE_METRIC_DEFS, scoreBand, type ScoreBand, type ScoreMetricDef, type ScoreMetricKey } from "@/lib/config/scorecard";
+import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, scoreBand, type ScoreBand, type ScoreMetricDef, type ScoreMetricKey } from "@/lib/config/scorecard";
 import { businessDaysInKeys, dateKeyInTz, firstOfMonthKey, lastOfMonthKey } from "@/lib/time/calendar";
 import { maxKey, minKey, monthsBetween, type DateRange } from "@/lib/time/ranges";
 import { computeCalls } from "./calls";
@@ -7,7 +7,6 @@ import type { Scope } from "./common";
 import type { MetricContext } from "./context";
 import { computeEngagement } from "./engagement";
 import { computeFollowUp } from "./follow-up";
-import { computeSales } from "./sales";
 import { computeSpeedToContact } from "./speed-to-contact";
 import { computeTalkBeforeQuote } from "./talk-before-quote";
 import { resolveTarget, type TargetRecord, type TargetScope } from "./targets";
@@ -17,15 +16,15 @@ import { computeWinRate } from "./win-rate";
  * THE scorecard. Every page, report and export that shows a score gets it
  * from here, so they always agree.
  *
- * - Ten metrics, one point each per rep. Meeting or beating the rep's own
- *   target earns the point; anything less (yellow or red) earns nothing.
+ * - Eight categories, one point each per rep. Meeting or beating the rep's
+ *   own target earns the point (✓); anything less earns nothing (✗).
  *   Beating one target never makes up for missing another.
- * - A metric is only scored when management has switched it on (its data has
- *   been checked), a target applies, there is data, and the sample is big
- *   enough. Otherwise it is gray ("unscored") and left out of the possible
+ * - A category is only scored when management has marked its data verified,
+ *   an approved target applies, there is data, and the sample is big enough.
+ *   Otherwise it is gray, with the reason, and left out of the possible
  *   points; it is never counted as a failure.
- * - A rep's score is points earned ÷ metrics scored. The team score is all
- *   points earned ÷ all points possible across the scored metrics.
+ * - A rep's score is points earned ÷ categories scored. The team score is all
+ *   points earned ÷ all points possible across the scored categories.
  * - Monthly volume targets (quotes, dollars) are prorated by the working days
  *   elapsed in the period. Weekly targets are compared with the rep's average
  *   week. Rates and averages are compared as they are.
@@ -33,15 +32,31 @@ import { computeWinRate } from "./win-rate";
  *   recent, the most recent mature quotes are judged instead (as before).
  */
 
+/**
+ * Category results are pass/fail: green (met) or red (missed); gray when not
+ * scored. Yellow is only used for an overall score in the middle band.
+ */
 export type ScoreColor = "green" | "yellow" | "red" | "gray";
 
-export type UnscoredReason = "no_data" | "too_few" | "no_target" | "not_enabled";
+/** Why a category is not scored. Never a failure, never in the possible points. */
+export type UnscoredReason = "not_verified" | "no_target" | "target_not_approved" | "no_data" | "too_few";
 
+/** Short label, for cells and pills. */
 export const UNSCORED_LABEL: Record<UnscoredReason, string> = {
-  no_data: "No data for this period",
-  too_few: "Too few records to judge",
-  no_target: "No target set",
-  not_enabled: "Not switched on for scoring yet",
+  not_verified: "Not verified",
+  no_target: "No target",
+  target_not_approved: "Target not approved",
+  no_data: "Missing data",
+  too_few: "Too few records",
+};
+
+/** One sentence, for tooltips and notes. */
+export const UNSCORED_HELP: Record<UnscoredReason, string> = {
+  not_verified: "Not counted yet: management hasn't verified the data behind this category.",
+  no_target: "Not counted: no target is set.",
+  target_not_approved: "Not counted: the target is proposed but not approved yet.",
+  no_data: "Not counted: no records for this period.",
+  too_few: "Not counted: too few records to judge fairly.",
 };
 
 /** A supporting count from the underlying records, e.g. 12 "quotes missed the day-7 follow-up". */
@@ -99,11 +114,16 @@ export interface CategoryScore {
   teamTarget: number | null;
   teamAttainment: number | null;
   teamColor: ScoreColor;
+  /** Reps meeting target = points earned in this category. */
   repsMet: number;
+  /** Reps scored = points possible in this category. */
   repsScored: number;
   /** Reps meeting goal ÷ reps scored × 100. */
   metPercent: number | null;
+  /** Management has marked this category's data verified. */
   enabled: boolean;
+  /** Why no rep could be scored (the most common reason), or null when someone was. */
+  reason: UnscoredReason | null;
 }
 
 export interface Scorecard {
@@ -113,12 +133,14 @@ export interface Scorecard {
   team: {
     points: number;
     eligible: number;
-    /** Reps × 10: every point that could exist if everything were scored. */
+    /** Reps × 8: every point that could exist if everything were scored. */
     possible: number;
     percent: number | null;
     band: ScoreBand | null;
     target: number;
     color: ScoreColor;
+    /** Points still needed to reach the team goal. */
+    needed: number;
   };
 }
 
@@ -132,7 +154,7 @@ export interface ScorecardOptions {
 // Measuring
 // ---------------------------------------------------------------------------
 
-/** Measure all ten metrics for a group of reps (one rep, or the team combined). */
+/** Measure all eight categories for a group of reps (one rep, or the team combined). */
 export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange): Record<ScoreMetricKey, Measured> {
   const minSample = ctx.rules.minSampleSize;
   const winCohortRange = cohortRange(ctx, range, "win_rate");
@@ -144,7 +166,6 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
   const fu = computeFollowUp(ctx, scope, fuRange.range);
   const eng = computeEngagement(ctx, scope, engRange.range);
   const talk = computeTalkBeforeQuote(ctx, scope, range);
-  const sales = computeSales(ctx, scope, range);
   const calls = computeCalls(ctx, scope, range);
   const lag = (c: { lagged: boolean; range: DateRange }) => (c.lagged ? c.range.label : null);
   const callsOk = !calls.coverage.unavailable && calls.businessDays > 0;
@@ -209,22 +230,6 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       cohortLabel: null,
       facts: talk.withoutConversation > 0 ? [{ count: talk.withoutConversation, text: "quotes sent without a conversation first" }] : [],
     },
-    dollars_sold: {
-      value: sales.dollars,
-      sample: sales.deals,
-      minimum: 0,
-      available: true,
-      cohortLabel: null,
-      facts: [{ count: sales.deals, text: "deals sold" }],
-    },
-    avg_deal_size: {
-      value: sales.avgDealSize,
-      sample: sales.deals,
-      minimum: ctx.rules.minDealsForAverage,
-      available: true,
-      cohortLabel: null,
-      facts: [{ count: sales.deals, text: "deals sold" }],
-    },
     outbound_calls: {
       value: callsOk ? calls.perWeek.outbound : null,
       sample: callsOk ? calls.outbound : 0,
@@ -260,35 +265,46 @@ interface Subject {
  * the target in effect in each month; if any month has no target the period
  * has none.
  */
+export interface PeriodTarget {
+  value: number | null;
+  scope: TargetScope | null;
+  /** Every target record used is approved. Only approved targets score. */
+  approved: boolean;
+}
+
+const NO_TARGET: PeriodTarget = { value: null, scope: null, approved: false };
+
 export function targetForPeriod(
   ctx: MetricContext,
   targets: TargetRecord[],
   def: ScoreMetricDef,
   subject: Subject,
   range: DateRange,
-): { value: number | null; scope: TargetScope | null } {
+): PeriodTarget {
   const todayKey = dateKeyInTz(ctx.asOf, ctx.cal.timezone);
   const endKey = minKey(range.endKey, todayKey);
-  if (endKey < range.startKey) return { value: null, scope: null };
+  if (endKey < range.startKey) return NO_TARGET;
 
   if (def.basis !== "monthly_volume") {
     const t = resolveTarget(targets, def.measure, subject, endKey);
-    return t ? { value: t.value, scope: t.scope } : { value: null, scope: null };
+    return t ? { value: t.value, scope: t.scope, approved: t.status === "approved" } : NO_TARGET;
   }
 
   let total = 0;
   let scope: TargetScope | null = null;
+  let approved = true;
   for (const m of monthsBetween(range.startKey, endKey)) {
     const mStart = firstOfMonthKey(m);
     const mEnd = lastOfMonthKey(m);
     const t = resolveTarget(targets, def.measure, subject, minKey(mEnd, endKey));
-    if (!t) return { value: null, scope: null };
+    if (!t) return NO_TARGET;
     scope ??= t.scope;
+    approved &&= t.status === "approved";
     const days = businessDaysInKeys(mStart, mEnd, ctx.cal);
     if (days === 0) continue;
     total += t.value * (businessDaysInKeys(maxKey(mStart, range.startKey), minKey(mEnd, endKey), ctx.cal) / days);
   }
-  return { value: total, scope };
+  return { value: total, scope, approved };
 }
 
 // ---------------------------------------------------------------------------
@@ -299,7 +315,6 @@ export function targetForPeriod(
 export function shownValue(def: ScoreMetricDef, v: number): number {
   switch (def.unit) {
     case "count":
-    case "currency":
       return Math.round(v);
     case "percent":
     case "per_week":
@@ -310,17 +325,28 @@ export function shownValue(def: ScoreMetricDef, v: number): number {
   }
 }
 
-/** Green at or above target, yellow from `yellowFrom`% of target, red below. */
-export function colorFor(attainment: number | null, yellowFromPercent: number): ScoreColor {
+/** Pass or fail: green at or above target, red below. */
+export function colorFor(attainment: number | null): ScoreColor {
   if (attainment === null) return "gray";
-  if (attainment >= 1) return "green";
-  return attainment * 100 >= yellowFromPercent ? "yellow" : "red";
+  return attainment >= 1 ? "green" : "red";
 }
 
-/** Color of an overall score (rep or team) against the team score target. */
-export function scoreColor(percent: number | null, teamScoreTarget: number, yellowFromPercent: number): ScoreColor {
-  if (percent === null) return "gray";
-  return colorFor(teamScoreTarget > 0 ? Math.round(percent) / teamScoreTarget : 1, yellowFromPercent);
+/**
+ * Color of an overall score (rep or team), from the score scale:
+ * Excellent and Good green, Needs improvement yellow, below that red.
+ */
+export function scoreColor(percent: number | null): ScoreColor {
+  const band = scoreBand(percent);
+  if (band === null) return "gray";
+  if (band === "Excellent" || band === "Good") return "green";
+  return band === "Needs improvement" ? "yellow" : "red";
+}
+
+/** Points still needed to reach the score goal (0 once reached). */
+export function pointsToGoal(points: number, eligible: number, goalPercent: number): number {
+  if (eligible <= 0) return 0;
+  // Small tolerance so 90% of 10 is 9, not 9.000000001 → 10.
+  return Math.max(0, Math.ceil((goalPercent / 100) * eligible - 1e-9) - points);
 }
 
 export function attainmentOf(def: ScoreMetricDef, actual: number | null, target: number | null): number | null {
@@ -331,19 +357,19 @@ export function attainmentOf(def: ScoreMetricDef, actual: number | null, target:
   return a / t;
 }
 
-export function judge(
-  def: ScoreMetricDef,
-  m: Measured,
-  target: { value: number | null; scope: TargetScope | null },
-  enabled: boolean,
-  yellowFromPercent: number,
-): MetricScore {
+/** Why a category can't be scored for this rep, or null when it can. Checked in this order. */
+export function unscoredReason(m: Measured, target: PeriodTarget, verified: boolean): UnscoredReason | null {
+  if (!verified) return "not_verified";
+  if (target.value === null) return "no_target";
+  if (!target.approved) return "target_not_approved";
+  if (!m.available || m.value === null) return "no_data";
+  if (m.sample < m.minimum) return "too_few";
+  return null;
+}
+
+export function judge(def: ScoreMetricDef, m: Measured, target: PeriodTarget, verified: boolean): MetricScore {
   const attainment = attainmentOf(def, m.value, target.value);
-  let reason: UnscoredReason | null = null;
-  if (!m.available || m.value === null) reason = "no_data";
-  else if (m.sample < m.minimum) reason = "too_few";
-  else if (target.value === null) reason = "no_target";
-  else if (!enabled) reason = "not_enabled";
+  const reason = unscoredReason(m, target, verified);
   const point = reason ? null : (attainment ?? 0) >= 1 ? 1 : 0;
   return {
     ...m,
@@ -351,7 +377,7 @@ export function judge(
     target: target.value,
     targetScope: target.scope,
     attainment,
-    color: reason ? "gray" : colorFor(attainment, yellowFromPercent),
+    color: reason ? "gray" : colorFor(attainment),
     point,
     reason,
   };
@@ -368,8 +394,7 @@ function percentOf(points: number, eligible: number): number | null {
 export function computeScorecard(ctx: MetricContext, targets: TargetRecord[], opts: ScorecardOptions): Scorecard {
   const { range, productLine } = opts;
   const sc = ctx.rules.scorecard;
-  const enabled = new Set(sc.scoredMetrics);
-  const yellow = sc.yellowFromPercent;
+  const enabled = new Set(sc.scoredMetrics.filter(isScoreMetricKey));
   const reps = ctx.reps.filter((r) => opts.repIds.includes(r.id) && (!productLine || r.productLines.includes(productLine)));
 
   const repScores: RepScore[] = reps.map((rep) => {
@@ -378,7 +403,7 @@ export function computeScorecard(ctx: MetricContext, targets: TargetRecord[], op
     const metrics = Object.fromEntries(
       SCORE_METRICS.map((k) => {
         const def = SCORE_METRIC_DEFS[k];
-        return [k, judge(def, measured[k], targetForPeriod(ctx, targets, def, subject, range), enabled.has(k), yellow)];
+        return [k, judge(def, measured[k], targetForPeriod(ctx, targets, def, subject, range), enabled.has(k))];
       }),
     ) as Record<ScoreMetricKey, MetricScore>;
     const scored = SCORE_METRICS.map((k) => metrics[k]).filter((m) => m.point !== null);
@@ -393,7 +418,7 @@ export function computeScorecard(ctx: MetricContext, targets: TargetRecord[], op
       eligible: scored.length,
       percent,
       band: scoreBand(percent),
-      color: scoreColor(percent, sc.teamScoreTarget, yellow),
+      color: scoreColor(percent),
     };
   });
 
@@ -407,17 +432,18 @@ export function computeScorecard(ctx: MetricContext, targets: TargetRecord[], op
       const scored = repScores.filter((r) => r.metrics[k].point !== null);
       const met = scored.filter((r) => r.metrics[k].point === 1).length;
       const on = enabled.has(k);
-      const usable = on && team.available && team.value !== null && team.sample >= team.minimum;
+      const usable = scored.length > 0 && team.available && team.value !== null && team.sample >= team.minimum;
       const category: CategoryScore = {
         key: k,
         team,
         teamTarget,
         teamAttainment,
-        teamColor: usable ? colorFor(teamAttainment, yellow) : "gray",
+        teamColor: usable ? colorFor(teamAttainment) : "gray",
         repsMet: met,
         repsScored: scored.length,
         metPercent: percentOf(met, scored.length),
         enabled: on,
+        reason: scored.length ? null : on ? commonReason(repScores.map((r) => r.metrics[k].reason)) : "not_verified",
       };
       return [k, category];
     }),
@@ -437,9 +463,22 @@ export function computeScorecard(ctx: MetricContext, targets: TargetRecord[], op
       percent,
       band: scoreBand(percent),
       target: sc.teamScoreTarget,
-      color: scoreColor(percent, sc.teamScoreTarget, yellow),
+      color: scoreColor(percent),
+      needed: pointsToGoal(points, eligible, sc.teamScoreTarget),
     },
   };
+}
+
+/** The most frequent reason in a list (ties: the order the reasons are checked in). */
+function commonReason(reasons: (UnscoredReason | null)[]): UnscoredReason | null {
+  const order: UnscoredReason[] = ["not_verified", "no_target", "target_not_approved", "no_data", "too_few"];
+  let best: UnscoredReason | null = null;
+  let bestN = 0;
+  for (const r of order) {
+    const n = reasons.filter((x) => x === r).length;
+    if (n > bestN) [best, bestN] = [r, n];
+  }
+  return best;
 }
 
 /**
@@ -475,13 +514,29 @@ function teamTargetFor(
 // Comparisons and summaries
 // ---------------------------------------------------------------------------
 
-/** The three weakest categories: fewest reps meeting goal, then furthest from the team target. */
+/**
+ * Categories from worst to best: the lowest share of reps meeting target
+ * first (ties: furthest below the team target, then most points lost).
+ * Categories nobody could be scored on come last, in their usual order.
+ */
+export function categoriesWorstFirst(card: Scorecard): ScoreMetricKey[] {
+  const all = SCORE_METRICS.map((k) => card.categories[k]);
+  const scored = all
+    .filter((c) => c.repsScored > 0)
+    .sort(
+      (a, b) =>
+        (a.metPercent ?? 100) - (b.metPercent ?? 100) ||
+        (a.teamAttainment ?? 1) - (b.teamAttainment ?? 1) ||
+        b.repsScored - b.repsMet - (a.repsScored - a.repsMet),
+    );
+  return [...scored, ...all.filter((c) => c.repsScored === 0)].map((c) => c.key);
+}
+
+/** The weakest scored categories (some rep missed), worst first. */
 export function weakestCategories(card: Scorecard, count = 3): ScoreMetricKey[] {
-  return SCORE_METRICS.map((k) => card.categories[k])
-    .filter((c) => c.repsScored > 0 && (c.repsMet < c.repsScored || c.teamColor === "yellow" || c.teamColor === "red"))
-    .sort((a, b) => (a.metPercent ?? 100) - (b.metPercent ?? 100) || (a.teamAttainment ?? 1) - (b.teamAttainment ?? 1))
-    .slice(0, count)
-    .map((c) => c.key);
+  return categoriesWorstFirst(card)
+    .filter((k) => card.categories[k].repsScored > 0 && card.categories[k].repsMet < card.categories[k].repsScored)
+    .slice(0, count);
 }
 
 /** The scored-and-missed metrics furthest below target, worst first. */

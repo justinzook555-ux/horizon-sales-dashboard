@@ -41,6 +41,7 @@ publishable) key, or Supabase's own sign-in.
    1. `20261211000001_core_schema.sql`
    2. `20261211000002_row_level_security.sql`
    3. `20261211000003_seed_reference.sql`
+   4. `20261215000001_three_d_builder.sql`
 
    If Supabase warns about a "potential issue" or Row Level Security on the
    first file, run it anyway: the second file turns those protections on.

@@ -1,9 +1,12 @@
 import type { KpiKey, MeasureKey } from "./metrics";
 
 /**
- * The ten scorecard metrics. Each is worth one point per rep: meeting or
- * beating the rep's target earns the point, anything less earns nothing.
- * Every one is "higher is better".
+ * The eight scorecard categories (management, December 2026). Each is worth
+ * one point per rep: meeting or beating the rep's target earns the point,
+ * anything less earns nothing. Every one is "higher is better".
+ *
+ * Dollars sold and average deal size are deliberately not scored; they stay
+ * in the sales and financial reports.
  */
 export const SCORE_METRICS = [
   "quotes_created",
@@ -12,8 +15,6 @@ export const SCORE_METRICS = [
   "follow_up",
   "engagement",
   "talk_before_quote",
-  "dollars_sold",
-  "avg_deal_size",
   "outbound_calls",
   "talk_time",
 ] as const;
@@ -36,7 +37,7 @@ export type TargetBasis =
   | "average";
 
 /** How values are shown. */
-export type ScoreUnit = "count" | "percent" | "currency" | "per_week" | "hours_per_week";
+export type ScoreUnit = "count" | "percent" | "per_week" | "hours_per_week";
 
 export interface ScoreMetricDef {
   key: ScoreMetricKey;
@@ -50,7 +51,7 @@ export interface ScoreMetricDef {
   /** The detailed page this metric drills into. */
   detail: KpiKey;
   /** Minimum sample before the metric can be scored: the business rule it uses, or none. */
-  sample: "min_sample" | "min_deals" | null;
+  sample: "min_sample" | null;
   /** What the sample counts, e.g. "quotes". */
   sampleNoun: string;
   /** Starting recommendation from management (December 2026). Never applied automatically. */
@@ -68,7 +69,7 @@ export const SCORE_METRIC_DEFS: Record<ScoreMetricKey, ScoreMetricDef> = {
     detail: "win_rate",
     sample: null,
     sampleNoun: "quotes",
-    recommendation: { text: "Individual rep goal (per month)", scope: "rep", value: null },
+    recommendation: { text: "Individual monthly goal", scope: "rep", value: null },
   },
   win_rate: {
     key: "win_rate",
@@ -80,12 +81,12 @@ export const SCORE_METRIC_DEFS: Record<ScoreMetricKey, ScoreMetricDef> = {
     detail: "win_rate",
     sample: "min_sample",
     sampleNoun: "mature quotes",
-    recommendation: { text: "Benchmark by product line", scope: "product_line", value: null },
+    recommendation: { text: "Product-line goal", scope: "product_line", value: null },
   },
   first_contact: {
     key: "first_contact",
-    label: "First contact",
-    short: "First contact",
+    label: "Same-day contact",
+    short: "Same-day",
     measure: "same_day_contact_pct",
     unit: "percent",
     basis: "rate",
@@ -108,7 +109,7 @@ export const SCORE_METRIC_DEFS: Record<ScoreMetricKey, ScoreMetricDef> = {
   },
   engagement: {
     key: "engagement",
-    label: "Opportunity engagement",
+    label: "Customer engagement",
     short: "Engagement",
     measure: "engagement_pct",
     unit: "percent",
@@ -120,7 +121,7 @@ export const SCORE_METRIC_DEFS: Record<ScoreMetricKey, ScoreMetricDef> = {
   },
   talk_before_quote: {
     key: "talk_before_quote",
-    label: "Talk before quote",
+    label: "Conversation before quote",
     short: "Talk first",
     measure: "talk_before_quote_pct",
     unit: "percent",
@@ -130,34 +131,10 @@ export const SCORE_METRIC_DEFS: Record<ScoreMetricKey, ScoreMetricDef> = {
     sampleNoun: "quotes",
     recommendation: { text: "75%", scope: "company", value: 75 },
   },
-  dollars_sold: {
-    key: "dollars_sold",
-    label: "Dollars sold",
-    short: "Sold",
-    measure: "monthly_sales_dollars",
-    unit: "currency",
-    basis: "monthly_volume",
-    detail: "sales",
-    sample: null,
-    sampleNoun: "deals",
-    recommendation: { text: "Individual sales goal (per month)", scope: "rep", value: null },
-  },
-  avg_deal_size: {
-    key: "avg_deal_size",
-    label: "Average deal size",
-    short: "Avg deal",
-    measure: "avg_deal_size",
-    unit: "currency",
-    basis: "average",
-    detail: "sales",
-    sample: "min_deals",
-    sampleNoun: "deals",
-    recommendation: { text: "Target by product line", scope: "product_line", value: null },
-  },
   outbound_calls: {
     key: "outbound_calls",
     label: "Outbound calls",
-    short: "Calls/wk",
+    short: "Calls / wk",
     measure: "outbound_calls_per_week",
     unit: "per_week",
     basis: "weekly_rate",
@@ -169,7 +146,7 @@ export const SCORE_METRIC_DEFS: Record<ScoreMetricKey, ScoreMetricDef> = {
   talk_time: {
     key: "talk_time",
     label: "Talk time",
-    short: "Talk/wk",
+    short: "Talk / wk",
     // Stored in minutes per week; shown in hours.
     measure: "talk_minutes_per_week",
     unit: "hours_per_week",
@@ -194,7 +171,7 @@ export type ScoreBand = (typeof SCORE_BANDS)[number]["label"];
 
 export function scoreBand(percent: number | null): ScoreBand | null {
   if (percent === null || !Number.isFinite(percent)) return null;
-  // Judge the whole-number percentage that is displayed, so the band always matches the number shown.
-  const p = Math.round(percent);
+  // Judge the percentage as displayed (one decimal), so the band always matches the number shown.
+  const p = Math.round(percent * 10) / 10;
   return (SCORE_BANDS.find((b) => p >= b.min) ?? SCORE_BANDS[SCORE_BANDS.length - 1]).label;
 }

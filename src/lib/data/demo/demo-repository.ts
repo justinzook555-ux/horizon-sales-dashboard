@@ -58,7 +58,7 @@ function state(now: Date): DemoState {
       dayKey,
       dataset: generateDemoWorld(now).dataset,
       reps,
-      // Sample data: every scorecard metric is switched on so the demo shows scores.
+      // Sample data: every scorecard category is marked verified so the demo shows scores.
       rules: { ...DEFAULT_BUSINESS_RULES, scorecard: { ...DEFAULT_BUSINESS_RULES.scorecard, scoredMetrics: [...SCORE_METRICS] } },
       targets: inputs.map((i) => toRecord(i, "seed")),
       users: [

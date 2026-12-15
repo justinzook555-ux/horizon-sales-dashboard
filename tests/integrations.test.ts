@@ -4,8 +4,8 @@ import { decrypt, encrypt, parseKey } from "@/lib/integrations/crypto";
 import { HttpError, fetchWithRetry } from "@/lib/integrations/http";
 import { DEFAULT_QUICKBOOKS_MAPPING, quickBooksMappingProblems, type QuickBooksMapping } from "@/lib/integrations/quickbooks/mapping";
 import { amount, dealKey, productLine, repKey, transactionQueryPath, transactionRow, type QbTransaction } from "@/lib/integrations/quickbooks/normalize";
-import { DEFAULT_SALESFORCE_MAPPING, blockingReason, enabledSections, parseStoredMapping, sectionProblems, type SalesforceMapping } from "@/lib/integrations/salesforce/mapping";
-import { normalizeProductLine, opportunityRow, parseSfDate, taskRow, type TaskContext } from "@/lib/integrations/salesforce/normalize";
+import { DEFAULT_SALESFORCE_MAPPING, blockingReason, enabledSections, parseStoredMapping, salesforceMappingSchema, sectionProblems, type SalesforceMapping } from "@/lib/integrations/salesforce/mapping";
+import { leadFields, leadRow, normalizeProductLine, opportunityFields, opportunityRow, parseFlagField, parseSfDate, taskRow, type TaskContext } from "@/lib/integrations/salesforce/normalize";
 import { amountRevisionUsage, perOpportunityUsage } from "@/lib/integrations/salesforce/inspect-report";
 
 const TZ = "America/New_York";
@@ -378,5 +378,46 @@ describe("Retrying API calls", () => {
       },
     });
     expect(res.ok).toBe(true);
+  });
+});
+
+describe("3-D builder flag", () => {
+  const TZ3 = "America/New_York";
+  const lead = { Id: "00Q1", OwnerId: "005A", CreatedDate: "2026-11-02T14:00:00.000+0000", Name: "L" };
+  const withFields = (leads: string[], opps: string[]) => {
+    const m = structuredClone(DEFAULT_SALESFORCE_MAPPING);
+    m.leads.threeDFields = leads;
+    m.opportunities.threeDFields = opps;
+    return m;
+  };
+
+  it("isn't written at all until a field is chosen (the column may not exist yet)", () => {
+    expect(leadRow(lead, DEFAULT_SALESFORCE_MAPPING, TZ3)).not.toHaveProperty("is_3d");
+    expect(leadFields(DEFAULT_SALESFORCE_MAPPING)).not.toContain("X3D_Quote__c");
+  });
+
+  it("marks a record when a link field is filled in or a checkbox is ticked", () => {
+    const m = withFields(["X3D_Quote__c", "c_barn_builder__c"], []);
+    expect(leadFields(m)).toEqual(expect.arrayContaining(["X3D_Quote__c", "c_barn_builder__c"]));
+    expect(leadRow({ ...lead, X3D_Quote__c: "a0B123", c_barn_builder__c: false }, m, TZ3)?.is_3d).toBe(true);
+    expect(leadRow({ ...lead, X3D_Quote__c: null, c_barn_builder__c: true }, m, TZ3)?.is_3d).toBe(true);
+    expect(leadRow({ ...lead, X3D_Quote__c: null, c_barn_builder__c: false }, m, TZ3)?.is_3d).toBe(false);
+  });
+
+  it("matches picklist values when listed", () => {
+    const m = withFields([], ["c_form_source__c = Barn Builder, Kennel Builder"]);
+    expect(parseFlagField("c_form_source__c = Barn Builder, Kennel Builder")).toEqual({ field: "c_form_source__c", values: ["Barn Builder", "Kennel Builder"] });
+    expect(opportunityFields(m)).toContain("c_form_source__c");
+    const base = { Id: "0061", OwnerId: "005A", Name: "O", CreatedDate: "2026-11-02T14:00:00.000+0000", IsClosed: false, IsWon: false };
+    expect(opportunityRow({ ...base, c_form_source__c: "kennel builder" }, m, TZ3)?.is_3d).toBe(true);
+    expect(opportunityRow({ ...base, c_form_source__c: "Contact Us" }, m, TZ3)?.is_3d).toBe(false);
+  });
+
+  it("reads mappings saved before the field existed, and rejects malformed entries", () => {
+    const old = structuredClone(DEFAULT_SALESFORCE_MAPPING) as unknown as { leads: Record<string, unknown> };
+    delete old.leads.threeDFields;
+    expect(salesforceMappingSchema.parse(old).leads.threeDFields).toEqual([]);
+    const bad = withFields(["3D quote"], []);
+    expect(salesforceMappingSchema.safeParse(bad).success).toBe(false);
   });
 });

@@ -63,15 +63,24 @@ function List({ label, name, values, help }: { label: string; name: string; valu
   );
 }
 
+const THREE_D_HELP =
+  "One per line. A checkbox or link field marks a record when it is ticked or filled in (e.g. X3D_Quote__c); for a picklist, add = and the values that count (e.g. c_form_source__c = Barn Builder). A quote is 3-D when its opportunity or the lead it came from is marked; 3-D quotes need a phone call for follow-up. Needs the 3-D builder database update (docs/SETUP.md, step 2) first. Leave empty if unused.";
+
 function SectionFields({ k, m }: { k: MappingSection; m: SalesforceMapping }) {
   switch (k) {
     case "leads":
-      return <Text label="Lead product line field" name="productLineField" value={m.leads.productLineField} placeholder="e.g. Product_Line__c" help="API name of the Lead field holding Barns, Sheds, Kennels, Greenhouses or Coops. Leave empty if leads have none." />;
+      return (
+        <>
+          <Text label="Lead product line field" name="productLineField" value={m.leads.productLineField} placeholder="e.g. Product_Line__c" help="API name of the Lead field holding Barns, Sheds, Kennels, Greenhouses or Coops. Leave empty if leads have none." />
+          <List label="Fields that mark a 3-D builder lead" name="threeDFields" values={m.leads.threeDFields} help={THREE_D_HELP} />
+        </>
+      );
     case "opportunities": {
       const o = m.opportunities;
       return (
         <>
           <Text label="Opportunity product line field" name="productLineField" value={o.productLineField} placeholder="e.g. Product_Line__c" />
+          <List label="Fields that mark a 3-D builder opportunity" name="threeDFields" values={o.threeDFields} help={THREE_D_HELP} />
           <List
             label="Stages that count as a sale"
             name="wonStageValues"

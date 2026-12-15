@@ -40,6 +40,9 @@ const SOURCES: { source: SyncSource; label: string }[] = [
   { source: "reconcile", label: "Nightly reconciliation" },
 ];
 
+/** Columns confirmed to exist (see hasColumn). */
+const knownColumns = new Set<string>();
+
 // Only the columns the dashboard reads (bookkeeping columns stay behind).
 const LEAD_COLUMNS =
   "id, owner_id, created_at, name, product_line, status, is_converted, converted_opportunity_id, converted_contact_id, converted_account_id";
@@ -102,6 +105,16 @@ export class SupabaseRepository implements DataRepository {
     }));
   }
 
+  /** Whether a column exists yet (a later database update may not have been run). Remembered once it does. */
+  private async hasColumn(table: string, column: string): Promise<boolean> {
+    const key = `${table}.${column}`;
+    if (knownColumns.has(key)) return true;
+    const { error } = await this.db.from(table).select(column).limit(1);
+    if (error) return false;
+    knownColumns.add(key);
+    return true;
+  }
+
   private async useQuickBooksForSales(): Promise<boolean> {
     return this.getIntegrationSetting("quickbooks.use_for_sales");
   }
@@ -137,9 +150,12 @@ export class SupabaseRepository implements DataRepository {
       );
       return parts.flat();
     };
+    // The 3-D builder flag came with a later database update; read without
+    // it (every record "not 3-D") until that update has been run.
+    const [leads3d, opps3d] = await Promise.all([this.hasColumn("sf_leads", "is_3d"), this.hasColumn("sf_opportunities", "is_3d")]);
     const [leadRows, oppRows, quoteRows, actRows] = await Promise.all([
-      readAll("sf_leads", LEAD_COLUMNS, "created_at", wide, `created_at.gte."${leadsFrom}",is_converted.eq.true`),
-      readAll("sf_opportunities", OPPORTUNITY_COLUMNS, "created_at", wide),
+      readAll("sf_leads", leads3d ? `${LEAD_COLUMNS}, is_3d` : LEAD_COLUMNS, "created_at", wide, `created_at.gte."${leadsFrom}",is_converted.eq.true`),
+      readAll("sf_opportunities", opps3d ? `${OPPORTUNITY_COLUMNS}, is_3d` : OPPORTUNITY_COLUMNS, "created_at", wide),
       readAll("sf_quotes", QUOTE_COLUMNS, "created_at", wide),
       readAll("activities", ACTIVITY_COLUMNS, "occurred_at", recent),
     ]);
@@ -155,6 +171,7 @@ export class SupabaseRepository implements DataRepository {
       convertedOpportunityId: s(r.converted_opportunity_id),
       convertedContactId: s(r.converted_contact_id),
       convertedAccountId: s(r.converted_account_id),
+      is3d: r.is_3d === true,
     }));
     const opportunities: Opportunity[] = oppRows.map((r) => ({
       id: String(r.id),
@@ -166,6 +183,7 @@ export class SupabaseRepository implements DataRepository {
       leadId: s(r.lead_id),
       productLine: s(r.product_line),
       stage: s(r.stage) ?? "",
+      is3d: r.is_3d === true,
       isClosed: Boolean(r.is_closed),
       isWon: Boolean(r.is_won),
       closedAt: d(r.closed_at),

@@ -3,9 +3,9 @@ import type { SalesRep } from "@/lib/domain/types";
 import type { NewTargetInput } from "../repository";
 
 /**
- * Sample-data mode only: targets for all ten scorecard metrics so the demo
- * shows the full color range. These are invented for the demo and never
- * used with live data.
+ * Sample-data mode only: approved targets for all eight scorecard categories
+ * (plus sales goals for the reports) so the demo shows real scores. These are
+ * invented for the demo and never used with live data.
  */
 const SOURCE = "Sample target (demo data only)";
 
@@ -29,7 +29,7 @@ const LINE_TARGETS: Record<string, { winRate: number; avgDeal: number }> = {
 };
 
 export function demoScorecardTargets(reps: SalesRep[], effectiveFrom: string): NewTargetInput[] {
-  const base = { kind: "target" as const, status: "proposed" as const, effectiveFrom, source: SOURCE, notes: null };
+  const base = { kind: "target" as const, status: "approved" as const, effectiveFrom, source: SOURCE, notes: null };
   const out: NewTargetInput[] = [];
   // Company-wide recommended starting targets, as offered in Settings.
   for (const k of SCORE_METRICS) {
@@ -38,13 +38,13 @@ export function demoScorecardTargets(reps: SalesRep[], effectiveFrom: string): N
   }
   for (const [line, t] of Object.entries(LINE_TARGETS)) {
     out.push({ ...base, measure: SCORE_METRIC_DEFS.win_rate.measure, scope: "product_line", scopeId: line, value: t.winRate });
-    out.push({ ...base, measure: SCORE_METRIC_DEFS.avg_deal_size.measure, scope: "product_line", scopeId: line, value: t.avgDeal });
+    out.push({ ...base, measure: "avg_deal_size", scope: "product_line", scopeId: line, value: t.avgDeal });
   }
   for (const r of reps.filter((x) => !x.excluded)) {
     const g = REP_GOALS[r.name];
     if (!g) continue;
     out.push({ ...base, measure: SCORE_METRIC_DEFS.quotes_created.measure, scope: "rep", scopeId: r.id, value: g.quotes });
-    out.push({ ...base, measure: SCORE_METRIC_DEFS.dollars_sold.measure, scope: "rep", scopeId: r.id, value: g.dollars });
+    out.push({ ...base, measure: "monthly_sales_dollars", scope: "rep", scopeId: r.id, value: g.dollars });
   }
   return out;
 }

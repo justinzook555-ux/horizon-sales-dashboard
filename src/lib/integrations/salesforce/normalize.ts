@@ -62,6 +62,40 @@ export function isKnownProductLine(v: string | null): boolean {
   return v === null || (PRODUCT_LINES as readonly string[]).includes(v);
 }
 
+/** "Field__c" or "Field__c = Value 1, Value 2" → the field and the values that count. */
+export function parseFlagField(entry: string): { field: string; values: string[] } {
+  const i = entry.indexOf("=");
+  if (i < 0) return { field: entry.trim(), values: [] };
+  return {
+    field: entry.slice(0, i).trim(),
+    values: entry
+      .slice(i + 1)
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean),
+  };
+}
+
+/**
+ * Whether any of the flag fields marks this record: a ticked checkbox or a
+ * filled-in field, or, when values are listed, one of those values.
+ */
+export function flaggedBy(r: SalesforceRecord, entries: string[]): boolean {
+  return entries.some((entry) => {
+    const { field, values } = parseFlagField(entry);
+    const v = readField(r, field);
+    if (values.length) {
+      const s = str(v);
+      return s !== null && lower(values).has(s.toLowerCase());
+    }
+    if (typeof v === "boolean") return v;
+    const s = str(v);
+    return s !== null && s.toLowerCase() !== "false";
+  });
+}
+
+const flagFieldNames = (entries: string[]) => entries.map((e) => parseFlagField(e).field);
+
 // --- Object field lists (for SOQL) ---------------------------------------
 
 const uniq = (xs: (string | null | undefined)[]) => [...new Set(xs.filter((x): x is string => Boolean(x)))];
@@ -74,7 +108,7 @@ export function leadFields(m: SalesforceMapping): string[] {
   return uniq([
     "Id", "OwnerId", "CreatedDate", "Name", "Status", "IsConverted",
     "ConvertedOpportunityId", "ConvertedContactId", "ConvertedAccountId",
-    "IsDeleted", "SystemModstamp", m.leads.productLineField,
+    "IsDeleted", "SystemModstamp", m.leads.productLineField, ...flagFieldNames(m.leads.threeDFields),
   ]);
 }
 
@@ -83,7 +117,7 @@ export function opportunityFields(m: SalesforceMapping): string[] {
   return uniq([
     "Id", "OwnerId", "Name", "AccountId", "Account.Name", "StageName", "IsClosed", "IsWon",
     "CloseDate", "CreatedDate", "IsDeleted", "SystemModstamp",
-    o.amountField, o.closedAtField, o.contactField, o.productLineField,
+    o.amountField, o.closedAtField, o.contactField, o.productLineField, ...flagFieldNames(o.threeDFields),
   ]);
 }
 
@@ -144,6 +178,8 @@ export function leadRow(r: SalesforceRecord, m: SalesforceMapping, tz: string): 
     converted_account_id: str(r.ConvertedAccountId),
     is_deleted: Boolean(r.IsDeleted),
     system_modstamp: str(r.SystemModstamp),
+    // Only written once a 3-D field is chosen (the column comes with a later database update).
+    ...(m.leads.threeDFields.length ? { is_3d: flaggedBy(r, m.leads.threeDFields) } : {}),
   };
 }
 
@@ -178,6 +214,7 @@ export function opportunityRow(r: SalesforceRecord, m: SalesforceMapping, tz: st
     amount: num(readField(r, o.amountField)),
     is_deleted: Boolean(r.IsDeleted),
     system_modstamp: str(r.SystemModstamp),
+    ...(o.threeDFields.length ? { is_3d: flaggedBy(r, o.threeDFields) } : {}),
   };
 }
 
