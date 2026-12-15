@@ -79,6 +79,25 @@ export function quotedOppsInScope(ctx: MetricContext, scope: Scope, range: DateR
   );
 }
 
+/**
+ * Quotes sent in the range, revisions included: every quote version whose
+ * send time falls in the range (first quotes and revised ones), for the
+ * scope's reps and product line. Win rate still counts each opportunity once.
+ */
+export function countQuotesSent(ctx: MetricContext, scope: Scope, range: DateRange): { quotes: number; revisions: number } {
+  let quotes = 0;
+  let revisions = 0;
+  for (const q of ctx.quotedOpps) {
+    if (!scopeHasRep(scope, q.ownerId) || !matchesProductLine(scope, q.productLine)) continue;
+    q.sentTimes.forEach((t, i) => {
+      if (!inRange(t, range)) return;
+      quotes++;
+      if (i > 0) revisions++;
+    });
+  }
+  return { quotes, revisions };
+}
+
 export function computeWinRate(ctx: MetricContext, scope: Scope, range: DateRange): WinRateResult {
   const cutoff = new Date(ctx.asOf.getTime() - ctx.rules.quoteCohortMaturityDays * DAY_MS);
   const mature = emptyCounts();

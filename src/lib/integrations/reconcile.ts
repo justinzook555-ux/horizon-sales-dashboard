@@ -8,10 +8,10 @@ import { num, pct } from "@/lib/format";
 import { acquireJob, finishRun, loadQuickBooksMapping, loadSalesforceMapping, setWatermark, startRun } from "./store";
 import { SalesforceClient, soqlDateTime, soqlString } from "./salesforce/client";
 import { enabledSections, type SalesforceMapping } from "./salesforce/mapping";
-import { isKnownProductLine } from "./salesforce/normalize";
+import { QUOTE_FILE_ID_PREFIX, isKnownProductLine } from "./salesforce/normalize";
 import { quickBooksMappingProblems } from "./quickbooks/mapping";
 import { connectionStatus } from "./quickbooks/client";
-import type { SyncResult } from "./salesforce/sync";
+import { quoteFilesSoql, type SyncResult } from "./salesforce/sync";
 
 /**
  * Nightly reconciliation and data-quality report.
@@ -82,10 +82,21 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
   const out: NonNullable<QualityReport["salesforce"]> = {};
   const db = supabaseAdmin();
 
-  const targets: { obj: string; table: string; soql: string | null; dbFilter: string }[] = [
+  // sf_quotes holds both quote records and quote PDFs (Ids starting 06A):
+  // each is compared only with its own kind. A failure reading the PDFs is
+  // reported without stopping the other checks.
+  const targets: { obj: string; table: string; soql: string | null; dbFilter: string; files?: boolean; optional?: boolean }[] = [
     { obj: "leads", table: "sf_leads", soql: enabled.has("leads") ? `SELECT Id FROM Lead WHERE CreatedDate >= ${soqlDateTime(since)}` : null, dbFilter: "created_at" },
     { obj: "opportunities", table: "sf_opportunities", soql: enabled.has("opportunities") ? `SELECT Id FROM Opportunity WHERE CreatedDate >= ${soqlDateTime(since)}` : null, dbFilter: "created_at" },
-    { obj: "quotes", table: "sf_quotes", soql: enabled.has("quotes") ? `SELECT Id FROM ${m.quotes.object} WHERE CreatedDate >= ${soqlDateTime(since)}` : null, dbFilter: "created_at" },
+    { obj: "quotes", table: "sf_quotes", soql: enabled.has("quotes") ? `SELECT Id FROM ${m.quotes.object} WHERE CreatedDate >= ${soqlDateTime(since)}` : null, dbFilter: "created_at", files: false },
+    {
+      obj: "quote_files",
+      table: "sf_quotes",
+      soql: enabled.has("quotes") && m.quotes.pdfFilesAreQuotes ? quoteFilesSoql(`ContentDocument.CreatedDate >= ${soqlDateTime(since)}`) : null,
+      dbFilter: "created_at",
+      files: true,
+      optional: true,
+    },
   ];
   const kinds: string[] = [];
   if (enabled.has("calls")) kinds.push(`${m.calls.directionField} != null`);
@@ -100,14 +111,25 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
 
   for (const t of targets) {
     if (!t.soql) continue;
-    const sfIds = new Set((await client.queryAll(t.soql)).map((r) => r.Id));
+    let sfRecords;
+    try {
+      sfRecords = await client.queryAll(t.soql);
+    } catch (e) {
+      if (!t.optional) throw e;
+      notes.push(`Quote PDFs could not be compared with Salesforce (${e instanceof Error ? e.message : String(e)}).`);
+      continue;
+    }
+    const sfIds = new Set(sfRecords.map((r) => r.Id));
+    const filePattern = `${QUOTE_FILE_ID_PREFIX}%`;
+    const onlyKind = <Q extends { like: (c: string, p: string) => Q; not: (c: string, op: string, v: string) => Q }>(q: Q): Q =>
+      t.files === undefined ? q : t.files ? q.like("id", filePattern) : q.not("id", "like", filePattern);
     // One extra day of margin on the dashboard side (time zones, logging delays).
     const dbFrom = new Date(since.getTime() + DAY).toISOString();
-    const dbRows = await fetchAll<Row>((a, b) => db.from(t.table).select("id").eq("is_deleted", false).gte(t.dbFilter, dbFrom).order("id").range(a, b));
+    const dbRows = await fetchAll<Row>((a, b) => onlyKind(db.from(t.table).select("id").eq("is_deleted", false).gte(t.dbFilter, dbFrom)).order("id").range(a, b));
     const dbIds = new Set(dbRows.map((r) => String(r.id)));
     // Wider window (any state) when looking for records the dashboard lacks.
     const wideFrom = new Date(since.getTime() - (t.obj === "tasks" ? 7 * DAY : 0)).toISOString();
-    const allDb = new Set((await fetchAll<Row>((a, b) => db.from(t.table).select("id").gte(t.dbFilter, wideFrom).order("id").range(a, b))).map((r) => String(r.id)));
+    const allDb = new Set((await fetchAll<Row>((a, b) => onlyKind(db.from(t.table).select("id").gte(t.dbFilter, wideFrom)).order("id").range(a, b))).map((r) => String(r.id)));
     const missing = [...sfIds].filter((id) => !allDb.has(id));
     const removed = [...dbIds].filter((id) => !sfIds.has(id));
     for (let i = 0; i < removed.length; i += 200) {
@@ -256,7 +278,7 @@ async function buildQualityReport(sfMapping: SalesforceMapping, sf: QualityRepor
   if (sf) {
     for (const [obj, v] of Object.entries(sf)) {
       checks.push({
-        label: `Salesforce ${obj} (last ${WINDOW_DAYS} days)`,
+        label: `Salesforce ${obj === "quote_files" ? "quote PDFs" : obj} (last ${WINDOW_DAYS} days)`,
         value: `${num(v.inDashboard)} of ${num(v.inSalesforce)}`,
         ok: v.missing === 0,
         detail: `${num(v.missing)} missing (re-read on the next sync), ${num(v.removed)} removed because they were deleted in Salesforce.`,

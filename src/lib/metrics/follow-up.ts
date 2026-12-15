@@ -36,6 +36,8 @@ import { quotedOppsInScope } from "./win-rate";
  *
  * One activity can satisfy at most one milestone: milestones are assigned in
  * order, each taking the earliest unused qualifying activity in its window.
+ * When the rule allows it, sending a revised quote (a later quote version)
+ * qualifies too; the windows still run from the first quote.
  */
 
 export type MilestoneStatus = "completed" | "missed" | "in_progress" | "not_applicable";
@@ -108,6 +110,10 @@ export function evaluateMilestones(ctx: MetricContext, q: QuotedOpportunity, act
     ctx
       .activitiesFor(q.relationKeys)
       .filter((a) => isFollowUpActivity(a, ctx.rules) && byAllowedUser(a, q.ownerId, ctx.rules));
+  const revisions = ctx.rules.followUpCountsRevisedQuotes
+    ? q.sentTimes.slice(1).map((occurredAt, i) => ({ id: `revised-quote:${q.quotes[i + 1].id}`, occurredAt }))
+    : [];
+  const events = [...acts.map((a) => ({ id: a.id, occurredAt: a.occurredAt })), ...revisions].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
   const used = new Set<string>();
   const closedAt = q.opp.isClosed ? q.opp.closedAt : null;
   const now = ctx.asOf.getTime();
@@ -122,7 +128,7 @@ export function evaluateMilestones(ctx: MetricContext, q: QuotedOpportunity, act
       return { window: w, status: "not_applicable" as MilestoneStatus, activityAt: null, final: true };
     }
     const latest = Math.min(we, closedAt ? closedAt.getTime() : Infinity, now);
-    const hit = acts.find((a) => {
+    const hit = events.find((a) => {
       const t = a.occurredAt.getTime();
       return !used.has(a.id) && t > t0 && t >= ws && t <= latest;
     });

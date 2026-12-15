@@ -65,6 +65,11 @@ export interface Quote {
   amount: number | null;
   status: string | null;
   name: string | null;
+  /**
+   * A PDF saved on the opportunity (one per quote version sent), when the
+   * mapping says each PDF is a quote. Its date is when the file was saved.
+   */
+  isFile?: boolean;
 }
 
 export type CallDirection = "inbound" | "outbound";

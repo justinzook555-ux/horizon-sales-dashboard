@@ -1,6 +1,6 @@
 import type { BusinessRules } from "@/lib/config/business-rules";
 import type { Activity, Dataset, Lead, Opportunity, Quote, SaleTransaction, SalesRep } from "@/lib/domain/types";
-import { calendarFromRules, startOfDayInTz, type BusinessCalendar } from "@/lib/time/calendar";
+import { calendarFromRules, dateKeyInTz, startOfDayInTz, type BusinessCalendar } from "@/lib/time/calendar";
 import type { Scope } from "./common";
 
 /**
@@ -12,10 +12,16 @@ import type { Scope } from "./common";
 
 export interface QuotedOpportunity {
   opp: Opportunity;
-  /** All quote revisions for the opportunity, oldest first. */
+  /**
+   * Every quote version sent for the opportunity, oldest first. When quote
+   * PDFs are read, these are the PDFs saved up to the day of the sale (the
+   * quote record still supplies the amount); otherwise the quote records.
+   */
   quotes: Quote[];
   /** When the first quote was sent (or created, if send time is not recorded). */
   firstQuoteAt: Date;
+  /** When each version was sent: firstQuoteAt, then each revision. Same length as quotes. */
+  sentTimes: Date[];
   /** Quoted value per the configured revision basis; null if no revision has an amount. */
   amount: number | null;
   ownerId: string;
@@ -132,6 +138,28 @@ function quoteTime(q: Quote): Date {
   return q.sentAt ?? q.createdAt;
 }
 
+/**
+ * Which quote versions were sent for one opportunity, and when.
+ *
+ * Without quote PDFs, every quote record is a version. With PDFs, each PDF
+ * saved up to the end of the day the opportunity was won or lost is one
+ * version (later PDFs are paperwork, not quotes); the first is dated no
+ * later than the quote record, since the quote went out when the record was
+ * created. An opportunity whose only PDFs came after the sale falls back to
+ * its quote records. Null when nothing counts as a quote.
+ */
+export function quoteSends(all: Quote[], opp: Pick<Opportunity, "isClosed" | "closedAt">, tz: string): { qs: Quote[]; sentTimes: Date[] } | null {
+  const byTime = (a: Quote, b: Quote) => quoteTime(a).getTime() - quoteTime(b).getTime();
+  const records = all.filter((q) => !q.isFile).sort(byTime);
+  const closeKey = opp.isClosed && opp.closedAt ? dateKeyInTz(opp.closedAt, tz) : null;
+  const files = all.filter((q) => q.isFile && (closeKey === null || dateKeyInTz(quoteTime(q), tz) <= closeKey)).sort(byTime);
+  const qs = files.length ? files : records;
+  if (!qs.length) return null;
+  const sentTimes = qs.map(quoteTime);
+  if (files.length && records.length && quoteTime(records[0]) < sentTimes[0]) sentTimes[0] = quoteTime(records[0]);
+  return { qs, sentTimes };
+}
+
 export function groupDeals(sales: SaleTransaction[]): Deal[] {
   const byKey = new Map<string, SaleTransaction[]>();
   for (const s of sales) {
@@ -219,16 +247,18 @@ export function buildContext(dataset: Dataset, allReps: SalesRep[], rules: Busin
   }
   let revisionsGrouped = 0;
   const quotedOpps: QuotedOpportunity[] = [];
-  for (const [oppId, qs] of quotesByOpp) {
+  for (const [oppId, all] of quotesByOpp) {
     const opp = oppById.get(oppId);
     if (!opp) continue;
     if (!repById.has(opp.ownerId)) {
       nonRoster++;
       continue;
     }
-    qs.sort((a, b) => quoteTime(a).getTime() - quoteTime(b).getTime());
+    const sends = quoteSends(all, opp, cal.timezone);
+    if (!sends) continue;
+    const { qs, sentTimes } = sends;
     revisionsGrouped += qs.length - 1;
-    const withAmount = qs.filter((q) => q.amount !== null);
+    const withAmount = all.filter((q) => q.amount !== null).sort((a, b) => quoteTime(a).getTime() - quoteTime(b).getTime());
     let amount: number | null = null;
     if (withAmount.length) {
       if (rules.quoteAmountBasis === "first_revision") amount = withAmount[0].amount;
@@ -248,7 +278,8 @@ export function buildContext(dataset: Dataset, allReps: SalesRep[], rules: Busin
     quotedOpps.push({
       opp,
       quotes: qs,
-      firstQuoteAt: quoteTime(qs[0]),
+      firstQuoteAt: sentTimes[0],
+      sentTimes,
       amount,
       ownerId: opp.ownerId,
       productLine: opp.productLine,

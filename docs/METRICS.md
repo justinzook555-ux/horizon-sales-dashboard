@@ -26,7 +26,8 @@ management confirms them. The code for each metric is in
   least *3* deals.
 - **Duplicates.** Calls with the same telephony session id are counted once.
   Several quotes (revisions) on one opportunity count as one quoted
-  opportunity. Several QuickBooks transactions for one order (deposit,
+  opportunity in win rate; "quotes sent" counts every version (see section
+  1). Several QuickBooks transactions for one order (deposit,
   installments, final invoice) count as one deal.
 - **Who gets credit for contact.** By default *a call or email by any user*
   counts as contact on a rep's lead or quote; the lead or quote stays with
@@ -58,6 +59,13 @@ unknown rather than understated.
   opportunities, judged on their eventual outcome whenever they closed.
 - **Dollar win rate** = won quoted dollars ÷ total quoted dollars, using the
   *latest revision's* amount.
+- **Quotes sent, revisions included:** every quote version sent in the
+  selected dates. At Horizon each version is a PDF saved in the
+  opportunity's Files (Quotes mapping: "Each quote version sent is saved as
+  a PDF"), dated when it was saved. PDFs saved after the end of the day the
+  opportunity was won or lost are paperwork and ignored. The first version
+  is dated from the quote record (the opportunity's created date). Win rate
+  still counts each opportunity once.
 - **Maturity:** quotes younger than *90 days* are an *immature cohort*,
   reported separately and not in the rate. If every quote in the selected
   range is still immature, the card shows the most recent mature cohort and
@@ -85,8 +93,9 @@ unknown rather than understated.
   - *Around day 7* (calendar days 5–9),
   - *Around day 14* (calendar days 12–16).
 - **Qualifying activity:** *outbound calls* and *personal emails* (on by
-  default); *logged in-person conversations* (on); *connected inbound calls*
-  (off).
+  default); *logged in-person conversations* (on); *sending a revised quote*
+  (on; needs quote PDFs); *connected inbound calls* (off). The windows always
+  run from the first quote: a revision doesn't restart them.
 - **One activity satisfies at most one window.** Windows are filled in
   order, each taking the earliest unused qualifying activity inside it.
 - **Excluded:** a window for an opportunity won or lost before the follow-up

@@ -53,6 +53,12 @@ export const salesforceMappingSchema = z.object({
     sentAtField: optionalApiName,
     statusField: optionalApiName,
     nameField: optionalApiName,
+    /**
+     * Each quote version sent is saved as a PDF in the opportunity's Files
+     * (true at Horizon). When on, every PDF counts as one quote sent, dated
+     * when it was saved; PDFs saved after the sale are ignored.
+     */
+    pdfFilesAreQuotes: z.boolean().default(false),
   }),
   calls: z.object({
     verified: z.boolean(),
@@ -127,6 +133,7 @@ export const DEFAULT_SALESFORCE_MAPPING: SalesforceMapping = {
     sentAtField: null,
     statusField: "Status",
     nameField: "Name",
+    pdfFilesAreQuotes: false,
   },
   calls: {
     verified: false,
@@ -179,7 +186,7 @@ export const MAPPING_SECTIONS: {
     key: "quotes",
     label: "Quotes",
     required: true,
-    explains: "Which object holds quotes and which date means 'sent'. Used for win rate, follow-up, engagement and talk-before-quote.",
+    explains: "Which object holds quotes, which date means 'sent', and whether each version sent is saved as a PDF. Used for win rate, quotes sent, follow-up, engagement and talk-before-quote.",
   },
   {
     key: "calls",

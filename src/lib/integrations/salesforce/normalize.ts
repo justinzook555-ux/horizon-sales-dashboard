@@ -92,6 +92,20 @@ export function quoteFields(m: SalesforceMapping): string[] {
   return uniq(["Id", "CreatedDate", "IsDeleted", "SystemModstamp", q.opportunityField, q.amountField, q.sentAtField, q.statusField, q.nameField]);
 }
 
+/**
+ * A PDF saved on an opportunity is read through ContentDocumentLink (the
+ * link between a file and a record). Salesforce gives those links Ids that
+ * start with 06A in every org, which is how the dashboard tells PDF quote
+ * versions apart from the quote records in the same table.
+ */
+export const QUOTE_FILE_ID_PREFIX = "06A";
+export const isQuoteFileId = (id: string) => id.startsWith(QUOTE_FILE_ID_PREFIX);
+const OPPORTUNITY_ID_PREFIX = "006";
+
+export function quoteFileFields(): string[] {
+  return ["Id", "LinkedEntityId", "ContentDocumentId", "ContentDocument.CreatedDate", "ContentDocument.FileExtension", "SystemModstamp"];
+}
+
 export function taskFields(m: SalesforceMapping): string[] {
   const c = m.calls;
   return uniq([
@@ -181,6 +195,25 @@ export function quoteRow(r: SalesforceRecord, m: SalesforceMapping, tz: string):
     status: str(readField(r, q.statusField)),
     name: str(readField(r, q.nameField)),
     is_deleted: Boolean(r.IsDeleted),
+    system_modstamp: str(r.SystemModstamp),
+  };
+}
+
+/** One PDF on an opportunity = one quote version sent, dated when the file was saved. */
+export function quoteFileRow(r: SalesforceRecord, tz: string): Row | null {
+  const opp = str(r.LinkedEntityId);
+  const saved = parseSfDate(readField(r, "ContentDocument.CreatedDate"), tz);
+  const ext = String(readField(r, "ContentDocument.FileExtension") ?? "").toLowerCase();
+  if (!opp || !opp.startsWith(OPPORTUNITY_ID_PREFIX) || !saved || ext !== "pdf" || !isQuoteFileId(String(r.Id))) return null;
+  return {
+    id: r.Id,
+    opportunity_id: opp,
+    created_at: iso(saved),
+    sent_at: null,
+    amount: null,
+    status: "PDF file",
+    name: null,
+    is_deleted: false,
     system_modstamp: str(r.SystemModstamp),
   };
 }

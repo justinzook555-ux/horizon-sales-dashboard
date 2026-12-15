@@ -311,7 +311,7 @@ const optional = (f: FormData, k: string) => str(f, k) || null;
 const SECTION_OBJECTS: Record<MappingSection, SalesforceObject[]> = {
   leads: ["leads"],
   opportunities: ["opportunities"],
-  quotes: ["quotes"],
+  quotes: ["quotes", "quote_files"],
   calls: ["tasks"],
   emails: ["tasks"],
   tasks: ["tasks"],
@@ -341,6 +341,7 @@ function readSalesforceSection(form: FormData, key: MappingSection, current: Sal
         sentAtField: optional(form, "sentAtField"),
         statusField: optional(form, "statusField"),
         nameField: optional(form, "nameField"),
+        pdfFilesAreQuotes: str(form, "pdfFilesAreQuotes") === "true",
       };
     case "calls": {
       const secs = str(form, "connectedIfSecondsAtLeast");

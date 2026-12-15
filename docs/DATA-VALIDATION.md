@@ -26,7 +26,7 @@ Pick one rep and one recent full month.
 | Check | How |
 |---|---|
 | Leads | Dashboard → Speed to First Contact → Details lists every lead with its first contact time. Compare 10 against Salesforce (lead created date, first call or email). |
-| Quotes | Quote Win Rate → Details lists each quoted opportunity once, with revisions grouped. Compare 10 against Salesforce: right opportunity, first-sent date, outcome. |
+| Quotes | Quote Win Rate → Details lists each quoted opportunity once, with revisions grouped. Compare 10 against Salesforce: right opportunity, first-sent date, outcome, and "Quote versions sent" = the PDFs in the opportunity's Files up to the sale. |
 | Follow-up | Follow-Up Compliance → Details shows each window as completed / missed / in progress / not applicable. Check 5 quotes by hand against their activity history. |
 | Calls | Calls and Talk Time → compare one week's outbound and inbound counts with RingCentral's own call report for the same rep and week. Differences of a few calls usually mean duplicates removed or internal calls excluded. |
 | Sales | Dollars Sold → Details lists each deal. Compare the month's total with QuickBooks (or, while provisional, with a Salesforce closed-won report). |

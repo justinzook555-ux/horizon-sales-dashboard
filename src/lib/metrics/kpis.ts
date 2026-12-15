@@ -21,7 +21,7 @@ import {
   type TargetScope,
   type TargetStatus,
 } from "./targets";
-import { computeWinRate, type WinRateResult } from "./win-rate";
+import { computeWinRate, countQuotesSent, type WinRateResult } from "./win-rate";
 import { rangeForMetric } from "./cohort";
 
 export interface KpiValue {
@@ -202,12 +202,14 @@ function statusLabel(status: StatusLevel, reason: string): string {
   }
 }
 
-function secondaryFor(raw: KpiRaw, ctx: MetricContext): { label: string; value: string }[] {
+function secondaryFor(raw: KpiRaw, ctx: MetricContext, scope: Scope, range: DateRange): { label: string; value: string }[] {
   switch (raw.key) {
     case "win_rate": {
       const r = raw.result;
+      const sent = countQuotesSent(ctx, scope, range);
       return [
         { label: "Dollar win rate", value: pct(r.dollarRate.value) },
+        { label: "Quotes sent, revisions included", value: `${num(sent.quotes)}${sent.revisions ? ` (${num(sent.revisions)} revised)` : ""}` },
         { label: "Mature quotes / won", value: `${num(r.mature.quoted)} / ${num(r.mature.won)}` },
         { label: "Too recent to judge", value: `${num(r.immature.quoted)} (${num(r.immature.won)} won so far)` },
       ];
@@ -380,7 +382,7 @@ export function buildKpiCard(
     trend,
     status,
     statusLabel: statusLabel(status, reason),
-    secondary: secondaryFor(raw, ctx),
+    secondary: secondaryFor(raw, ctx, scope, range),
     references: referencesFor(raw, targets, subject, range.endKey),
     notes,
   };

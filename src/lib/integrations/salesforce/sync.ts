@@ -11,6 +11,8 @@ import {
   opportunityFields,
   opportunityRow,
   quoteFields,
+  quoteFileFields,
+  quoteFileRow,
   quoteRow,
   taskFields,
   taskRow,
@@ -31,10 +33,15 @@ import {
  *
  * Calls come from RingCentral's Salesforce integration as Task records, so
  * this one job covers both Salesforce and RingCentral data.
+ *
+ * "quote_files" are the PDFs saved on opportunities (one per quote version
+ * sent), read only when the Quotes mapping says so. They go into sf_quotes
+ * next to the quote records. Reading them is never allowed to stop the rest
+ * of the sync: a failure is reported and the run is marked partial.
  */
 
-export type SalesforceObject = "users" | "leads" | "opportunities" | "quotes" | "tasks";
-export const SALESFORCE_OBJECTS: SalesforceObject[] = ["users", "leads", "opportunities", "quotes", "tasks"];
+export type SalesforceObject = "users" | "leads" | "opportunities" | "quotes" | "tasks" | "quote_files";
+export const SALESFORCE_OBJECTS: SalesforceObject[] = ["users", "leads", "opportunities", "quotes", "tasks", "quote_files"];
 
 export interface SyncResult {
   status: "success" | "partial" | "failed" | "blocked" | "skipped";
@@ -86,10 +93,21 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
     for (const obj of ["leads", "opportunities", "quotes", "tasks"] as const) {
       await syncObject(obj, client, run, deadline, mapping, rules.timezone, enabled, notes);
     }
+    let filesFailed = false;
+    try {
+      await syncObject("quote_files", client, run, deadline, mapping, rules.timezone, enabled, notes);
+    } catch (e) {
+      if (e instanceof OutOfTime || e instanceof ApiLimitError) throw e;
+      filesFailed = true;
+      const why = e instanceof Error ? e.message : String(e);
+      run.details = { ...run.details, quote_files: { error: why } };
+      notes.push(`Quote PDFs could not be read, so revised quotes are not up to date (${why}).`);
+    }
     run.details = { ...run.details, apiUsage: client.apiUsage, apiCalls: client.calls };
-    const msg = ["Up to date.", ...notes].join(" ");
-    await finishRun(run, "success", msg);
-    return { status: "success", message: msg, read: run.read, written: run.written };
+    const status = filesFailed ? "partial" : "success";
+    const msg = [filesFailed ? "Up to date except quote PDFs." : "Up to date.", ...notes].join(" ");
+    await finishRun(run, status, msg);
+    return { status, message: msg, read: run.read, written: run.written };
   } catch (e) {
     run.details = { ...run.details, apiUsage: client.apiUsage, apiCalls: client.calls };
     if (e instanceof OutOfTime) {
@@ -119,6 +137,9 @@ function soqlFor(obj: SalesforceObject, m: SalesforceMapping, since: Date, enabl
       return `SELECT ${opportunityFields(m).join(", ")} FROM Opportunity WHERE ${from} ${order}`;
     case "quotes":
       return `SELECT ${quoteFields(m).join(", ")} FROM ${m.quotes.object} WHERE ${from} ${order}`;
+    case "quote_files":
+      if (!enabled.has("quotes") || !m.quotes.pdfFilesAreQuotes) return null;
+      return quoteFilesSoql(`${from} ${order}`);
     case "tasks": {
       // Only fetch tasks the dashboard can use.
       const kinds: string[] = [];
@@ -133,12 +154,21 @@ function soqlFor(obj: SalesforceObject, m: SalesforceMapping, since: Date, enabl
   }
 }
 
+/**
+ * PDFs linked to opportunities in the dashboard's history window. Salesforce
+ * only allows reading file links through the records they're linked to.
+ */
+export function quoteFilesSoql(where: string): string {
+  return `SELECT ${quoteFileFields().join(", ")} FROM ContentDocumentLink WHERE LinkedEntityId IN (SELECT Id FROM Opportunity WHERE CreatedDate >= ${soqlDateTime(initialWatermark())}) AND ContentDocument.FileExtension = 'pdf' AND ${where}`;
+}
+
 const TABLE: Record<SalesforceObject, string> = {
   users: "sf_users",
   leads: "sf_leads",
   opportunities: "sf_opportunities",
   quotes: "sf_quotes",
   tasks: "activities",
+  quote_files: "sf_quotes",
 };
 
 async function syncObject(
@@ -157,7 +187,8 @@ async function syncObject(
 
   let read = 0;
   let written = 0;
-  for await (const page of client.queryPages(soql, obj !== "users")) {
+  // File links can't be read with deleted records included; the nightly check removes deleted ones.
+  for await (const page of client.queryPages(soql, obj !== "users" && obj !== "quote_files")) {
     if (!page.length) continue;
     let rows: Record<string, unknown>[];
     if (obj === "tasks") {
@@ -193,6 +224,8 @@ function convert(obj: SalesforceObject, r: SalesforceRecord, m: SalesforceMappin
       return opportunityRow(r, m, tz);
     case "quotes":
       return quoteRow(r, m, tz);
+    case "quote_files":
+      return quoteFileRow(r, tz);
     default:
       return null;
   }

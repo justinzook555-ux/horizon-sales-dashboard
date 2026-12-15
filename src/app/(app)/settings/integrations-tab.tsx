@@ -94,6 +94,16 @@ function SectionFields({ k, m }: { k: MappingSection; m: SalesforceMapping }) {
           <Text label="Date the quote was sent" name="sentAtField" value={q.sentAtField} help="Leave empty to use the date the quote was created. Win rate and follow-up timing start from this date." />
           <Text label="Status field" name="statusField" value={q.statusField} />
           <Text label="Name field" name="nameField" value={q.nameField} />
+          <label className="block space-y-1">
+            <span className="text-[12px] font-medium text-ink-2">Each quote version sent is saved as a PDF on the opportunity</span>
+            <NativeSelect name="pdfFilesAreQuotes" defaultValue={q.pdfFilesAreQuotes ? "true" : "false"} className="max-w-32">
+              <option value="false">No</option>
+              <option value="true">Yes</option>
+            </NativeSelect>
+            <span className="block text-[12px] text-ink-3">
+              Yes: every PDF in an opportunity&apos;s Files counts as one quote sent, dated when it was saved, so revised quotes are counted. PDFs saved after the sale are ignored. Win rate still counts each opportunity once.
+            </span>
+          </label>
         </>
       );
     }

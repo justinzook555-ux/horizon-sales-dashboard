@@ -7,6 +7,7 @@ import { quickbooksConfigured, salesforceConfigured } from "@/lib/env";
 import { SYNC_SCHEDULE, isBehindSchedule } from "@/lib/integrations/schedule";
 import { fetchAll, supabaseAdmin } from "@/lib/supabase/admin";
 import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
+import { isQuoteFileId } from "@/lib/integrations/salesforce/normalize";
 import type {
   AppUser,
   AuditEntry,
@@ -151,6 +152,7 @@ export class SupabaseRepository implements DataRepository {
       amount: n(r.amount),
       status: s(r.status),
       name: s(r.name),
+      isFile: isQuoteFileId(String(r.id)),
     }));
     const activities: Activity[] = actRows.map((r) => ({
       id: String(r.id),

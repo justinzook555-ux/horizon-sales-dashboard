@@ -12,7 +12,7 @@ import { buildKpiCard, type KpiCardData } from "@/lib/metrics/kpis";
 import { computeSales } from "@/lib/metrics/sales";
 import { computeSpeedToContact, type ContactStatus } from "@/lib/metrics/speed-to-contact";
 import { computeTalkBeforeQuote } from "@/lib/metrics/talk-before-quote";
-import { computeWinRate } from "@/lib/metrics/win-rate";
+import { computeWinRate, countQuotesSent } from "@/lib/metrics/win-rate";
 import { trendBuckets, type DateRange } from "@/lib/time/ranges";
 import { dateKeyInTz } from "@/lib/time/calendar";
 import type { PageFrame } from "./dashboard";
@@ -188,8 +188,8 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
   switch (key) {
     case "win_rate": {
       const range: DateRange = cohortRange(w.ctx, filters.range, "win_rate").range;
-      const p = per((s) => computeWinRate(w.ctx, s, range));
-      const row = (v: ReturnType<typeof computeWinRate>) => ({
+      const p = per((s) => ({ ...computeWinRate(w.ctx, s, range), sent: countQuotesSent(w.ctx, s, filters.range) }));
+      const row = (v: ReturnType<typeof computeWinRate> & { sent: ReturnType<typeof countQuotesSent> }) => ({
         rate: c(pct(v.countRate.value)),
         dollars: c(pct(v.dollarRate.value)),
         quoted: c(num(v.mature.quoted)),
@@ -197,6 +197,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         lost: c(num(v.mature.lost)),
         open: c(num(v.mature.open)),
         recent: c(`${num(v.immature.quoted)}${v.immature.quoted ? ` (${num(v.immature.won)} won)` : ""}`),
+        sent: c(`${num(v.sent.quotes)}${v.sent.revisions ? ` (${num(v.sent.revisions)} revised)` : ""}`),
       });
       breakdown = {
         columns: [
@@ -207,6 +208,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "lost", label: "Lost", numeric: true },
           { key: "open", label: "Still open", numeric: true },
           { key: "recent", label: "Too recent to judge", numeric: true },
+          { key: "sent", label: "Quotes sent in selected dates (incl. revisions)", numeric: true },
         ],
         rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
         total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
@@ -224,7 +226,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "pl", label: "Product line" },
           { key: "sent", label: "First quote" },
           { key: "amount", label: "Amount", numeric: true },
-          { key: "rev", label: "Revisions", numeric: true },
+          { key: "rev", label: "Quote versions sent", numeric: true },
           { key: "outcome", label: "Outcome" },
           { key: "closed", label: "Closed" },
         ],

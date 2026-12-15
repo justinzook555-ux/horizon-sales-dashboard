@@ -53,6 +53,8 @@ export const businessRulesSchema = z.object({
   followUpCountsPersonalEmails: z.boolean(),
   followUpCountsConnectedInboundCalls: z.boolean(),
   followUpCountsManualConversations: z.boolean(),
+  /** Sending a revised quote (another quote version) counts as follow-up. */
+  followUpCountsRevisedQuotes: z.boolean(),
 
   // --- Engagement ---
   engagementWindowDays: z.number().int().min(1),
@@ -125,6 +127,7 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   followUpCountsPersonalEmails: true,
   followUpCountsConnectedInboundCalls: false,
   followUpCountsManualConversations: true,
+  followUpCountsRevisedQuotes: true,
   engagementWindowDays: 14,
   engagementMinCallSeconds: 0,
   talkBeforeQuoteMinSeconds: 60,
@@ -193,9 +196,10 @@ export const RULE_GROUPS: {
       "followUpCountsPersonalEmails",
       "followUpCountsConnectedInboundCalls",
       "followUpCountsManualConversations",
+      "followUpCountsRevisedQuotes",
     ],
     origin: "developer_default",
-    note: "The specification says 'within two business days', 'around day 7' and 'around day 14'. The exact windows (days 5–9 and 12–16) and which activities qualify are developer defaults.",
+    note: "The specification says 'within two business days', 'around day 7' and 'around day 14'. The exact windows (days 5–9 and 12–16) and which activities qualify are developer defaults, except that a revised quote counts as follow-up (management decision, December 2026).",
   },
   {
     key: "engagement",
