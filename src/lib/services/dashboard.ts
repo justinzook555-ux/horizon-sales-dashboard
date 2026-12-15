@@ -6,11 +6,12 @@ import {
   canCompareReps,
   canViewLeaderboard,
   canViewRep,
+  isManager,
   visibleRepIds,
   type Viewer,
 } from "@/lib/auth/permissions";
 import { salesforceRecordUrl } from "@/lib/env";
-import { ACTION_REASON_LABELS, applyVerification, buildActionItems, type ActionItem, type ActionReasonCode, type Priority } from "@/lib/metrics/action-center";
+import { ACTION_REASON_LABELS, TIMING_LABELS, applyVerification, buildActionItems, type ActionItem, type ActionReasonCode, type Priority, type Timing } from "@/lib/metrics/action-center";
 import { isScoreMetricKey } from "@/lib/config/scorecard";
 import { computeBaseline, type Baseline } from "@/lib/metrics/baseline";
 import { computeCalls } from "@/lib/metrics/calls";
@@ -19,8 +20,6 @@ import { computeEngagement } from "@/lib/metrics/engagement";
 import { computeFollowUp } from "@/lib/metrics/follow-up";
 import { buildKpiCards, computeKpiRaw, kpiValue, type KpiCardData } from "@/lib/metrics/kpis";
 import { LEADERBOARDS, computeLeaderboard, type LeaderboardKey } from "@/lib/metrics/leaderboard";
-import { computeSales, salesSnapshot } from "@/lib/metrics/sales";
-import { resolveTarget } from "@/lib/metrics/targets";
 import { cohortRange, isCohortMetric, rangeForMetric, type CohortMetric } from "@/lib/metrics/cohort";
 import { computeWinRate } from "@/lib/metrics/win-rate";
 import { trendBuckets, type DateRange } from "@/lib/time/ranges";
@@ -39,6 +38,10 @@ export interface PageFrame {
   timezone: string;
   /** First date with RingCentral call data (YYYY-MM-DD). */
   callDataFrom: string;
+  /** When the figures were read from the database (null for demo data). */
+  figuresAt: string | null;
+  /** Older figures are shown because a refresh was slow or failed. */
+  figuresBehind: boolean;
 }
 
 function frame(w: World, viewer: Viewer, filters: Filters): PageFrame {
@@ -55,6 +58,8 @@ function frame(w: World, viewer: Viewer, filters: Filters): PageFrame {
     asOf: w.asOf,
     timezone: w.rules.timezone,
     callDataFrom: w.rules.callDataAvailableFrom,
+    figuresAt: w.figuresAt?.toISOString() ?? null,
+    figuresBehind: w.figuresBehind,
   };
 }
 
@@ -118,15 +123,13 @@ export async function getRepDashboard(viewer: Viewer, repId: string, sp: SearchP
   const scope: Scope = { repIds: [repId], productLine: filters.productLine };
   const cards = buildKpiCards(w.ctx, w.targets, scope, { repId }, filters.range, filters.previous);
 
-  // --- Header figures ---
-  const snap = salesSnapshot(w.ctx, scope, 12);
   const todayKey = dateKeyInTz(w.asOf, w.rules.timezone);
-  const monthTarget = resolveTarget(w.targets, "monthly_sales_dollars", { repId, productLine: filters.productLine, repProductLines: rep.productLines }, todayKey);
 
   // --- Comparisons ---
   const primary = rep.productLines[0];
   const peers = w.ctx.reps.filter((r) => r.id !== repId && r.productLines[0] === primary);
-  const comparisons: Comparison[] = KPI_ORDER.map((key) => {
+  // Dollars sold stay in Reports, not on a rep's scorecard page.
+  const comparisons: Comparison[] = KPI_ORDER.filter((key) => key !== "sales").map((key) => {
     const card = cards.find((c) => c.key === key) as KpiCardData;
     const peerScope: Scope = { repIds: peers.map((p) => p.id), productLine: filters.productLine };
     const teamScope: Scope = { repIds: allRepIds(w), productLine: filters.productLine };
@@ -168,10 +171,6 @@ export async function getRepDashboard(viewer: Viewer, repId: string, sp: SearchP
   const followTrend = months.map((b) => ({ label: b.label, value: computeFollowUp(w.ctx, scope, b).allMilestones.value }));
   const engageTrend = months.map((b) => ({ label: b.label, value: computeEngagement(w.ctx, scope, b).rate.value }));
 
-  // --- Lists ---
-  const sold = computeSales(w.ctx, scope, filters.range).rows.slice(0, 12);
-  const actions = decorateActions(buildActionItems(w.ctx, scope), w);
-
   // --- 30-second summary ---
   const strengths = cards.filter((c) => c.status === "good").map((c) => c.label);
   const concerns = cards.filter((c) => c.status === "critical" || c.status === "warning").map((c) => ({ label: c.label, status: c.status }));
@@ -179,15 +178,6 @@ export async function getRepDashboard(viewer: Viewer, repId: string, sp: SearchP
   return {
     frame: frame(w, viewer, filters),
     rep: { id: rep.id, name: rep.name, productLines: rep.productLines },
-    header: {
-      monthSales: snap.thisMonth,
-      monthTarget: monthTarget?.value ?? null,
-      monthTargetStatus: monthTarget?.status ?? null,
-      pctOfGoal: monthTarget ? (snap.thisMonth / monthTarget.value) * 100 : null,
-      projectedMonth: snap.projectedMonth,
-      previousMonth: snap.previousMonth,
-      ytd: snap.ytd,
-    },
     cards,
     comparisons,
     peers: peers.map((p) => p.name),
@@ -195,15 +185,10 @@ export async function getRepDashboard(viewer: Viewer, repId: string, sp: SearchP
       dailyCalls: calls.daily,
       callsCoverageNote: calls.coverage.note,
       weeklyTalk: weekly,
-      monthlySales: snap.history.map((h) => ({ label: h.label, value: h.dollars, deals: h.deals })),
-      monthlyTarget: monthTarget?.value ?? null,
       conversionTrend,
       followTrend,
       engageTrend,
     },
-    sold: sold.map((d) => ({ ...d, url: d.opportunityId ? salesforceRecordUrl("Opportunity", d.opportunityId) : null })),
-    quotesNeedingAttention: actions.filter((a) => a.recordType === "Opportunity").slice(0, 15),
-    leadsAwaiting: actions.filter((a) => a.reasons.some((r) => r.code === "lead_not_contacted" || r.code === "lead_overdue")).slice(0, 15),
     summary: { strengths, concerns },
   };
 }
@@ -247,7 +232,7 @@ export interface DecoratedAction extends ActionItem {
   url: string | null;
 }
 
-function decorateActions(items: ActionItem[], w: World): DecoratedAction[] {
+export function decorateActions(items: ActionItem[], w: World): DecoratedAction[] {
   // Same "data verified" switches as the scorecard.
   return applyVerification(items, w.rules.scorecard.scoredMetrics).map((i) => ({
     ...i,
@@ -268,16 +253,19 @@ export async function getActionCenter(viewer: Viewer, sp: SearchParams) {
   const priority = one("priority") as Priority | null;
   const reason = one("reason") as ActionReasonCode | null;
 
-  const showUnverified = one("show") === "unverified";
+  const when = (one("when") && one("when")! in TIMING_LABELS ? one("when") : null) as Timing | null;
+  // Items resting on unverified data are for management to check; reps never see them.
+  const showUnverified = one("show") === "unverified" && isManager(viewer);
   const all = decorateActions(buildActionItems(w.ctx, { repIds, productLine: filters.productLine }), w);
   const verified = all.filter((i) => i.verified);
-  const unverified = all.filter((i) => !i.verified);
+  const unverified = isManager(viewer) ? all.filter((i) => !i.verified) : [];
   let items = showUnverified ? unverified : verified;
   const counts = {
     total: verified.length,
     high: verified.filter((i) => i.priority === "high").length,
     medium: verified.filter((i) => i.priority === "medium").length,
     low: verified.filter((i) => i.priority === "low").length,
+    byTiming: Object.fromEntries((Object.keys(TIMING_LABELS) as Timing[]).map((t) => [t, verified.filter((i) => i.timing === t).length])) as Record<Timing, number>,
     unverified: unverified.length,
     byReason: Object.fromEntries(
       (Object.keys(ACTION_REASON_LABELS) as ActionReasonCode[]).map((c) => [c, items.filter((i) => i.reasons.some((r) => r.code === c)).length]),
@@ -285,6 +273,7 @@ export async function getActionCenter(viewer: Viewer, sp: SearchParams) {
   };
   if (priority && !showUnverified) items = items.filter((i) => i.priority === priority);
   if (reason) items = items.filter((i) => i.reasons.some((r) => r.code === reason));
+  if (when && !showUnverified) items = items.filter((i) => i.timing === when);
 
   return {
     frame: frame(w, viewer, filters),
@@ -293,6 +282,7 @@ export async function getActionCenter(viewer: Viewer, sp: SearchParams) {
     counts,
     priority,
     reason,
+    when,
     showUnverified,
     /** Categories whose data is verified, for explaining what counts. */
     verifiedCategories: w.rules.scorecard.scoredMetrics.filter(isScoreMetricKey),

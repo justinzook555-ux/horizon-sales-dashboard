@@ -26,6 +26,7 @@ export default async function RepsPage({ searchParams }: { searchParams: Promise
   }
   const d = await getTeamScorecard(viewer, await searchParams);
   const q = frameQuery(d.frame, {}, false);
+  const scored = d.summary.state === "scored";
   const rows = [...d.rows].sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1) || a.name.localeCompare(b.name));
 
   return (
@@ -37,7 +38,17 @@ export default async function RepsPage({ searchParams }: { searchParams: Promise
       >
         <Filters frame={d.frame} />
       </PageHeader>
-      <p className="mb-3 text-[13px] text-ink-2">{HOW_WE_SCORE} Each card shows the rep&apos;s score and their three biggest gaps to target.</p>
+      {d.summary.state === "scored" ? (
+        <p className="mb-3 text-[13px] text-ink-2">{HOW_WE_SCORE} Each card shows the rep&apos;s score and their three biggest gaps to target.</p>
+      ) : (
+        <div className="mb-3 rounded-lg border border-line bg-surface px-4 py-3 text-[13px] leading-snug">
+          <span className="font-semibold text-none-ink">{d.summary.headline}. </span>
+          <span className="text-ink">{d.summary.reason}</span>
+          <span className="mt-1 block text-[12px] text-ink-3">
+            {d.summary.coverage} {d.summary.nextStep}
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {rows.map((r) => (
@@ -47,6 +58,7 @@ export default async function RepsPage({ searchParams }: { searchParams: Promise
                 <div className="truncate text-[15px] font-semibold text-ink group-hover:underline">{r.name}</div>
                 <div className="text-[12px] text-ink-3">{r.productLines.join(" · ")}</div>
               </div>
+              {scored && (
               <div className="shrink-0 text-right">
                 {r.eligible ? (
                   <>
@@ -60,7 +72,10 @@ export default async function RepsPage({ searchParams }: { searchParams: Promise
                   <span className="text-[13px] text-ink-3">Not scored</span>
                 )}
               </div>
+              )}
             </div>
+            {scored && (
+            <>
             <div className="mt-2 flex gap-1" aria-label="Result in each category">
               {SCORE_METRICS.map((k) => (
                 <ScoreMark key={k} color={r.cells[k].color} label={`${SCORE_METRIC_DEFS[k].label}: ${r.cells[k].note ?? (r.cells[k].point === 1 ? "met" : "missed")}`} />
@@ -85,6 +100,9 @@ export default async function RepsPage({ searchParams }: { searchParams: Promise
                 </p>
               )}
             </div>
+            </>
+            )}
+            {!scored && <div className="mt-3 text-[12px] font-medium text-brand-ink group-hover:underline">Open figures and work list →</div>}
           </Link>
         ))}
       </div>

@@ -21,6 +21,8 @@ import { getMetricScores } from "@/lib/services/scorecard";
 export const maxDuration = 300;
 
 /** Older links (before the scorecard) open the matching scorecard category. */
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
 const LEGACY: Partial<Record<KpiKey, ScoreMetricKey>> = { speed_to_contact: "first_contact", calls: "outbound_calls" };
 
 /**
@@ -102,7 +104,12 @@ export default async function MetricPage({ params, searchParams }: { params: Pro
             repHref={d.canCompare ? (id) => `/reps/${id}${qNoRep}` : null}
             recordsHref={(id) => `${here({ rep: id })}#records`}
           />
-          {scores.cohortLabel && <p className="mt-1.5 text-[11px] text-ink-3">Judged on {scores.cohortLabel.charAt(0).toLowerCase() + scores.cohortLabel.slice(1)}: quotes from the selected dates are too recent to judge.</p>}
+          {(scores.judgedLabel ?? scores.cohortLabel) && (
+            <p className="mt-1.5 text-[11px] text-ink-3">
+              Judged on {lowerFirst((scores.judgedLabel ?? scores.cohortLabel)!)}
+              {scores.cohortLabel ? ": quotes from the selected dates are too recent to judge." : " (only quotes whose window has closed are counted)."}
+            </p>
+          )}
         </section>
       ) : (
         <div className="space-y-2">

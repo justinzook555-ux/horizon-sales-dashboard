@@ -23,8 +23,9 @@ the sales team, Salesforce and the business far better than the code.
 
 ## What this is
 
-An internal, read-only web app that measures seven sales KPIs per rep and
-for the team, from Salesforce (with RingCentral call logs) and QuickBooks.
+An internal, read-only web app that scores each rep on eight categories (1
+point per target met, once management has verified the data) and reports seven
+supporting KPIs, from Salesforce (with RingCentral call logs) and QuickBooks.
 Next.js + TypeScript, Supabase (database), hosted on Vercel's
 free (Hobby) plan. See `README.md` for the layout of the code and `docs/`
 for setup, deployment, metric definitions and data validation.

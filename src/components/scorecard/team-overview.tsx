@@ -1,12 +1,12 @@
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import Link from "next/link";
-import { scorePercent } from "@/lib/scorecard-format";
+import { ONE_POINT_RULE, type ScoreSummary } from "@/lib/score-summary";
 import type { CategoryView, TeamScoreView } from "@/lib/services/scorecard";
 import { cn } from "@/lib/utils";
 import { SCORE_STYLE, ScorePill } from "./score-style";
 
 /** The one sentence that explains the whole scorecard. Shown wherever a score is. */
-export const HOW_WE_SCORE = "Each sales rep earns 1 point for every category where they meet their target.";
+export const HOW_WE_SCORE = ONE_POINT_RULE;
 
 /** "+6 pct. pts" / "−3 pct. pts" against the previous period, with an arrow. */
 export function ChangeBadge({ now, before, unit = "pct. pts", className }: { now: number | null; before: number | null; unit?: string; className?: string }) {
@@ -24,7 +24,7 @@ export function ChangeBadge({ now, before, unit = "pct. pts", className }: { now
 }
 
 /** Progress to the goal: filled to the score, with a tick at the goal. */
-function GoalBar({ percent, goal, color }: { percent: number; goal: number; color: keyof typeof SCORE_STYLE }) {
+export function GoalBar({ percent, goal, color }: { percent: number; goal: number; color: keyof typeof SCORE_STYLE }) {
   return (
     <div className="relative mt-3 h-2.5 w-full rounded-full bg-[#eceef2]" aria-hidden>
       <div className={cn("h-full rounded-full", SCORE_STYLE[color].bar)} style={{ width: `${Math.max(1, Math.min(100, percent))}%` }} />
@@ -33,90 +33,88 @@ function GoalBar({ percent, goal, color }: { percent: number; goal: number; colo
   );
 }
 
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-}
-
-/** What the possible points are and what is left out, in a line or two. */
-function Coverage({ team }: { team: TeamScoreView }) {
-  const lines: string[] = [];
-  if (team.leftOut.length) {
-    const groups = new Map<string, string[]>();
-    for (const c of team.leftOut) groups.set(c.note, [...(groups.get(c.note) ?? []), c.label]);
-    const entries = [...groups.entries()];
-    lines.push(
-      entries.length === 1 && team.leftOut.length === team.categoriesTotal
-        ? `Not counted: all ${team.categoriesTotal} categories (${entries[0][0].toLowerCase()}).`
-        : `Not counted: ${entries.map(([note, labels]) => `${labels.join(", ")} (${note.toLowerCase()})`).join("; ")}.`,
-    );
-  }
-  if (team.partialPointsLeftOut > 0) lines.push(`${plural(team.partialPointsLeftOut, "point")} left out where a rep has no approved target or too few records.`);
-  return (
-    <div className="space-y-0.5 text-[12px] leading-snug text-ink-3">
-      <p>
-        Possible: {team.reps} reps × {team.categoriesTotal} categories = {team.possible} points
-        {team.eligible < team.possible && team.eligible > 0 && <> · {team.eligible} counted</>}
-      </p>
-      {lines.map((l) => (
-        <p key={l}>{l}</p>
-      ))}
-    </div>
-  );
-}
-
-export function TeamScoreHero({ team, settingsHref }: { team: TeamScoreView; settingsHref: string | null }) {
-  const scored = team.eligible > 0;
+/** The team's score in three seconds, or one setup message when nothing is counted yet (lib/score-summary.ts). */
+export function TeamScoreHero({
+  team,
+  summary,
+  setupLinks,
+  gapHref,
+}: {
+  team: TeamScoreView;
+  summary: ScoreSummary;
+  /** Managers: where to check data and approve targets. */
+  setupLinks: { data: string; scorecard: string } | null;
+  gapHref: (key: string) => string;
+}) {
+  if (summary.state === "setup") return <ScoreSetup title="Horizon Structures · Team score" summary={summary} setupLinks={setupLinks} />;
   const s = SCORE_STYLE[team.color];
   return (
     <div className="flex h-full flex-col rounded-lg border border-line bg-surface p-5">
       <div className="text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">Horizon Structures · Team score</div>
-      {scored ? (
-        <>
-          <div className="mt-2 flex flex-wrap items-end gap-x-4 gap-y-2">
-            <span className={cn("text-[64px] leading-[0.9] font-semibold tracking-tight tabular", s.ink)}>{scorePercent(team.percent)}</span>
-            <div className="mb-1 flex flex-col items-start gap-1">
-              <ScorePill color={team.color}>{team.band}</ScorePill>
-              <ChangeBadge now={team.percent} before={team.previousPercent} />
-            </div>
-          </div>
-          <p className="mt-3 text-[15px] text-ink">
-            <strong className="tabular">{team.points}</strong> of <strong className="tabular">{team.eligible}</strong> points earned
-          </p>
-          <GoalBar percent={team.percent ?? 0} goal={team.target} color={team.color} />
-          <p className="mt-2 text-[13px] text-ink-2">
-            Team goal: <strong className="text-ink">{team.target}%</strong>
-            {" · "}
-            {team.needed > 0 ? (
-              <span>
-                <strong className="text-bad-ink tabular">{team.needed}</strong> more {team.needed === 1 ? "point" : "points"} needed
-              </span>
-            ) : (
-              <span className="font-medium text-good-ink">Goal reached</span>
-            )}
-          </p>
-        </>
-      ) : (
-        <>
-          <div className="mt-2 text-[36px] leading-none font-semibold text-none-ink">Not scored yet</div>
-          <p className="mt-3 text-[13px] leading-snug text-ink-2">
-            {team.verifiedCount === 0
-              ? "No category has been verified yet, so no points are counted. Nobody is marked down while the data is being checked."
-              : "No rep has an approved target and enough records in a verified category for this period."}
-          </p>
-          {settingsHref && (
-            <Link href={settingsHref} className="mt-2 text-[13px] font-medium text-brand-ink hover:underline">
-              Check the data and set targets →
-            </Link>
-          )}
-        </>
+      <div className="mt-2 flex flex-wrap items-end gap-x-4 gap-y-2">
+        <span className={cn("text-[64px] leading-[0.9] font-semibold tracking-tight tabular", s.ink)}>{summary.percentText}</span>
+        <div className="mb-1 flex flex-col items-start gap-1">
+          <ScorePill color={team.color}>{team.band}</ScorePill>
+          <ChangeBadge now={team.percent} before={team.previousPercent} />
+        </div>
+      </div>
+      <p className="mt-3 text-[15px] font-medium text-ink tabular">{summary.pointsText}</p>
+      <GoalBar percent={summary.percent} goal={team.target} color={team.color} />
+      <p className="mt-2 text-[13px] text-ink-2 tabular">
+        {summary.goalText}
+        {" · "}
+        <span className={cn("font-semibold", summary.needed > 0 ? "text-bad-ink" : "text-good-ink")}>{summary.neededText}</span>
+      </p>
+      {summary.biggestGap && (
+        <Link href={gapHref(summary.biggestGap.key)} className="group mt-3 block rounded-md border border-bad/30 bg-bad-wash/50 px-3 py-2 text-[13px] leading-snug">
+          <span className="font-semibold text-ink">Biggest gap: </span>
+          <span className="font-semibold text-bad-ink group-hover:underline">{summary.biggestGap.label}</span>
+          <span className="block text-ink-2">{summary.biggestGap.text} →</span>
+        </Link>
       )}
-      <div className="mt-4 rounded-md bg-brand-wash/60 px-3 py-2 text-[13px] leading-snug text-ink">
+      <div className="mt-3 rounded-md bg-brand-wash/60 px-3 py-2 text-[13px] leading-snug text-ink">
         <span className="font-semibold">How we score: </span>
-        {HOW_WE_SCORE}
+        {summary.rule}
       </div>
-      <div className="mt-2">
-        <Coverage team={team} />
+      <div className="mt-2 space-y-0.5 text-[12px] leading-snug text-ink-3">
+        <p>{summary.coverage}</p>
+        {team.partialPointsLeftOut > 0 && (
+          <p>
+            {team.partialPointsLeftOut} {team.partialPointsLeftOut === 1 ? "point" : "points"} left out where a rep has no approved target or too few records.
+          </p>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** Nothing counted yet: one message, the coverage and the next step. Shared by the team and rep pages. */
+export function ScoreSetup({
+  title,
+  summary,
+  setupLinks,
+}: {
+  title: string;
+  summary: Extract<ScoreSummary, { state: "setup" }>;
+  setupLinks: { data: string; scorecard: string } | null;
+}) {
+  return (
+    <div className="flex h-full flex-col rounded-lg border border-line bg-surface p-5">
+      <div className="text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">{title}</div>
+      <div className="mt-2 text-[30px] leading-none font-semibold text-none-ink">{summary.headline}</div>
+      <p className="mt-3 max-w-[70ch] text-[14px] leading-snug text-ink">{summary.reason}</p>
+      <p className="mt-2 text-[12px] text-ink-3 tabular">{summary.coverage}</p>
+      <p className="mt-3 max-w-[70ch] text-[13px] leading-snug text-ink-2">{summary.nextStep}</p>
+      {setupLinks && (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-medium">
+          <Link href={setupLinks.data} className="text-brand-ink hover:underline">
+            Open Data checks →
+          </Link>
+          <Link href={setupLinks.scorecard} className="text-brand-ink hover:underline">
+            Scorecard &amp; targets →
+          </Link>
+        </div>
+      )}
     </div>
   );
 }

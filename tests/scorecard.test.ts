@@ -257,24 +257,24 @@ describe("Action Center verification", () => {
   });
 
   it("ranks verified items first, by the priority of their verified reasons only", () => {
-    const base = { recordType: "Opportunity" as const, customerName: "X", repId: REP_A, productLine: null, quoteValue: null, daysSinceLastActivity: 3, flaggedAt: new Date(), verified: true };
+    const base = { recordType: "Opportunity" as const, customerName: "X", repId: REP_A, productLine: null, quoteValue: null, daysSinceLastActivity: 3, flaggedAt: new Date(), verified: true, timing: "overdue" as const, due: null };
     const items = [
-      { ...base, id: "1", recordId: "1", priority: "high" as const, reasons: [{ code: "high_value_stale" as const, label: "stale", priority: "high" as const, verified: true }] },
+      { ...base, id: "1", recordId: "1", priority: "high" as const, reasons: [{ code: "high_value_stale" as const, label: "stale", priority: "high" as const, verified: true, due: null, timing: "overdue" as const }] },
       {
         ...base,
         id: "2",
         recordId: "2",
         priority: "high" as const,
         reasons: [
-          { code: "no_engagement" as const, label: "no engagement", priority: "medium" as const, verified: true },
-          { code: "follow_up_missed" as const, label: "missed", priority: "high" as const, verified: true },
+          { code: "no_engagement" as const, label: "no engagement", priority: "medium" as const, verified: true, due: null, timing: "expired" as const },
+          { code: "follow_up_missed" as const, label: "missed", priority: "high" as const, verified: true, due: null, timing: "expired" as const },
         ],
       },
     ];
     const out = applyVerification(items, ["engagement"]);
-    expect(out.map((i) => [i.id, i.verified, i.priority])).toEqual([
-      ["2", true, "medium"],
-      ["1", false, "high"],
+    expect(out.map((i) => [i.id, i.verified, i.priority, i.timing])).toEqual([
+      ["2", true, "medium", "expired"],
+      ["1", false, "high", "overdue"],
     ]);
   });
 });

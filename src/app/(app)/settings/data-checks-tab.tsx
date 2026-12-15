@@ -25,27 +25,32 @@ const PRESETS = [
 type Preset = (typeof PRESETS)[number]["key"];
 
 function Funnel({ title, note, steps }: { title: string; note?: string; steps: FunnelStep[] }) {
-  const top = Math.max(1, steps[0]?.count ?? 1);
+  // Every step counts records from the first line, so shares are of that line.
+  const base = steps[0]?.count ?? 0;
+  const share = (n: number) => (base > 0 ? (n / base) * 100 : null);
   return (
     <Card>
       <CardContent className="pt-4">
         <h3 className="text-[14px] font-semibold">{title}</h3>
-        {note && <p className="text-[12px] text-ink-3">{note}</p>}
+        {note && <p className="mt-0.5 text-[12px] text-ink-3">{note}</p>}
         <ol className="mt-3 space-y-2">
-          {steps.map((s) => (
-            <li key={s.label}>
-              <div className="flex justify-between gap-2 text-[12px]">
-                <span className="text-ink-2">{s.label}</span>
-                <span className="font-medium tabular">
-                  {s.count.toLocaleString("en-US")}
-                  <span className="ml-1 font-normal text-ink-3">({((s.count / top) * 100).toFixed(0)}%)</span>
-                </span>
-              </div>
-              <div className="mt-0.5 h-2 overflow-hidden rounded-full bg-[#eceef2]" aria-hidden>
-                <div className="h-full rounded-full bg-series-1" style={{ width: `${Math.max(1, (s.count / top) * 100)}%` }} />
-              </div>
-            </li>
-          ))}
+          {steps.map((s) => {
+            const p = share(s.count);
+            return (
+              <li key={s.label}>
+                <div className="flex justify-between gap-2 text-[12px]">
+                  <span className="text-ink-2">{s.label}</span>
+                  <span className="font-medium tabular">
+                    {s.count.toLocaleString("en-US")}
+                    <span className="ml-1 font-normal text-ink-3">({p === null ? "—" : `${p.toFixed(1)}%`})</span>
+                  </span>
+                </div>
+                <div className="mt-0.5 h-2 overflow-hidden rounded-full bg-[#eceef2]" aria-hidden>
+                  <div className="h-full rounded-full bg-series-1" style={{ width: p === null ? "0%" : `${Math.max(1, p)}%` }} />
+                </div>
+              </li>
+            );
+          })}
         </ol>
       </CardContent>
     </Card>
@@ -116,7 +121,10 @@ export async function DataChecksTab({ viewer, preset }: { viewer: Viewer; preset
         </div>
       </Section>
 
-      <Section title="Where the numbers drop off" description="Each step counts the records that got that far. A big drop shows where activity is missing or not linked.">
+      <Section
+        title="Where the numbers drop off"
+        description="Every line in a box counts from the same records as its first line, so each percentage is a share of that first line. A big drop shows where activity is missing or not linked."
+      >
         <div className="grid gap-3 lg:grid-cols-3">
           <Funnel title="New leads → first contact" steps={d.leadFunnel} />
           <Funnel title="Quotes → follow-up" note={d.followUpCohort} steps={d.followUpFunnel} />

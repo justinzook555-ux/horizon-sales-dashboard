@@ -1,13 +1,13 @@
 import type { Activity } from "@/lib/domain/types";
 import { businessDaysInKeys, dateKeyInTz } from "@/lib/time/calendar";
-import type { DateRange } from "@/lib/time/ranges";
-import { isFirstContactActivity, isFollowUpActivity, engagementType } from "./classify";
+import { formatKeySpan, type DateRange } from "@/lib/time/ranges";
+import { isFirstContactActivity, engagementType } from "./classify";
 import { computeCalls } from "./calls";
-import { cohortRange } from "./cohort";
+import { cohortRange, type CohortRange } from "./cohort";
 import { inRange, type Scope } from "./common";
 import type { MetricContext } from "./context";
 import { computeEngagement } from "./engagement";
-import { computeFollowUp } from "./follow-up";
+import { computeFollowUp, followUpEvents } from "./follow-up";
 import { computeSpeedToContact } from "./speed-to-contact";
 
 /**
@@ -62,6 +62,33 @@ function kindOf(a: Activity): keyof typeof KIND_LABEL {
   return a.kind in KIND_LABEL ? (a.kind as keyof typeof KIND_LABEL) : "other";
 }
 
+/**
+ * Which quotes a funnel judged, by the dates their first quote was sent, and
+ * what was left out, e.g. "Judged: 231 quotes first sent Nov 16 – Nov 28.
+ * 239 newer quotes are still open and not counted."
+ */
+function cohortNote(
+  judged: { firstQuoteAt: Date }[],
+  open: number,
+  nothingDue: number,
+  cohort: CohortRange,
+  tz: string,
+  revisionsCount: boolean,
+): string {
+  const parts: string[] = [];
+  if (judged.length) {
+    const keys = judged.map((r) => dateKeyInTz(r.firstQuoteAt, tz)).sort();
+    parts.push(`Judged: ${int(judged.length)} ${judged.length === 1 ? "quote" : "quotes"} first sent ${formatKeySpan(keys[0], keys[keys.length - 1])}.`);
+  } else {
+    parts.push(`No quotes judged${cohort.lagged ? ` (looked at quotes sent ${formatKeySpan(cohort.range.startKey, cohort.range.endKey)})` : ""}.`);
+  }
+  if (cohort.lagged && judged.length) parts.push("The selected period is too recent to judge, so earlier quotes are used.");
+  if (open) parts.push(`${int(open)} newer ${open === 1 ? "quote is" : "quotes are"} still open and not counted.`);
+  if (nothingDue) parts.push(`${int(nothingDue)} closed before any follow-up was due.`);
+  parts.push(`Each opportunity counts once, from its first quote${revisionsCount ? "; a revised quote counts as follow-up" : ""}.`);
+  return parts.join(" ");
+}
+
 const isLinked = (a: Activity) => !!(a.leadId || a.opportunityId || a.contactId || a.accountId);
 
 export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChecks {
@@ -113,28 +140,38 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
   const outboundPerDay = calls.coverage.unavailable ? null : calls.outbound / Math.max(1, calls.businessDays);
 
   // ---- Quote funnels ------------------------------------------------------
-  const fuRange = cohortRange(ctx, range, "follow_up").range;
-  const fu = computeFollowUp(ctx, scope, fuRange);
-  let fuWithOutreach = 0;
-  for (const row of fu.rows) {
-    const opp = ctx.oppById.get(row.opportunityId);
-    if (!opp) continue;
-    const keys = [`opp:${opp.id}`, opp.leadId ? `lead:${opp.leadId}` : null, opp.contactId ? `contact:${opp.contactId}` : null, opp.accountId ? `account:${opp.accountId}` : null].filter(
-      (k): k is string => k !== null,
-    );
-    if (ctx.activitiesFor(keys).some((a) => a.occurredAt.getTime() > row.firstQuoteAt.getTime() && isFollowUpActivity(a, ctx.rules))) fuWithOutreach++;
+  // Every step of a funnel counts the SAME quotes: those whose windows have
+  // all closed ("judged"), one per opportunity, dated by when its first quote
+  // was sent. Newer quotes are reported separately and never counted in a
+  // step, so no step can be more than the quotes judged.
+  const quotedById = new Map(ctx.quotedOpps.map((q) => [q.opp.id, q]));
+  const fuCohort = cohortRange(ctx, range, "follow_up");
+  const fu = computeFollowUp(ctx, scope, fuCohort.range);
+  const fuJudged = fu.rows.filter((r) => r.allComplete !== null);
+  const fuOpen = fu.rows.filter((r) => r.milestones.some((m) => !m.final)).length;
+  const fuNothingDue = fu.rows.length - fuJudged.length - fuOpen;
+  let fuAnyFollowUp = 0;
+  let fuNoActivity = 0;
+  for (const row of fuJudged) {
+    const q = quotedById.get(row.opportunityId);
+    if (!q) continue;
+    const t0 = q.firstQuoteAt.getTime();
+    const after = (t: number) => t > t0 && t <= asOfMs;
+    if (followUpEvents(ctx, q).some((e) => after(e.occurredAt.getTime()))) fuAnyFollowUp++;
+    if (!ctx.activitiesFor(q.relationKeys).some((a) => after(a.occurredAt.getTime()))) fuNoActivity++;
   }
-  const engRange = cohortRange(ctx, range, "engagement").range;
-  const eng = computeEngagement(ctx, scope, engRange);
+  const fuMetMilestone = (i: number) => fuJudged.filter((r) => r.milestones[i]?.status === "completed").length;
+
+  const engCohort = cohortRange(ctx, range, "engagement");
+  const eng = computeEngagement(ctx, scope, engCohort.range);
+  const engJudged = eng.rows.filter((r) => r.windowClosed);
   let engAnyCall = 0;
   let engAnyTwoWay = 0;
-  for (const row of eng.rows) {
-    const opp = ctx.oppById.get(row.opportunityId);
-    if (!opp) continue;
-    const keys = [`opp:${opp.id}`, opp.leadId ? `lead:${opp.leadId}` : null, opp.contactId ? `contact:${opp.contactId}` : null, opp.accountId ? `account:${opp.accountId}` : null].filter(
-      (k): k is string => k !== null,
-    );
-    const after = ctx.activitiesFor(keys).filter((a) => a.occurredAt.getTime() > row.firstQuoteAt.getTime());
+  for (const row of engJudged) {
+    const q = quotedById.get(row.opportunityId);
+    if (!q) continue;
+    const t0 = q.firstQuoteAt.getTime();
+    const after = ctx.activitiesFor(q.relationKeys).filter((a) => a.occurredAt.getTime() > t0 && a.occurredAt.getTime() <= asOfMs);
     if (after.some((a) => a.kind === "call")) engAnyCall++;
     if (after.some((a) => engagementType(a, ctx.rules) !== null)) engAnyTwoWay++;
   }
@@ -151,7 +188,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
         : `${int(emails)} emails imported (${int(byKind.get("email_outbound")!.total)} sent by reps, ${int(byKind.get("email_inbound")!.total)} from customers).`,
     advice:
       emails === 0
-        ? "Leads and quotes handled by email look uncontacted, which pushes first contact, follow-up and engagement down. Set up the Emails section under Connections & data, or keep those metrics switched off until it is."
+        ? "Leads and quotes handled by email show no recorded contact, which pushes first contact, follow-up and engagement down. Set up the Emails section under Connections & data, or keep those metrics switched off until it is."
         : null,
     figures: [{ label: "Emails", value: int(emails) }],
   });
@@ -185,7 +222,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
         : `${pct(withAnyActivity, leadRows.length)} of ${int(leadRows.length)} new leads have any activity linked to them at all; ${pct(withContactActivity, leadRows.length)} have a rep call or email after they arrived.`,
     advice:
       leadRows.length > 0 && withAnyActivity / leadRows.length < 0.8
-        ? "Leads with nothing linked can only show as \"not contacted\". Either they were genuinely not contacted, or the contact happened by email (not imported) or was logged against another record."
+        ? "Leads with nothing linked can only show as \"no recorded contact\". Either nobody has contacted them yet, or the contact happened by email or phone that wasn't logged, or was logged against another record."
         : null,
     figures: [
       { label: "New leads", value: int(leadRows.length) },
@@ -219,7 +256,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     level: "info",
     finding: ctx.rules.customerActivityByAnyUser
       ? `Activity by any user counts toward a lead's owner. ${int(contactByOtherUser)} leads were contacted only by someone other than their owner.`
-      : `Only the owner's own activity counts. ${int(contactByOtherUser)} leads were contacted only by someone else, so they show as not contacted.`,
+      : `Only the owner's own activity counts. ${int(contactByOtherUser)} leads were contacted only by someone else, so they show as having no recorded contact.`,
     advice: null,
     figures: [{ label: "Records owned by people outside the roster (left out)", value: int(ctx.dataQuality.recordsOwnedByNonRoster) }],
   });
@@ -231,7 +268,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     finding: `${int(onlyBeforeCreation)} new leads only have activity dated before the lead was created; ${int(future)} activities are dated in the future.`,
     advice:
       onlyBeforeCreation / Math.max(1, leadRows.length) > 0.1
-        ? "Activity before a lead exists usually means a returning customer or a lead created after the first call. Such leads show as not contacted."
+        ? "Activity before a lead exists usually means a returning customer or a lead created after the first call. Such leads show as having no recorded contact."
         : null,
     figures: [],
   });
@@ -246,6 +283,25 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
         ? "Calls with an unmapped result can't count as connected, which lowers engagement, talk before quote and talk time. Map the remaining call results under Connections & data."
         : null,
     figures: [],
+  });
+
+  checks.push({
+    key: "quote_follow_up",
+    title: "Quotes with nothing logged after them",
+    level: fuJudged.length === 0 ? "info" : fuNoActivity / fuJudged.length > 0.5 ? "problem" : fuNoActivity / fuJudged.length > 0.25 ? "warning" : "ok",
+    finding:
+      fuJudged.length === 0
+        ? "No quotes have had all their follow-up windows close in this period yet."
+        : `${int(fuNoActivity)} of ${int(fuJudged.length)} judged quotes (${pct(fuNoActivity, fuJudged.length)}) have no call, email or task logged after the quote, by anyone, on the opportunity, its contact, account or original lead. ${int(fuJudged.length - fuAnyFollowUp - fuNoActivity)} more have activity that doesn't count as follow-up under the rules (for example, an automated email, someone else's activity, or an email where a phone call is required).`,
+    advice:
+      fuJudged.length > 0 && fuNoActivity / fuJudged.length > 0.25
+        ? "Spot-check a few of these opportunities in Salesforce: if the rep did call or email, the activity is missing or logged against a different record, and follow-up compliance is understated."
+        : null,
+    figures: [
+      { label: "Judged quotes", value: int(fuJudged.length) },
+      { label: "Nothing logged after the quote", value: int(fuNoActivity) },
+      { label: "Follow-up that counts", value: int(fuAnyFollowUp) },
+    ],
   });
 
   checks.push({
@@ -264,17 +320,16 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     { label: "Rep call or email after arrival", count: withContactActivity },
     { label: "Contacted the same business day", count: speed.sameDay },
   ];
-  const fuMet = fu.allMilestones.num;
   const followUpFunnel: FunnelStep[] = [
-    { label: "Quotes judged", count: fu.allMilestones.den },
-    { label: "Any rep outreach after the quote", count: fuWithOutreach },
-    ...fu.milestones.map((m) => ({ label: `Met "${m.label.toLowerCase()}"`, count: m.rate.num })),
-    { label: "Met every milestone", count: fuMet },
+    { label: "Quotes judged (every follow-up window closed)", count: fuJudged.length },
+    { label: "Any follow-up that counts, after the quote", count: fuAnyFollowUp },
+    ...fu.milestones.map((m, i) => ({ label: `Met "${m.label.toLowerCase()}"`, count: fuMetMilestone(i) })),
+    { label: "Met every milestone", count: fu.allMilestones.num },
   ];
   const engagementFunnel: FunnelStep[] = [
-    { label: "Quotes judged", count: eng.rate.den },
-    { label: "Any call after the quote", count: engAnyCall },
-    { label: "Two-way contact of any length", count: engAnyTwoWay },
+    { label: `Quotes judged (${ctx.rules.engagementWindowDays}-day window closed)`, count: engJudged.length },
+    { label: "Any call after the quote (by anyone)", count: engAnyCall },
+    { label: "Two-way contact of any length (by anyone)", count: engAnyTwoWay },
     { label: `Engaged within ${ctx.rules.engagementWindowDays} days`, count: eng.rate.num },
   ];
 
@@ -284,8 +339,8 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     activityByKind: [...byKind.entries()].map(([k, v]) => ({ kind: KIND_LABEL[k], ...v })),
     leadFunnel,
     followUpFunnel,
-    followUpCohort: fuRange.label,
+    followUpCohort: cohortNote(fuJudged, fuOpen, fuNothingDue, fuCohort, ctx.cal.timezone, ctx.rules.followUpCountsRevisedQuotes),
     engagementFunnel,
-    engagementCohort: engRange.label,
+    engagementCohort: cohortNote(engJudged, eng.rows.length - engJudged.length, 0, engCohort, ctx.cal.timezone, false),
   };
 }

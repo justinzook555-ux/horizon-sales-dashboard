@@ -45,6 +45,7 @@ export function ScorecardTable({
   categoriesTotal,
   query,
   linkReps,
+  scored = true,
 }: {
   rows: ScoreRow[];
   targets: Record<ScoreMetricKey, string>;
@@ -55,8 +56,14 @@ export function ScorecardTable({
   categoriesTotal: number;
   query: string;
   linkReps: boolean;
+  /**
+   * False when nothing is counted for anyone yet: the table then shows the
+   * figures only, without the Score column, the gray "not counted" marks or the
+   * repeated "Not verified" notes (the page says it once instead).
+   */
+  scored?: boolean;
 }) {
-  const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "score", dir: "desc" });
+  const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: scored ? "score" : "name", dir: scored ? "desc" : "asc" });
 
   const sorted = useMemo(() => {
     const out = [...rows];
@@ -102,18 +109,18 @@ export function ScorecardTable({
         <thead className="border-b border-line bg-[#fafbfc]">
           <tr>
             <Header k="name" label="Rep" className={cn(sticky1, "bg-[#fafbfc] text-left")} style={{ minWidth: NAME_W, width: NAME_W }} />
-            <Header k="score" label="Score" className={cn(sticky2, "bg-[#fafbfc] text-left")} style={{ left: NAME_W, minWidth: SCORE_W, width: SCORE_W }} />
+            {scored && <Header k="score" label="Score" className={cn(sticky2, "bg-[#fafbfc] text-left")} style={{ left: NAME_W, minWidth: SCORE_W, width: SCORE_W }} />}
             {SCORE_METRICS.map((k) => (
               <Header key={k} k={k} label={SCORE_METRIC_DEFS[k].short} className="min-w-[84px] text-right" />
             ))}
           </tr>
           <tr className="border-t border-line text-[11px] text-ink-3">
             <th className={cn(sticky1, "bg-[#fafbfc] px-2 py-1 text-left font-medium")}>Target</th>
-            <th className={cn(sticky2, "bg-[#fafbfc] px-2 py-1 text-left font-medium")} style={{ left: NAME_W }} />
+            {scored && <th className={cn(sticky2, "bg-[#fafbfc] px-2 py-1 text-left font-medium")} style={{ left: NAME_W }} />}
             {SCORE_METRICS.map((k) => (
               <th key={k} className="px-2 py-1 text-right align-top font-medium tabular whitespace-nowrap">
                 {targets[k]}
-                {columnNotes[k] && <div className="text-[10px] font-semibold text-none-ink">{columnNotes[k]}</div>}
+                {scored && columnNotes[k] && <div className="text-[10px] font-semibold text-none-ink">{columnNotes[k]}</div>}
               </th>
             ))}
           </tr>
@@ -133,6 +140,7 @@ export function ScorecardTable({
                   )}
                   <div className="truncate text-[11px] text-ink-3">{r.productLines.join(", ")}</div>
                 </td>
+                {scored && (
                 <td className={cn(sticky2, "bg-surface px-2 py-1.5 group-hover:bg-hover")} style={{ left: NAME_W }}>
                   {r.eligible ? (
                     <div title={`${r.points} of ${r.eligible} points · ${scorePercent(r.percent)} · ${r.band}${r.eligible < categoriesTotal ? ` · ${categoriesTotal - r.eligible} of ${categoriesTotal} categories not counted` : ""}`}>
@@ -148,21 +156,22 @@ export function ScorecardTable({
                     </span>
                   )}
                 </td>
+                )}
                 {SCORE_METRICS.map((k) => {
                   const c = r.cells[k];
                   const st = SCORE_STYLE[c.color];
                   // Only say why a cell is gray when it differs from the whole column's reason.
-                  const own = c.note && c.note !== columnNotes[k] ? c.note : null;
+                  const own = scored && c.note && c.note !== columnNotes[k] ? c.note : null;
                   return (
-                    <td key={k} className={cn("p-0 text-right", st.cell)}>
+                    <td key={k} className={cn("p-0 text-right", scored && st.cell)}>
                       <Link
                         href={withParams(query, `/metrics/${k}`, { rep: r.repId })}
-                        title={cellTitle(k, c)}
+                        title={scored ? cellTitle(k, c) : `${SCORE_METRIC_DEFS[k].label} · ${scoreValue(k, c.value)}`}
                         className="flex h-full flex-col items-end justify-center px-2 py-1.5 tabular hover:underline"
                       >
                         <span className="inline-flex items-center gap-1">
-                          <span className={cn(c.color === "gray" && "text-ink-3")}>{scoreValue(k, c.value, true)}</span>
-                          <ScoreMark color={c.color} label={c.help ?? undefined} />
+                          <span className={cn(scored && c.color === "gray" && "text-ink-3")}>{scoreValue(k, c.value, true)}</span>
+                          {scored && <ScoreMark color={c.color} label={c.help ?? undefined} />}
                         </span>
                         {own && <span className="text-[10px] leading-tight text-none-ink">{own}</span>}
                       </Link>
@@ -179,6 +188,7 @@ export function ScorecardTable({
               Team overall
               <div className="text-[10px] font-normal text-ink-3">All records combined</div>
             </td>
+            {scored && (
             <td className={cn(sticky2, "bg-[#fafbfc] px-2 py-2")} style={{ left: NAME_W }}>
               {team.eligible ? (
                 <span className={cn("tabular", SCORE_STYLE[team.color].ink)} title={`${team.points} of ${team.eligible} points`}>
@@ -189,6 +199,7 @@ export function ScorecardTable({
                 <span className="text-ink-3">—</span>
               )}
             </td>
+            )}
             {SCORE_METRICS.map((k) => (
               <td key={k} className="px-2 py-2 text-right font-medium text-ink-2 tabular">
                 <Link href={withParams(query, `/metrics/${k}`, {})} className="hover:underline">

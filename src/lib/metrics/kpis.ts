@@ -22,7 +22,7 @@ import {
   type TargetStatus,
 } from "./targets";
 import { computeWinRate, countQuotesSent, type WinRateResult } from "./win-rate";
-import { rangeForMetric } from "./cohort";
+import { judgedSpan, rangeForMetric } from "./cohort";
 
 export interface KpiValue {
   value: number | null;
@@ -118,6 +118,8 @@ export interface KpiCardData {
   previousLabel: string;
   /** Set when the headline describes a different period than the one selected (win-rate cohorts). */
   cohortLabel: string | null;
+  /** Quote measures only: first-sent dates of the quotes actually judged. */
+  judgedLabel: string | null;
   trend: { label: string; value: number | null }[];
   status: StatusLevel;
   statusLabel: string;
@@ -379,6 +381,7 @@ export function buildKpiCard(
     change: cur.value !== null && prev.value !== null ? cur.value - prev.value : null,
     previousLabel: prevCohort.range.label,
     cohortLabel: cohort.lagged ? cohort.range.label : null,
+    judgedLabel: judgedLabelOf(raw, ctx.rules.timezone),
     trend,
     status,
     statusLabel: statusLabel(status, reason),
@@ -386,6 +389,14 @@ export function buildKpiCard(
     references: referencesFor(raw, targets, subject, range.endKey),
     notes,
   };
+}
+
+/** The quotes a delayed measure actually judged (see judgedSpan). */
+function judgedLabelOf(raw: KpiRaw, timezone: string): string | null {
+  if (raw.key === "win_rate") return judgedSpan(raw.result.rows.filter((r) => r.mature), timezone);
+  if (raw.key === "follow_up") return judgedSpan(raw.result.rows.filter((r) => r.allComplete !== null), timezone);
+  if (raw.key === "engagement") return judgedSpan(raw.result.rows.filter((r) => r.windowClosed), timezone);
+  return null;
 }
 
 export function buildKpiCards(

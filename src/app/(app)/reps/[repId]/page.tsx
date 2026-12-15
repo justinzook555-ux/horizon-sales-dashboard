@@ -1,18 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BarTrendChart, EmptyChart, PairedBarChart, TrendChart } from "@/components/charts/charts";
-import { ActionList } from "@/components/dashboard/action-list";
-import { Opportunities, RepMetricTable, RepScoreHero } from "@/components/scorecard/rep-scorecard";
+import { GroupedActionList } from "@/components/dashboard/action-list";
+import { NextActions, RepMetricTable, RepScoreHero } from "@/components/scorecard/rep-scorecard";
 import { ScoreLegend } from "@/components/scorecard/score-style";
 import { NoAccess } from "@/components/shell/no-access";
-import { Notice, PageHeader, Section } from "@/components/shell/page-header";
+import { PageHeader, Section } from "@/components/shell/page-header";
 import { Filters, Toolbar, frameQuery } from "@/components/shell/toolbar";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
-import { ForbiddenError, canCompareReps, canExport, canViewRep } from "@/lib/auth/permissions";
+import { ForbiddenError, canCompareReps, canExport, canViewRep, isManager } from "@/lib/auth/permissions";
 import { requireViewer } from "@/lib/auth/session";
-import { NA, dateOnly, formatDelta, formatMeasure, money, num } from "@/lib/format";
+import { NA, formatDelta, formatMeasure } from "@/lib/format";
 import { getRepDashboard, type Comparison } from "@/lib/services/dashboard";
 import { getRepScorecard, type RepScorecardData } from "@/lib/services/scorecard";
 import type { SearchParams } from "@/lib/services/filters";
@@ -21,6 +21,9 @@ import { cn } from "@/lib/utils";
 
 // Reading every record can take a while on a cold start; same allowance as Settings.
 export const maxDuration = 300;
+
+/** Categories whose drill-down can list just the misses. */
+const MISS_LIST = new Set(["first_contact", "follow_up", "engagement", "talk_before_quote"]);
 
 export async function generateMetadata({ params }: { params: Promise<{ repId: string }> }): Promise<Metadata> {
   const { repId } = await params;
@@ -58,11 +61,12 @@ export default async function RepPage({ params, searchParams }: { params: Promis
     if (e instanceof ForbiddenError) return <NoAccess message={e.message} />;
     throw e;
   }
-  const { frame, header } = d;
+  const { frame } = d;
   const q = frameQuery(frame);
   const manager = canCompareReps(viewer);
-  const goalPct = header.pctOfGoal;
   const metricHref = (key: string, extra: Record<string, string> = {}) => `/metrics/${key}${frameQuery(frame, { rep: d.rep.id, ...extra })}`;
+  const workHref = (when: string) => `/action-center${frameQuery(frame, { rep: d.rep.id, when })}`;
+  const setupLinks = isManager(viewer) ? { data: "/settings?tab=data", scorecard: "/settings?tab=scorecard" } : null;
 
   return (
     <>
@@ -90,31 +94,51 @@ export default async function RepPage({ params, searchParams }: { params: Promis
         <Filters frame={frame} />
       </PageHeader>
 
-      <section aria-label="Score and biggest opportunities" className="grid gap-3 lg:grid-cols-[minmax(300px,380px)_1fr]">
-        <RepScoreHero d={sc} />
-        <Opportunities d={sc} hrefFor={metricHref} />
+      <section aria-label="Score and next actions" className="grid gap-3 lg:grid-cols-[minmax(300px,400px)_1fr]">
+        <RepScoreHero d={sc} setupLinks={setupLinks} gapHref={(k) => `${metricHref(k, MISS_LIST.has(k) ? { missed: "1" } : {})}#records`} />
+        <NextActions d={sc} canSetUp={isManager(viewer)} />
       </section>
 
       <section aria-label="Actual versus target" className="mt-5">
         <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
-          <h2 className="text-[15px] font-semibold text-ink">Actual vs target</h2>
-          <ScoreLegend />
+          <h2 className="text-[15px] font-semibold text-ink">{sc.summary.state === "scored" ? "Actual vs target" : "Figures this period"}</h2>
+          {sc.summary.state === "scored" ? <ScoreLegend /> : <span className="text-[11px] text-ink-3">Figures only: not scored until categories are verified</span>}
         </div>
         <RepMetricTable d={sc} hrefFor={metricHref} />
       </section>
 
-      <h2 className="mt-8 text-[15px] font-semibold text-ink">Action items</h2>
-      <div className="mt-2 grid gap-4 xl:grid-cols-2">
-        <Section title="Quotes needing attention" description="Open quotes with a missed follow-up, no engagement, or a high value and no recent activity.">
-          <ActionList items={d.quotesNeedingAttention} timezone={frame.timezone} showRep={false} empty="No quotes need attention right now." />
-        </Section>
-        <Section title="Leads awaiting first contact" description="New leads not yet contacted, or past the response-time target.">
-          <ActionList items={d.leadsAwaiting} timezone={frame.timezone} showRep={false} empty="Every new lead has been contacted." />
-        </Section>
-      </div>
+      <h2 className="mt-8 text-[15px] font-semibold text-ink">Work list</h2>
+      <p className="mb-3 text-[12px] text-ink-3">Open leads, calls and quotes from verified data, by when they are due. Read-only: names open the record in Salesforce.</p>
+      <GroupedActionList
+        timezone={frame.timezone}
+        empty={sc.verifiedCount === 0 ? "The work list fills in once management has verified the data behind it." : "Nothing needs attention right now."}
+        groups={[
+          { key: "overdue", title: "Overdue", note: "Past the deadline but still worth doing now.", items: sc.work.overdue, moreHref: workHref("overdue") },
+          { key: "today", title: "Due today", items: sc.work.today, moreHref: workHref("today") },
+          { key: "upcoming", title: "Open, due later", note: "Can be done now; the deadline is a later day.", items: sc.work.upcoming, moreHref: workHref("upcoming") },
+          {
+            key: "expired",
+            title: "Already missed",
+            note: "The window that counts has closed. These stay on record; contacting the customer is still worthwhile but won't change the score.",
+            items: sc.work.expired,
+            moreHref: workHref("expired"),
+          },
+        ]}
+      />
+      {sc.work.unverified.length > 0 && (
+        <details className="mt-4 rounded-lg border border-dashed border-line-strong bg-surface px-4 py-3">
+          <summary className="cursor-pointer text-[13px] font-semibold text-ink">
+            Management only: {sc.work.unverified.length} {sc.work.unverified.length === 1 ? "item rests" : "items rest"} on unverified data
+          </summary>
+          <p className="mt-1 mb-2 text-[12px] text-ink-3">
+            Not shown to the rep. The work may already have been done without reaching Salesforce (for example an email that wasn&apos;t imported or a call not linked to the record). Check before acting.
+          </p>
+          <GroupedActionList timezone={frame.timezone} groups={[{ key: "unverified", title: "Unverified", items: sc.work.unverified, moreHref: `/action-center${frameQuery(frame, { rep: d.rep.id, show: "unverified" })}` }]} />
+        </details>
+      )}
 
       <details className="mt-8 rounded-lg border border-line bg-surface px-4 py-3">
-        <summary className="cursor-pointer text-[14px] font-semibold text-ink">More detail: score by month, sales, trends and baseline comparison</summary>
+        <summary className="cursor-pointer text-[14px] font-semibold text-ink">More detail: score by month, trends and baseline comparison</summary>
       <Section className="mt-4" title="Score by month" description="Points earned as a percent of points counted, using the targets in effect each month.">
         <Card>
           <CardContent className="pt-4">
@@ -132,105 +156,6 @@ export default async function RepPage({ params, searchParams }: { params: Promis
             )}
           </CardContent>
         </Card>
-      </Section>
-
-      <h3 className="mt-6 text-[14px] font-semibold text-ink">Sales (not part of the score)</h3>
-      <div className="mt-6">
-        <Card>
-          <CardContent className="pt-4">
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <div className="text-[12px] font-medium text-ink-3">Sold this month</div>
-                <div className="text-[30px] leading-tight font-semibold tabular">{money(header.monthSales)}</div>
-                <div className="text-[12px] text-ink-2">
-                  {header.monthTarget !== null ? (
-                    <>
-                      of {money(header.monthTarget)} monthly goal ({goalPct !== null ? `${Math.round(goalPct)}%` : NA})
-                      {header.monthTargetStatus && <span className="ml-1 text-[10px] font-medium uppercase tracking-wide text-ink-3">{header.monthTargetStatus}</span>}
-                    </>
-                  ) : (
-                    "No monthly sales goal set for this rep"
-                  )}
-                </div>
-              </div>
-              <dl className="grid grid-cols-3 gap-6 text-[13px]">
-                <div>
-                  <dt className="text-[12px] text-ink-3">Projected month-end</dt>
-                  <dd className="font-medium tabular">{money(header.projectedMonth)}</dd>
-                </div>
-                <div>
-                  <dt className="text-[12px] text-ink-3">Last month</dt>
-                  <dd className="font-medium tabular">{money(header.previousMonth)}</dd>
-                </div>
-                <div>
-                  <dt className="text-[12px] text-ink-3">Year to date</dt>
-                  <dd className="font-medium tabular">{money(header.ytd)}</dd>
-                </div>
-              </dl>
-            </div>
-            {header.monthTarget !== null && goalPct !== null && (
-              <div className="mt-3">
-                <div
-                  className="h-2 overflow-hidden rounded-full bg-hover"
-                  role="progressbar"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(Math.min(goalPct, 100))}
-                  aria-label="Progress to monthly goal"
-                >
-                  <div className="h-full rounded-full bg-series-1" style={{ width: `${Math.min(goalPct, 100)}%` }} />
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      <Section className="mt-8" title="Recently sold" description={`Deals sold in ${frame.filters.range.label.toLowerCase()} (most recent first).`}>
-        <Card>
-          <Table>
-            <THead>
-              <tr>
-                <TH>Date</TH>
-                <TH>Customer</TH>
-                <TH>Product line</TH>
-                <TH className="text-right">Payments</TH>
-                <TH className="text-right">Amount</TH>
-              </tr>
-            </THead>
-            <TBody>
-              {d.sold.map((s) => (
-                <TR key={s.key}>
-                  <TD className="tabular">{dateOnly(s.date, frame.timezone)}</TD>
-                  <TD>
-                    {s.url ? (
-                      <a href={s.url} target="_blank" rel="noopener noreferrer" className="hover:text-series-1 hover:underline">
-                        {s.customerName ?? "Customer"}
-                      </a>
-                    ) : (
-                      (s.customerName ?? "—")
-                    )}
-                  </TD>
-                  <TD>{s.productLine ?? "—"}</TD>
-                  <TD className="text-right tabular">{num(s.transactionCount)}</TD>
-                  <TD className="text-right font-medium tabular">{money(s.amount)}</TD>
-                </TR>
-              ))}
-              {d.sold.length === 0 && (
-                <TR>
-                  <TD colSpan={5} className="py-6 text-center text-ink-3">
-                    No deals sold in this range.
-                  </TD>
-                </TR>
-              )}
-            </TBody>
-          </Table>
-        </Card>
-        {frame.salesSource === "salesforce_provisional" && (
-          <div className="mt-2">
-            <Notice tone="warning">Provisional: from Salesforce closed-won opportunities until QuickBooks is connected.</Notice>
-          </div>
-        )}
       </Section>
 
       <Section
@@ -328,14 +253,6 @@ export default async function RepPage({ params, searchParams }: { params: Promis
           </CardHeader>
           <CardContent>
             <BarTrendChart data={d.charts.weeklyTalk} unit="minutes" name="Talk time" ariaLabel="Talk time by week, in minutes" />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>Dollars sold by month</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <BarTrendChart data={d.charts.monthlySales} unit="currency" target={d.charts.monthlyTarget} name="Dollars sold" ariaLabel="Dollars sold by month" />
           </CardContent>
         </Card>
         <Card>

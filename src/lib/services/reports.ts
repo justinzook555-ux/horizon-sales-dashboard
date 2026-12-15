@@ -3,7 +3,7 @@ import { KPI_LABELS, KPI_ORDER, MEASURES, type KpiKey } from "@/lib/config/metri
 import { PRODUCT_LINES } from "@/lib/config/roster";
 import { ForbiddenError, canExport, canViewRep, type Viewer } from "@/lib/auth/permissions";
 import { dateTime, formatDelta, formatMeasure } from "@/lib/format";
-import { applyVerification, buildActionItems } from "@/lib/metrics/action-center";
+import { TIMING_LABELS, applyVerification, buildActionItems } from "@/lib/metrics/action-center";
 import { computeCalls } from "@/lib/metrics/calls";
 import { cohortRange, rangeForMetric } from "@/lib/metrics/cohort";
 import type { Scope } from "@/lib/metrics/common";
@@ -55,9 +55,9 @@ export interface Report {
 
 export const REPORT_CATALOG: { key: string; title: string; description: string; defaultRange: RangePreset; needsRep?: boolean }[] = [
   { key: "scorecard", title: "Scorecard", description: "Team score, the eight categories (worst first) and every rep's scorecard, with the previous period.", defaultRange: "this_month" },
-  { key: "weekly_team", title: "Weekly team report", description: "All seven KPIs against target, and every rep side by side, for a week.", defaultRange: "last_week" },
-  { key: "monthly_team", title: "Monthly team report", description: "The same summary for a month, with the previous month for comparison.", defaultRange: "last_month" },
-  { key: "individual_rep", title: "Individual rep report", description: "One rep's KPIs, comparisons and deals sold.", defaultRange: "last_month", needsRep: true },
+  { key: "weekly_team", title: "Weekly team report", description: "For a week: the team score, the eight scorecard categories and every rep's score, then seven supporting figures (not scored; dollars sold included) and every rep side by side.", defaultRange: "last_week" },
+  { key: "monthly_team", title: "Monthly team report", description: "The same contents as the weekly report, for a month, with the previous month for comparison.", defaultRange: "last_month" },
+  { key: "individual_rep", title: "Individual rep report", description: "One rep's scorecard, the seven supporting figures and deals sold.", defaultRange: "last_month", needsRep: true },
   { key: "product_line", title: "Product line report", description: "Each KPI by product line (Barns, Sheds, Kennels, Greenhouses, Coops).", defaultRange: "last_month" },
   { key: "sales_activity", title: "Sales activity report", description: "Dollars sold, deals, average deal size and call activity by rep, plus the list of deals. Not part of the scorecard.", defaultRange: "last_month" },
   { key: "follow_up_compliance", title: "Follow-up compliance report", description: "Milestone compliance by rep and the status of every quote's follow-up.", defaultRange: "last_month" },
@@ -123,7 +123,7 @@ function kpiSection(cards: KpiCardData[], title = "KPI summary"): ReportSection 
       c.change === null ? "" : describeDelta(c.change, c.unit, "change"),
       c.statusLabel,
       c.sample,
-      c.cohortLabel ?? "Selected range",
+      c.judgedLabel ?? c.cohortLabel ?? "Selected range",
     ]),
   };
 }
@@ -243,7 +243,7 @@ function categoriesSection(cur: Scorecard): ReportSection {
         c.metPercent,
         c.enabled ? "Yes" : "No",
         c.reason ? UNSCORED_LABEL[c.reason] : "",
-        c.team.cohortLabel ?? "Selected range",
+        c.team.judgedLabel ?? c.team.cohortLabel ?? "Selected range",
       ];
     }),
   };
@@ -315,7 +315,7 @@ function oneRepSection(cur: Scorecard, prev: Scorecard, repId: string): ReportSe
         scoreValue(k, p?.metrics[k].value ?? null),
         m.sample,
         m.facts.filter((f) => f.count > 0).map(factLine).join("; "),
-        m.cohortLabel ?? "Selected range",
+        m.judgedLabel ?? m.cohortLabel ?? "Selected range",
       ];
     }),
   };
@@ -579,7 +579,7 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
       return base(`Leaderboard: ${d.label}`, `leaderboard-${d.board.replace(/_/g, "-")}`, [
         {
           title: d.label,
-          note: `Team: ${d.team.text}; target ${d.team.target}.${d.cohortLabel ? ` Judged on ${d.cohortLabel.toLowerCase()}.` : ""}`,
+          note: `Team: ${d.team.text}; target ${d.team.target}.${(d.judgedLabel ?? d.cohortLabel) ? ` Judged on ${(d.judgedLabel ?? d.cohortLabel)!.toLowerCase()}.` : ""}`,
           columns: [
             { label: "Rank", unit: "count" },
             { label: "Rep", unit: "text" },
@@ -625,6 +625,8 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
           columns: [
             { label: "Data verified", unit: "text" },
             { label: "Priority", unit: "text" },
+            { label: "When", unit: "text" },
+            { label: "Deadline", unit: "text" },
             { label: "Customer", unit: "text" },
             { label: "Record type", unit: "text" },
             { label: "Rep", unit: "text" },
@@ -637,6 +639,8 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
           rows: items.map((i) => [
             i.verified ? "Yes" : "Unverified",
             i.priority,
+            TIMING_LABELS[i.timing],
+            i.due ? dateTime(i.due, w.rules.timezone) : "",
             i.customerName,
             i.recordType === "Opportunity" ? "Quote" : i.recordType,
             w.ctx.repById.get(i.repId)?.name ?? i.repId,

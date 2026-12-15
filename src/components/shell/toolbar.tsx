@@ -15,7 +15,14 @@ export function frameQuery(frame: PageFrame, extra: Record<string, string | null
 export function Toolbar({ frame, exportReport, printReport }: { frame: PageFrame; exportReport?: string | null; printReport?: string | null }) {
   return (
     <>
-      <Freshness sources={frame.sync.sources} lastSuccessfulSync={frame.sync.lastSuccessfulSync} isDemo={frame.isDemo} timezone={frame.timezone} />
+      <Freshness
+        sources={frame.sync.sources}
+        lastSuccessfulSync={frame.sync.lastSuccessfulSync}
+        isDemo={frame.isDemo}
+        timezone={frame.timezone}
+        figuresAt={frame.figuresAt}
+        figuresBehind={frame.figuresBehind}
+      />
       <RefreshButton />
       {printReport && (
         <a

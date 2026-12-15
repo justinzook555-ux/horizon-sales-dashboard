@@ -15,6 +15,9 @@ export const maxDuration = 300;
 
 export const metadata: Metadata = { title: "Team Scorecard" };
 
+/** Categories whose drill-down can list just the misses. */
+const MISS_LIST = new Set(["first_contact", "follow_up", "engagement", "talk_before_quote"]);
+
 function SectionTitle({ title, right }: { title: string; right?: React.ReactNode }) {
   return (
     <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
@@ -41,6 +44,8 @@ export default async function TeamScorecardPage({ searchParams }: { searchParams
     return `${path}${s ? `?${s}` : ""}`;
   };
   const subject = frame.filters.productLine ? `${frame.filters.productLine} reps` : "Whole sales team";
+  const scored = d.summary.state === "scored";
+  const setupLinks = isManager(viewer) ? { data: "/settings?tab=data", scorecard: "/settings?tab=scorecard" } : null;
 
   return (
     <>
@@ -56,18 +61,27 @@ export default async function TeamScorecardPage({ searchParams }: { searchParams
         <Filters frame={frame} showRep={false} />
       </PageHeader>
 
-      <section aria-label="Team score and where points are lost" className="grid gap-3 lg:grid-cols-[minmax(320px,400px)_1fr]">
-        <TeamScoreHero team={d.team} settingsHref={isManager(viewer) ? "/settings?tab=scorecard" : null} />
-        <div className="flex min-w-0 flex-col">
-          <SectionTitle title="Where we're losing points" right={<span className="text-[11px] text-ink-3">Worst first · click a category for who and why</span>} />
-          <div className="flex-1">
-            <LosingPointsList categories={d.categories} hrefFor={(k) => join(`/metrics/${k}`)} />
+      {scored ? (
+        <section aria-label="Team score and where points are lost" className="grid gap-3 lg:grid-cols-[minmax(320px,400px)_1fr]">
+          <TeamScoreHero team={d.team} summary={d.summary} setupLinks={setupLinks} gapHref={(k) => `${join(`/metrics/${k}`, MISS_LIST.has(k) ? { missed: "1" } : {})}#records`} />
+          <div className="flex min-w-0 flex-col">
+            <SectionTitle title="Where we're losing points" right={<span className="text-[11px] text-ink-3">Worst first · click a category for who and why</span>} />
+            <div className="flex-1">
+              <LosingPointsList categories={d.categories} hrefFor={(k) => join(`/metrics/${k}`)} />
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      ) : (
+        <section aria-label="Team score">
+          <TeamScoreHero team={d.team} summary={d.summary} setupLinks={setupLinks} gapHref={(k) => join(`/metrics/${k}`)} />
+        </section>
+      )}
 
       <section aria-label="Rep scorecard" className="mt-5">
-        <SectionTitle title={d.canCompare ? "Rep scorecard" : "Your scorecard"} right={<ScoreLegend />} />
+        <SectionTitle
+          title={scored ? (d.canCompare ? "Rep scorecard" : "Your scorecard") : d.canCompare ? "Rep figures" : "Your figures"}
+          right={scored ? <ScoreLegend /> : <span className="text-[11px] text-ink-3">Figures only: not scored or ranked until categories are verified</span>}
+        />
         <ScorecardTable
           rows={d.rows}
           targets={d.targets}
@@ -77,14 +91,15 @@ export default async function TeamScorecardPage({ searchParams }: { searchParams
           categoriesTotal={d.team.categoriesTotal}
           query={q}
           linkReps={d.canCompare}
+          scored={scored}
         />
-        {d.lagged.length > 0 && (
+        {d.judged.length > 0 && (
           <p className="mt-1.5 text-[11px] text-ink-3">
-            Quote categories are judged on quotes old enough to judge:{" "}
-            {d.lagged.map((l, i) => (
+            Quote categories only judge quotes whose window has closed:{" "}
+            {d.judged.map((l, i) => (
               <span key={l.key}>
                 {i > 0 && "; "}
-                {SCORE_METRIC_DEFS[l.key].short} — {l.label.replace(/^Quotes sent /, "")}
+                {SCORE_METRIC_DEFS[l.key].short} — {l.label.replace(/^Quotes sent /, "sent ")}
               </span>
             ))}
             .

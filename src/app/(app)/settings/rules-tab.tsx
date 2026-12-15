@@ -6,7 +6,7 @@ import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { canManageGoals, type Viewer } from "@/lib/auth/permissions";
 import { RULE_GROUPS, type BusinessRules } from "@/lib/config/business-rules";
 import { RULE_FIELDS, WEEKDAY_NAMES } from "@/lib/config/rule-fields";
-import { LEADERBOARDS } from "@/lib/metrics/leaderboard";
+import { LEADERBOARDS, PAGE_EXTRA_BOARDS } from "@/lib/metrics/leaderboard";
 import { settingsBase } from "@/lib/services/settings";
 import { saveRulesAction } from "./actions";
 
@@ -110,13 +110,16 @@ function Field({ k, rules }: { k: FieldKey; rules: BusinessRules }) {
         <fieldset className="space-y-1">
           <legend className="text-[12px] font-medium text-ink-2">{meta.label}</legend>
           <div className="grid gap-1 sm:grid-cols-2">
-            {LEADERBOARDS.map((l) => (
+            {LEADERBOARDS.filter((l) => PAGE_EXTRA_BOARDS.includes(l.key)).map((l) => (
               <label key={l.key} className="flex items-center gap-1.5 text-[13px]">
                 <input type="checkbox" name={name} value={l.key} defaultChecked={(value as string[]).includes(l.key)} className="size-4 accent-navy" />
                 {l.label}
               </label>
             ))}
           </div>
+          <p className="text-[11px] text-ink-3">
+            The overall score and the eight category boards are always shown (a rep sees only their own line). Dollar boards are in Reports, for management.
+          </p>
           {help}
         </fieldset>
       );

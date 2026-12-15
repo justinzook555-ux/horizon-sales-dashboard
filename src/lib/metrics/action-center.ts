@@ -1,6 +1,6 @@
 import type { ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity } from "@/lib/domain/types";
-import { businessDayDeadline } from "@/lib/time/calendar";
+import { businessDayDeadline, dateKeyInTz } from "@/lib/time/calendar";
 import { DAY_MS, type Scope } from "./common";
 import { byAllowedUser, engagementType, isFirstContactActivity } from "./classify";
 import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext } from "./context";
@@ -12,17 +12,33 @@ import { evaluateMilestones, followUpEvents } from "./follow-up";
  */
 
 export type Priority = "high" | "medium" | "low";
+
+/**
+ * When the work is due. "expired" means the window that counts has closed:
+ * the miss is on record and nothing done now changes it.
+ */
+export type Timing = "overdue" | "today" | "upcoming" | "expired";
+
+export const TIMING_LABELS: Record<Timing, string> = {
+  overdue: "Overdue",
+  today: "Due today",
+  upcoming: "Open, due later",
+  expired: "Already missed",
+};
+
 export type ActionReasonCode =
   | "lead_not_contacted"
   | "lead_overdue"
+  | "follow_up_due"
   | "follow_up_missed"
   | "no_engagement"
   | "missed_inbound_call"
   | "high_value_stale";
 
 export const ACTION_REASON_LABELS: Record<ActionReasonCode, string> = {
-  lead_not_contacted: "New lead not yet contacted",
+  lead_not_contacted: "New lead, no recorded contact yet",
   lead_overdue: "Lead past response-time target",
+  follow_up_due: "Follow-up window open",
   follow_up_missed: "Missed follow-up",
   no_engagement: "No customer engagement",
   missed_inbound_call: "Missed inbound call not returned",
@@ -38,6 +54,7 @@ export const ACTION_REASON_LABELS: Record<ActionReasonCode, string> = {
 export const REASON_DEPENDS_ON: Record<ActionReasonCode, ScoreMetricKey> = {
   lead_not_contacted: "first_contact",
   lead_overdue: "first_contact",
+  follow_up_due: "follow_up",
   follow_up_missed: "follow_up",
   no_engagement: "engagement",
   missed_inbound_call: "outbound_calls",
@@ -50,6 +67,9 @@ export interface ActionReason {
   priority: Priority;
   /** The data behind this reason has been verified. */
   verified: boolean;
+  /** Deadline for the work that still counts (null when there is no scoring deadline). */
+  due: Date | null;
+  timing: Timing;
 }
 
 export interface ActionItem {
@@ -66,10 +86,44 @@ export interface ActionItem {
   priority: Priority;
   /** At least one reason rests on verified data. */
   verified: boolean;
+  /** The most urgent timing among the reasons that set the priority. */
+  timing: Timing;
+  /** Earliest deadline among those reasons' work still possible. */
+  due: Date | null;
   flaggedAt: Date;
 }
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
+export const TIMING_RANK: Record<Timing, number> = { overdue: 0, today: 1, upcoming: 2, expired: 3 };
+
+/** Overdue / today / upcoming from a deadline (null deadline = needs doing now). */
+function timingFor(due: Date | null, flaggedAt: Date, ctx: MetricContext): Timing {
+  const now = ctx.asOf.getTime();
+  const today = dateKeyInTz(ctx.asOf, ctx.rules.timezone);
+  if (due === null) return dateKeyInTz(flaggedAt, ctx.rules.timezone) === today ? "today" : "overdue";
+  if (due.getTime() < now) return "overdue";
+  return dateKeyInTz(due, ctx.rules.timezone) === today ? "today" : "upcoming";
+}
+
+/**
+ * An item's priority: from the work still possible when there is any, so a
+ * miss that can no longer change doesn't make an open task look urgent.
+ */
+function priorityOf(reasons: Pick<ActionReason, "priority" | "timing">[]): Priority {
+  const active = reasons.filter((r) => r.timing !== "expired");
+  return (active.length ? active : reasons).reduce<Priority>((p, r) => maxPriority(p, r.priority), "low");
+}
+
+/** An item's timing and deadline from the reasons that matter (see applyVerification). */
+function summarizeTiming(reasons: Pick<ActionReason, "timing" | "due">[]): { timing: Timing; due: Date | null } {
+  let timing: Timing = "expired";
+  let due: Date | null = null;
+  for (const r of reasons) {
+    if (TIMING_RANK[r.timing] < TIMING_RANK[timing]) timing = r.timing;
+    if (r.timing !== "expired" && r.due && (!due || r.due < due)) due = r.due;
+  }
+  return { timing, due };
+}
 
 function genuine(a: Activity) {
   return !a.isAutomated && !a.isAdministrative;
@@ -103,8 +157,10 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
       (a) => a.occurredAt.getTime() >= t && a.occurredAt.getTime() <= now && isFirstContactActivity(a) && byAllowedUser(a, lead.ownerId, rules),
     );
     if (contacted) continue;
-    const overdue = now > businessDayDeadline(lead.createdAt, 0, ctx.cal).getTime();
+    const deadline = businessDayDeadline(lead.createdAt, 0, ctx.cal);
+    const overdue = now > deadline.getTime();
     const code: ActionReasonCode = overdue ? "lead_overdue" : "lead_not_contacted";
+    const timing = timingFor(deadline, lead.createdAt, ctx);
     const last = acts.filter((a) => genuine(a) && a.occurredAt.getTime() <= now).at(-1);
     items.push({
       id: `lead:${lead.id}`,
@@ -115,9 +171,11 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
       productLine: leadProductLine(ctx, lead),
       quoteValue: null,
       daysSinceLastActivity: daysSince(last?.occurredAt ?? lead.createdAt, ctx.asOf),
-      reasons: [{ code, label: ACTION_REASON_LABELS[code], priority: overdue ? "high" : "medium", verified: true }],
+      reasons: [{ code, label: ACTION_REASON_LABELS[code], priority: overdue ? "high" : "medium", verified: true, due: deadline, timing }],
       priority: overdue ? "high" : "medium",
       verified: true,
+      timing,
+      due: deadline,
       flaggedAt: lead.createdAt,
     });
   }
@@ -143,13 +201,22 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
       const mine = related.filter((a) => byAllowedUser(a, q.ownerId, rules));
       const results = evaluateMilestones(ctx, q, mine);
       const followUps = followUpEvents(ctx, q, mine);
-      // Flag the most recent missed milestone, unless follow-up has happened since.
+      // Work still possible: the milestone whose window is open now and has no follow-up yet.
+      const open = results.find((r) => r.status === "in_progress" && r.window.start.getTime() <= now);
+      if (open) {
+        const timing = timingFor(open.window.end, q.firstQuoteAt, ctx);
+        const p: Priority = timing === "today" ? (highValue ? "high" : "medium") : "low";
+        reasons.push({ code: "follow_up_due", label: `Follow-up due: ${open.window.label.toLowerCase()}`, priority: p, verified: true, due: open.window.end, timing });
+        priority = maxPriority(priority, p);
+      }
+      // On record: the most recent missed milestone, unless follow-up has happened since.
+      // Its window has closed, so nothing done now changes that miss.
       const missed = [...results].reverse().find((r) => r.status === "missed");
       if (missed) {
         const since = followUps.some((a) => a.occurredAt.getTime() > missed.window.end.getTime());
         if (!since) {
           const p: Priority = highValue ? "high" : "medium";
-          reasons.push({ code: "follow_up_missed", label: `Missed follow-up: ${missed.window.label.toLowerCase()}`, priority: p, verified: true });
+          reasons.push({ code: "follow_up_missed", label: `Missed follow-up: ${missed.window.label.toLowerCase()}`, priority: p, verified: true, due: missed.window.end, timing: "expired" });
           priority = maxPriority(priority, p);
         }
       }
@@ -160,16 +227,24 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
         );
         if (!engaged) {
           const p: Priority = highValue ? "high" : "medium";
-          reasons.push({ code: "no_engagement", label: `No customer engagement since quote (${rules.engagementWindowDays}+ days)`, priority: p, verified: true });
+          reasons.push({
+            code: "no_engagement",
+            label: `No customer engagement since quote (${rules.engagementWindowDays}+ days)`,
+            priority: p,
+            verified: true,
+            due: new Date(engEnd),
+            timing: "expired",
+          });
           priority = maxPriority(priority, p);
         }
       }
     }
     if (highValue && daysIdle !== null && daysIdle >= rules.staleActivityDays) {
-      reasons.push({ code: "high_value_stale", label: `${ACTION_REASON_LABELS.high_value_stale} (${daysIdle} days)`, priority: "high", verified: true });
+      reasons.push({ code: "high_value_stale", label: `${ACTION_REASON_LABELS.high_value_stale} (${daysIdle} days)`, priority: "high", verified: true, due: null, timing: "overdue" });
       priority = maxPriority(priority, "high");
     }
     if (reasons.length) {
+      priority = priorityOf(reasons);
       items.push({
         id: `opp:${q.opp.id}`,
         recordType: "Opportunity",
@@ -182,6 +257,7 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
         reasons,
         priority,
         verified: true,
+        ...summarizeTiming(reasons),
         flaggedAt: q.firstQuoteAt,
       });
     }
@@ -227,16 +303,21 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
           label: c.result === "voicemail" ? "Inbound voicemail not returned" : ACTION_REASON_LABELS.missed_inbound_call,
           priority: "high",
           verified: true,
+          due: null,
+          timing: timingFor(null, c.occurredAt, ctx),
         },
       ],
       priority: "high",
       verified: true,
+      timing: timingFor(null, c.occurredAt, ctx),
+      due: null,
       flaggedAt: c.occurredAt,
     });
   }
 
   return items.sort(
     (a, b) =>
+      Number(a.timing === "expired") - Number(b.timing === "expired") ||
       PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
       (b.quoteValue ?? 0) - (a.quoteValue ?? 0) ||
       (b.daysSinceLastActivity ?? 0) - (a.daysSinceLastActivity ?? 0),
@@ -255,12 +336,12 @@ export function applyVerification<T extends ActionItem>(items: T[], verifiedCate
       const reasons = i.reasons.map((r) => ({ ...r, verified: ok.has(REASON_DEPENDS_ON[r.code]) }));
       const trusted = reasons.filter((r) => r.verified);
       const pool = trusted.length ? trusted : reasons;
-      const priority = pool.reduce<Priority>((p, r) => maxPriority(p, r.priority), "low");
-      return { ...i, reasons, priority, verified: trusted.length > 0 };
+      return { ...i, reasons, priority: priorityOf(pool), verified: trusted.length > 0, ...summarizeTiming(pool) };
     })
     .sort(
       (a, b) =>
         Number(b.verified) - Number(a.verified) ||
+        Number(a.timing === "expired") - Number(b.timing === "expired") ||
         PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
         (b.quoteValue ?? 0) - (a.quoteValue ?? 0) ||
         (b.daysSinceLastActivity ?? 0) - (a.daysSinceLastActivity ?? 0),

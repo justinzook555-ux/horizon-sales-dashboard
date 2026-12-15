@@ -174,7 +174,10 @@ export const MEASURES: Record<MeasureKey, MeasureDef> = {
   },
 };
 
-/** The seven KPI categories shown as cards. */
+/**
+ * The seven supporting KPIs (metric pages and reports). They are figures, not
+ * the score: the scorecard has its own eight categories (config/scorecard.ts).
+ */
 export type KpiKey =
   | "win_rate"
   | "speed_to_contact"

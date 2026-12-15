@@ -1,5 +1,5 @@
 import type { BusinessRules } from "@/lib/config/business-rules";
-import { addDaysToKey } from "@/lib/time/calendar";
+import { addDaysToKey, dateKeyInTz } from "@/lib/time/calendar";
 import { formatKeySpan, rangeFromKeys, type DateRange } from "@/lib/time/ranges";
 import { DAY_MS } from "./common";
 import type { MetricContext } from "./context";
@@ -57,4 +57,16 @@ export function cohortRange(ctx: MetricContext, range: DateRange, metric: Cohort
 /** The range a KPI is computed on: lagged for cohort metrics, as selected otherwise. */
 export function rangeForMetric(ctx: MetricContext, range: DateRange, key: string): CohortRange {
   return isCohortMetric(key) ? cohortRange(ctx, range, key) : { range, lagged: false };
+}
+
+/** "Quotes sent Nov 14 – Nov 28, 2026" for the quotes a delayed category judged, or null when none were. */
+export function judgedSpan(rows: { firstQuoteAt: Date }[], timezone: string): string | null {
+  if (!rows.length) return null;
+  let lo = rows[0].firstQuoteAt;
+  let hi = lo;
+  for (const r of rows) {
+    if (r.firstQuoteAt < lo) lo = r.firstQuoteAt;
+    if (r.firstQuoteAt > hi) hi = r.firstQuoteAt;
+  }
+  return `Quotes sent ${formatKeySpan(dateKeyInTz(lo, timezone), dateKeyInTz(hi, timezone))}`;
 }

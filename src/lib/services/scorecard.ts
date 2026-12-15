@@ -1,6 +1,6 @@
 import "server-only";
 import { notFound } from "next/navigation";
-import { ForbiddenError, canCompareReps, canViewRep, visibleRepIds, type Viewer } from "@/lib/auth/permissions";
+import { ForbiddenError, canCompareReps, canViewRep, isManager, visibleRepIds, type Viewer } from "@/lib/auth/permissions";
 import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, scoreBand, type ScoreBand, type ScoreMetricKey } from "@/lib/config/scorecard";
 import {
   UNSCORED_HELP,
@@ -17,10 +17,14 @@ import {
   type Scorecard,
   type UnscoredReason,
 } from "@/lib/metrics/scorecard";
+import { buildActionItems, type ActionReasonCode, type Timing } from "@/lib/metrics/action-center";
+import { computeCalls } from "@/lib/metrics/calls";
+import { buildNextActions, type WeeklyGoal } from "@/lib/metrics/next-actions";
+import { summarizeScore, type ScoreSummary } from "@/lib/score-summary";
 import { percentWhole, scoreTarget, scoreValue } from "@/lib/scorecard-format";
-import { dateKeyInTz } from "@/lib/time/calendar";
-import { formatKeySpan, trendBuckets, type DateRange } from "@/lib/time/ranges";
-import type { PageFrame } from "./dashboard";
+import { addDaysToKey, closeOfBusinessDay, dateKeyInTz, isBusinessDay } from "@/lib/time/calendar";
+import { formatKeySpan, resolveRange, startOfWeekKey, trendBuckets, type DateRange } from "@/lib/time/ranges";
+import { decorateActions, type PageFrame } from "./dashboard";
 import { parseFilterState, resolveFilters, type Filters, type SearchParams } from "./filters";
 import { loadWorld, type World } from "./world";
 
@@ -134,6 +138,8 @@ function frameOf(w: World, viewer: Viewer, filters: Filters): PageFrame {
     asOf: w.asOf,
     timezone: w.rules.timezone,
     callDataFrom: w.rules.callDataAvailableFrom,
+    figuresAt: w.figuresAt?.toISOString() ?? null,
+    figuresBehind: w.figuresBehind,
   };
 }
 
@@ -242,7 +248,7 @@ const SINGULAR: [RegExp, string][] = [
   [/^hours\b/, "hour"],
 ];
 
-/** "3 leads never contacted", "1 lead never contacted". */
+/** "3 leads with no recorded contact", "1 lead with no recorded contact". */
 export function factLine(f: Fact): string {
   let text = f.text;
   if (f.count === 1) for (const [re, one] of SINGULAR) text = text.replace(re, one);
@@ -272,6 +278,32 @@ function teamView(current: Scorecard, previous: Scorecard): TeamScoreView {
   };
 }
 
+/** The team score panel's wording (lib/score-summary.ts). */
+export function teamSummary(team: TeamScoreView, categories: CategoryView[], canSetUp: boolean): ScoreSummary {
+  // Same order as "Where we're losing points" (worst first), so the biggest gap is that list's top row.
+  const gaps = categories
+    .filter((c) => c.repsScored > 0 && c.repsMet < c.repsScored)
+    .map((c) => ({ c, lost: c.repsScored - c.repsMet }))
+    .map(({ c, lost }) => ({
+      key: c.key,
+      label: c.label,
+      lost,
+      detail: `${lost} of ${c.repsScored} ${c.repsScored === 1 ? "rep" : "reps"} missed the ${c.targetText} target (${lost} ${lost === 1 ? "point" : "points"} lost)`,
+    }));
+  return summarizeScore({
+    subject: "team",
+    points: team.points,
+    eligible: team.eligible,
+    possible: team.possible,
+    goal: team.target,
+    verifiedCount: team.verifiedCount,
+    categoriesTotal: team.categoriesTotal,
+    leftOut: team.leftOut,
+    gaps,
+    canSetUp,
+  });
+}
+
 function scopeFor(w: World, viewer: Viewer, filters: Filters) {
   const all = w.ctx.reps.map((r) => r.id);
   return { all, visible: canCompareReps(viewer) ? all : visibleRepIds(viewer, all) };
@@ -299,17 +331,21 @@ export async function getTeamScorecard(viewer: Viewer, sp: SearchParams) {
     }),
   ) as Record<ScoreMetricKey, string | null>;
 
+  const team = teamView(current, previous);
+  const categories = categoriesWorstFirst(current).map((k) => categoryView(current, current.categories[k], previous.categories[k]));
   return {
     frame: frameOf(w, viewer, filters),
-    team: teamView(current, previous),
+    team,
+    summary: teamSummary(team, categories, isManager(viewer)),
     /** Worst first. */
-    categories: categoriesWorstFirst(current).map((k) => categoryView(current, current.categories[k], previous.categories[k])),
+    categories,
     rows,
     targets: targetRow(current),
     columnNotes,
     totals,
     canCompare: canCompareReps(viewer),
-    lagged: SCORE_METRICS.filter((k) => current.categories[k].team.cohortLabel).map((k) => ({ key: k, label: current.categories[k].team.cohortLabel as string })),
+    /** Delayed quote categories: the quotes actually judged ("Quotes sent Nov 14 – Nov 28, 2026"). */
+    judged: SCORE_METRICS.filter((k) => current.categories[k].team.judgedLabel).map((k) => ({ key: k, label: current.categories[k].team.judgedLabel as string })),
     inactive: w.allReps.filter((r) => !r.active && !r.excluded).map((r) => r.name),
   };
 }
@@ -358,6 +394,7 @@ export async function getRepScorecard(viewer: Viewer, repId: string, sp: SearchP
       targetScope: m?.targetScope ?? null,
       previous: prev ? prev.metrics[k].value : null,
       cohortLabel: m?.cohortLabel ?? null,
+      judgedLabel: m?.judgedLabel ?? null,
       facts: m ? factText(m.facts) : "",
       peers: peerMeasured ? perRep(k, peerMeasured[k].value, peers.length) : null,
       peersMet: peerScored ? `${peerMet} of ${peerScored}` : null,
@@ -367,10 +404,42 @@ export async function getRepScorecard(viewer: Viewer, repId: string, sp: SearchP
 
   const opportunities = me ? opportunitiesFor(me) : [];
 
+  // What the rep can still do: their Action Center items plus this week's call goals.
+  const actions = decorateActions(buildActionItems(w.ctx, { repIds: [repId], productLine: filters.productLine }), w);
+  const actionHref = (reason: ActionReasonCode, when: Timing) => `/action-center?rep=${encodeURIComponent(repId)}&reason=${reason}&when=${when}`;
+  const next = buildNextActions({
+    items: actions,
+    weekly: me ? weeklyGoals(w, repId, me, current, filters.productLine) : [],
+    asOf: w.asOf,
+    timezone: w.rules.timezone,
+    staleDays: w.rules.staleActivityDays,
+    engagementDays: w.rules.engagementWindowDays,
+    actionHref,
+  });
+
+  const summary = summarizeScore({
+    subject: "rep",
+    points: me?.points ?? 0,
+    eligible: me?.eligible ?? 0,
+    possible: SCORE_METRICS.length,
+    goal: current.team.target,
+    verifiedCount: SCORE_METRICS.filter((k) => current.categories[k].enabled).length,
+    categoriesTotal: SCORE_METRICS.length,
+    leftOut: me
+      ? SCORE_METRICS.filter((k) => me.metrics[k].point === null).map((k) => ({
+          label: SCORE_METRIC_DEFS[k].label,
+          note: me.metrics[k].reason ? UNSCORED_LABEL[me.metrics[k].reason!] : "Not scored",
+        }))
+      : [],
+    gaps: opportunities.map((o) => ({ key: o.key, label: o.label, lost: 1, detail: o.text })),
+    canSetUp: isManager(viewer),
+  });
+
   return {
     frame: frameOf(w, viewer, filters),
     rep: { id: rep.id, name: rep.name, productLines: rep.productLines },
     score: me ? { points: me.points, eligible: me.eligible, percent: me.percent, band: me.band, color: me.color } : null,
+    summary,
     teamTarget: current.team.target,
     previous: prev ? { points: prev.points, eligible: prev.eligible, percent: prev.percent, band: scoreBand(prev.percent) } : null,
     trend,
@@ -378,10 +447,58 @@ export async function getRepScorecard(viewer: Viewer, repId: string, sp: SearchP
     peers: peers.map((p) => p.name),
     primary,
     opportunities,
+    next,
+    /** Verified work grouped by when it is due; unverified items apart, for management only. */
+    work: {
+      overdue: actions.filter((a) => a.verified && a.timing === "overdue"),
+      today: actions.filter((a) => a.verified && a.timing === "today"),
+      upcoming: actions.filter((a) => a.verified && a.timing === "upcoming"),
+      expired: actions.filter((a) => a.verified && a.timing === "expired"),
+      unverified: isManager(viewer) ? actions.filter((a) => !a.verified) : [],
+    },
     previousLabel: formatKeySpan(previous.range.startKey, previous.range.endKey),
     categoriesTotal: SCORE_METRICS.length,
+    verifiedCount: SCORE_METRICS.filter((k) => current.categories[k].enabled).length,
     canCompare: canCompareReps(viewer),
   };
+}
+
+/**
+ * This week's outbound-call and talk-time goals, for categories whose data is
+ * verified and where the rep has an approved weekly target.
+ */
+function weeklyGoals(w: World, repId: string, me: RepScore, current: Scorecard, productLine: string | null): WeeklyGoal[] {
+  const tz = w.rules.timezone;
+  const cal = w.ctx.cal;
+  const today = dateKeyInTz(w.asOf, tz);
+  const weekStart = startOfWeekKey(today, w.rules.weekStartsOn);
+  const daysLeft: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const k = addDaysToKey(weekStart, i);
+    if (k < today || !isBusinessDay(k, cal)) continue;
+    if (k === today && w.asOf.getTime() >= closeOfBusinessDay(k, cal).getTime()) continue;
+    daysLeft.push(k);
+  }
+  if (!daysLeft.length) return [];
+  const week = resolveRange("this_week", { now: w.asOf, timezone: tz, weekStartsOn: w.rules.weekStartsOn });
+  const calls = computeCalls(w.ctx, { repIds: [repId], productLine }, week);
+  if (calls.coverage.unavailable) return [];
+  const goals: WeeklyGoal[] = [];
+  const add = (key: WeeklyGoal["key"], done: number | null) => {
+    const target = me.metrics[key].target;
+    if (!current.categories[key].enabled || target === null || done === null) return;
+    goals.push({
+      key,
+      target,
+      done,
+      deadline: closeOfBusinessDay(daysLeft[daysLeft.length - 1], cal),
+      workDaysLeft: daysLeft.length,
+      href: `/metrics/${key}?rep=${encodeURIComponent(repId)}&range=this_week`,
+    });
+  };
+  add("outbound_calls", calls.outbound);
+  add("talk_time", calls.resultMappingMissing ? null : Math.round(calls.talkSeconds / 60));
+  return goals;
 }
 
 // ---------------------------------------------------------------------------
@@ -403,6 +520,7 @@ export async function getMetricScores(viewer: Viewer, key: ScoreMetricKey, sp: S
   return {
     category: categoryView(current, c, previous.categories[key]),
     cohortLabel: c.team.cohortLabel,
+    judgedLabel: c.team.judgedLabel,
     reps,
     canCompare: canCompareReps(viewer),
   };
@@ -506,6 +624,7 @@ export async function getScoreLeaderboard(viewer: Viewer, sp: SearchParams) {
         ? { text: current.team.eligible ? `${percentWhole(current.team.percent)} (${current.team.points} of ${current.team.eligible} points)` : "Not scored", target: `${current.team.target}%` }
         : { text: scoreValue(board, c!.team.value), target: scoreTarget(board, c!.teamTarget) },
     cohortLabel: c?.team.cohortLabel ?? null,
+    judgedLabel: c?.team.judgedLabel ?? null,
     /** Why this board's category (or, overall, every category) isn't counted toward scores; null when it is. */
     notCounted:
       board === "overall"

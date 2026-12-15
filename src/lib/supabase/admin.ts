@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
+import { withReadRetries } from "./retry-fetch";
 
 let client: SupabaseClient | null = null;
 
@@ -14,7 +15,11 @@ export function supabaseAdmin(): SupabaseClient {
   const url = env.supabaseUrl();
   const key = env.supabaseServiceKey();
   if (!url || !key) throw new Error("Supabase server key is not configured (SUPABASE_SERVICE_ROLE_KEY or SUPABASE_SECRET_KEY).");
-  client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  client = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    // Reads are retried when the database is briefly busy (retry-fetch.ts).
+    global: { fetch: withReadRetries((input, init) => fetch(input, init)) },
+  });
   return client;
 }
 

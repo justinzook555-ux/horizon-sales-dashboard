@@ -171,7 +171,7 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
                         <td className="px-3 py-2 text-right tabular-nums">
                           {m.available ? scoreValue(k, value) : "No data"}
                           {def.basis === "monthly_volume" && m.available && <span className="block text-[10px] text-ink-3">per rep per month</span>}
-                          {m.cohortLabel && <span className="block text-[10px] text-ink-3">{m.cohortLabel}</span>}
+                          {(m.judgedLabel ?? m.cohortLabel) && <span className="block text-[10px] text-ink-3">{m.judgedLabel ?? m.cohortLabel}</span>}
                         </td>
                         <td className="px-3 py-2 text-right text-ink-2 tabular-nums">
                           {m.sample.toLocaleString("en-US")} {def.sampleNoun}

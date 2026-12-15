@@ -1,7 +1,10 @@
 # Horizon Sales Performance Dashboard
 
 An internal, read-only web app for Horizon Structures management and sales
-representatives. It measures seven things for each rep and for the team:
+representatives. Its scorecard gives each rep 1 point for every one of eight
+categories where they meet their target (see `src/lib/config/scorecard.ts`);
+categories count only once management has verified their data. Reports also
+carry seven supporting figures, which are not scored:
 
 1. Quote win rate (by quote cohort, count and dollars)
 2. Speed to first contact on new leads

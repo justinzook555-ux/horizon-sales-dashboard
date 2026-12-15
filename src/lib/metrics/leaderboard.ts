@@ -65,6 +65,14 @@ interface Measured {
   sample: number;
 }
 
+/**
+ * The only boards outside the scorecard that the Leaderboard page shows, and so
+ * the only ones the "Leaderboards sales reps can see" rule switches on or off.
+ * The overall score and the eight category boards are always shown (a rep sees
+ * only their own line); dollar boards stay in Reports, for management.
+ */
+export const PAGE_EXTRA_BOARDS: LeaderboardKey[] = ["fastest_response", "connected_calls"];
+
 export function measureFor(key: LeaderboardKey, ctx: MetricContext, scope: Scope, range: DateRange): Measured {
   switch (key) {
     case "dollars_sold": {

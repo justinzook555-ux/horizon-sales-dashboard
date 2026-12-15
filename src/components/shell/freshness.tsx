@@ -21,18 +21,24 @@ export function Freshness({
   lastSuccessfulSync,
   isDemo,
   timezone,
+  figuresAt = null,
+  figuresBehind = false,
 }: {
   sources: SourceFreshness[];
   lastSuccessfulSync: string | null;
   isDemo: boolean;
   timezone: string;
+  /** When the figures on this page were read from the database. */
+  figuresAt?: string | null;
+  /** Older figures are shown because a refresh was slow or failed. */
+  figuresBehind?: boolean;
 }) {
   const worst = sources.find((s) => s.state === "failing") ?? sources.find((s) => s.state === "stale") ?? null;
   const fmt = (iso: string | null) =>
     iso
       ? new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso))
       : "never";
-  const headline = isDemo ? "Demo data" : `Last sync ${fmt(lastSuccessfulSync)}`;
+  const headline = isDemo ? "Demo data" : figuresBehind ? `Figures from ${fmt(figuresAt)}` : `Last sync ${fmt(lastSuccessfulSync)}`;
   const dot = isDemo ? STATE.demo.dot : worst ? STATE[worst.state].dot : lastSuccessfulSync ? STATE.fresh.dot : STATE.never.dot;
 
   return (
@@ -45,11 +51,22 @@ export function Freshness({
         >
           <span className={cn("size-2 rounded-full", dot)} aria-hidden />
           <span className="tabular">{headline}</span>
-          {worst && !isDemo && <span className="text-[12px] font-medium text-warn-ink">· {STATE[worst.state].text}</span>}
+          {figuresBehind && !isDemo ? (
+            <span className="text-[12px] font-medium text-warn-ink">· Updating</span>
+          ) : (
+            worst && !isDemo && <span className="text-[12px] font-medium text-warn-ink">· {STATE[worst.state].text}</span>
+          )}
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-96">
         <div className="mb-2 text-[13px] font-semibold">Data freshness</div>
+        {!isDemo && figuresAt && (
+          <p className="mb-2.5 text-[12px] text-ink-2">
+            {figuresBehind
+              ? `These figures were read at ${fmt(figuresAt)}. Loading newer ones is taking longer than usual; they will appear on a later page view, or press Refresh.`
+              : `Figures on this page were read at ${fmt(figuresAt)}.`}
+          </p>
+        )}
         <ul className="space-y-2.5">
           {sources.map((s) => (
             <li key={s.source} className="flex gap-2.5">

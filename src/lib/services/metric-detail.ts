@@ -88,6 +88,8 @@ function frameOf(w: World, viewer: Viewer, filters: PageFrame["filters"]): PageF
     asOf: w.asOf,
     timezone: w.rules.timezone,
     callDataFrom: w.rules.callDataAvailableFrom,
+    figuresAt: w.figuresAt?.toISOString() ?? null,
+    figuresBehind: w.figuresBehind,
   };
 }
 
@@ -157,7 +159,7 @@ const CONTACT_LABEL: Record<ContactStatus, { text: string; tone: Cell["tone"] }>
   next_day: { text: "Next business day", tone: "warn" },
   late: { text: "Later", tone: "bad" },
   pending: { text: "Not yet due", tone: null },
-  overdue: { text: "Overdue, not contacted", tone: "bad" },
+  overdue: { text: "Overdue, no recorded contact", tone: "bad" },
 };
 
 export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchParams, opts: MetricDetailOptions = {}): Promise<MetricDetail> {
@@ -302,7 +304,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       if (p.team.excludedBeforeCoverage) breakdownNote = `${num(p.team.excludedBeforeCoverage)} leads created before call data existed are left out.`;
       trend = months.map((b) => ({ label: b.label, value: computeSpeedToContact(w.ctx, teamOr(scope, teamScope), b).sameDayRate.value }));
       trendTitle = "Same-day contact rate by month";
-      missLabel = "Only leads not contacted the same business day";
+      missLabel = "Only leads with no recorded contact the same business day";
       const rr = computeSpeedToContact(w.ctx, recordScope, filters.range)
         .rows.filter((x) => !onlyMissed || (x.status !== "same_day" && x.status !== "pending"))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());

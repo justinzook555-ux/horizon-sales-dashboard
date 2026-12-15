@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import { canExport, isAdmin } from "@/lib/auth/permissions";
 import { requireViewer } from "@/lib/auth/session";
 import { NA, hours, minutes, money, num, pct } from "@/lib/format";
-import type { LeaderboardUnit } from "@/lib/metrics/leaderboard";
+import { PAGE_EXTRA_BOARDS, type LeaderboardUnit } from "@/lib/metrics/leaderboard";
 import { BoardPicker } from "@/components/scorecard/board-picker";
 import { ScoreLegend, ScoreMark, SCORE_STYLE } from "@/components/scorecard/score-style";
 import { HOW_WE_SCORE } from "@/components/scorecard/team-overview";
@@ -39,7 +39,7 @@ function fmt(v: number | null, unit: LeaderboardUnit): string {
 }
 
 /** Boards kept from before the scorecard, for measures it doesn't score. */
-const EXTRA_BOARDS = new Set(["fastest_response", "connected_calls"]);
+const EXTRA_BOARDS = new Set<string>(PAGE_EXTRA_BOARDS);
 
 const OVERALL = { key: "overall", label: "Overall score" };
 const CATEGORY_BOARDS = SCORE_METRICS.map((k) => ({ key: k as string, label: SCORE_METRIC_DEFS[k].label }));
@@ -72,7 +72,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
           <div className="text-[13px] text-ink-2">
             Team: <span className="font-medium text-ink tabular">{d.team.text}</span>
             <span className="ml-2 text-ink-3">· target {d.team.target}</span>
-            {d.cohortLabel && <span className="ml-2 text-ink-3">· {d.cohortLabel}</span>}
+            {(d.judgedLabel ?? d.cohortLabel) && <span className="ml-2 text-ink-3">· Judged on {(d.judgedLabel ?? d.cohortLabel)!.replace(/^Q/, "q")}</span>}
           </div>
         </div>
         {d.notCounted && (
@@ -134,7 +134,8 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
           {d.board === "overall" ? <p className="text-[12px] text-ink-3">{HOW_WE_SCORE} Ties share a rank.</p> : <ScoreLegend />}
         </div>
       </Card>
-      {d.unranked.length > 0 && (
+      {/* When nobody can be ranked the reason is already said once above; a list of identical rows adds nothing. */}
+      {d.unranked.length > 0 && !(d.ranked.length === 0 && d.notCounted) && (
         <div className="mt-4 rounded-lg border border-line bg-surface px-5 py-3">
           <h3 className="text-[13px] font-semibold text-ink-2">Not ranked</h3>
           <ul className="mt-1.5 space-y-1 text-[13px]">

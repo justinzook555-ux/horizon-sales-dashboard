@@ -2,7 +2,7 @@ import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, scoreBand, type Sco
 import { businessDaysInKeys, dateKeyInTz, firstOfMonthKey, lastOfMonthKey } from "@/lib/time/calendar";
 import { maxKey, minKey, monthsBetween, type DateRange } from "@/lib/time/ranges";
 import { computeCalls } from "./calls";
-import { cohortRange } from "./cohort";
+import { cohortRange, judgedSpan } from "./cohort";
 import type { Scope } from "./common";
 import type { MetricContext } from "./context";
 import { computeEngagement } from "./engagement";
@@ -76,6 +76,12 @@ export interface Measured {
   available: boolean;
   /** Set when quote measures were judged on an earlier, mature cohort. */
   cohortLabel: string | null;
+  /**
+   * Quote categories only: the first-sent dates of the quotes actually judged
+   * ("Quotes sent Nov 14 – Nov 28, 2026"), which can differ from the selected
+   * dates because recent quotes are still open.
+   */
+  judgedLabel: string | null;
   facts: Fact[];
 }
 
@@ -168,6 +174,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
   const talk = computeTalkBeforeQuote(ctx, scope, range);
   const calls = computeCalls(ctx, scope, range);
   const lag = (c: { lagged: boolean; range: DateRange }) => (c.lagged ? c.range.label : null);
+  const judged = (rows: { firstQuoteAt: Date }[]) => judgedSpan(rows, ctx.rules.timezone);
   const callsOk = !calls.coverage.unavailable && calls.businessDays > 0;
   const talkOk = callsOk && !calls.resultMappingMissing;
 
@@ -182,6 +189,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       minimum: 0,
       available: true,
       cohortLabel: null,
+      judgedLabel: null,
       facts: [{ count: created.all.quoted, text: "quotes created" }],
     },
     win_rate: {
@@ -190,6 +198,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       minimum: minSample,
       available: true,
       cohortLabel: lag(winCohortRange),
+      judgedLabel: judged(win.rows.filter((r) => r.mature)),
       facts: [
         { count: win.mature.lost, text: "quotes lost" },
         { count: win.mature.open, text: "mature quotes still open" },
@@ -201,8 +210,9 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       minimum: minSample,
       available: !speed.coverage.unavailable,
       cohortLabel: null,
+      judgedLabel: null,
       facts: [
-        { count: speed.overdue, text: "leads never contacted" },
+        { count: speed.overdue, text: "leads with no recorded contact" },
         { count: speed.nextDay + speed.late, text: "leads contacted later than the same business day" },
       ].filter((f) => f.count > 0),
     },
@@ -212,6 +222,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       minimum: minSample,
       available: !fu.coverage.unavailable,
       cohortLabel: lag(fuRange),
+      judgedLabel: judged(fu.rows.filter((r) => r.allComplete !== null)),
       facts: missedFacts,
     },
     engagement: {
@@ -220,6 +231,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       minimum: minSample,
       available: !eng.coverage.unavailable,
       cohortLabel: lag(engRange),
+      judgedLabel: judged(eng.rows.filter((r) => r.windowClosed)),
       facts: eng.unengaged > 0 ? [{ count: eng.unengaged, text: `quotes with no connected call or reply within ${ctx.rules.engagementWindowDays} days` }] : [],
     },
     talk_before_quote: {
@@ -228,6 +240,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       minimum: minSample,
       available: !talk.coverage.unavailable,
       cohortLabel: null,
+      judgedLabel: null,
       facts: talk.withoutConversation > 0 ? [{ count: talk.withoutConversation, text: "quotes sent without a conversation first" }] : [],
     },
     outbound_calls: {
@@ -236,6 +249,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       minimum: 0,
       available: callsOk,
       cohortLabel: null,
+      judgedLabel: null,
       facts: callsOk ? [{ count: calls.outbound, text: `outbound calls in ${calls.businessDays} working days` }] : [],
     },
     talk_time: {
@@ -244,6 +258,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       minimum: 0,
       available: talkOk,
       cohortLabel: null,
+      judgedLabel: null,
       facts: talkOk ? [{ count: Math.round(calls.talkSeconds / 3600), text: `hours on connected calls in ${calls.businessDays} working days` }] : [],
     },
   };
