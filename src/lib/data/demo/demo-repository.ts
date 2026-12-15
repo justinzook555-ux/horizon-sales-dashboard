@@ -3,7 +3,9 @@ import { DEFAULT_BUSINESS_RULES, type BusinessRules } from "@/lib/config/busines
 import type { Dataset, SalesRep } from "@/lib/domain/types";
 import type { TargetRecord } from "@/lib/metrics/targets";
 import { addDaysToKey, dateKeyInTz } from "@/lib/time/calendar";
+import { SCORE_METRICS } from "@/lib/config/scorecard";
 import { referenceTargetInputs } from "../reference-targets";
+import { withDemoScorecardTargets } from "./demo-scorecard";
 import type {
   AppUser,
   AuditEntry,
@@ -50,12 +52,14 @@ function state(now: Date): DemoState {
   const dayKey = dateKeyInTz(now, DEFAULT_BUSINESS_RULES.timezone);
   if (!g.__horizonDemo) {
     const reps = demoReps();
-    const { inputs } = referenceTargetInputs(reps, "2026-01-01");
+    const { inputs: reference } = referenceTargetInputs(reps, "2026-01-01");
+    const inputs = withDemoScorecardTargets(reference, reps, "2026-01-01");
     g.__horizonDemo = {
       dayKey,
       dataset: generateDemoWorld(now).dataset,
       reps,
-      rules: { ...DEFAULT_BUSINESS_RULES },
+      // Sample data: every scorecard metric is switched on so the demo shows scores.
+      rules: { ...DEFAULT_BUSINESS_RULES, scorecard: { ...DEFAULT_BUSINESS_RULES.scorecard, scoredMetrics: [...SCORE_METRICS] } },
       targets: inputs.map((i) => toRecord(i, "seed")),
       users: [
         { id: "demo-admin", email: "admin@example.com", name: "Demo Administrator", role: "admin", repId: null, active: true },

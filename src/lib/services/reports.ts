@@ -12,10 +12,14 @@ import { buildKpiCards, computeKpiRaw, kpiValue, type KpiCardData } from "@/lib/
 import { LEADERBOARDS, computeLeaderboard, isLeaderboardKey } from "@/lib/metrics/leaderboard";
 import { computeSales } from "@/lib/metrics/sales";
 import { computeTeamTable, type TeamRow } from "@/lib/metrics/team-table";
+import { UNSCORED_LABEL, type MetricScore, type Scorecard } from "@/lib/metrics/scorecard";
+import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, type ScoreMetricKey, type ScoreUnit } from "@/lib/config/scorecard";
+import { percentWhole, scoreGap, scoreValue } from "@/lib/scorecard-format";
 import { salesforceRecordUrl } from "@/lib/env";
 import { formatKeySpan, type RangePreset } from "@/lib/time/ranges";
 import { parseFilterState, resolveFilters, type Filters, type SearchParams } from "./filters";
 import { getMetricDetail, isKpiKey } from "./metric-detail";
+import { getScoreLeaderboard, factLine, isScoreBoardKey, scorecardsFor } from "./scorecard";
 import { loadWorld, type World } from "./world";
 
 /**
@@ -50,6 +54,7 @@ export interface Report {
 }
 
 export const REPORT_CATALOG: { key: string; title: string; description: string; defaultRange: RangePreset; needsRep?: boolean }[] = [
+  { key: "scorecard", title: "Scorecard", description: "Team score, the ten categories and every rep's scorecard, with the previous period.", defaultRange: "this_month" },
   { key: "weekly_team", title: "Weekly team report", description: "All seven KPIs against target, and every rep side by side, for a week.", defaultRange: "last_week" },
   { key: "monthly_team", title: "Monthly team report", description: "The same summary for a month, with the previous month for comparison.", defaultRange: "last_month" },
   { key: "individual_rep", title: "Individual rep report", description: "One rep's KPIs, comparisons and deals sold.", defaultRange: "last_month", needsRep: true },
@@ -169,6 +174,171 @@ function teamSection(rows: TeamRow[], total: TeamRow | null): ReportSection {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Scorecard sections: the same central scores as every page
+// ---------------------------------------------------------------------------
+
+const SCORE_COLUMN_UNIT: Record<ScoreUnit, ColumnUnit> = { count: "count", percent: "percent", currency: "currency", per_week: "decimal", hours_per_week: "decimal" };
+const SCORE_UNIT_LABEL: Record<ScoreUnit, string> = { count: "", percent: " (%)", currency: " ($)", per_week: " (per week)", hours_per_week: " (hours per week)" };
+
+/** Numbers as exported: talk time in hours, everything else as measured. */
+function scoreNumber(key: ScoreMetricKey, v: number | null): number | null {
+  if (v === null) return null;
+  return SCORE_METRIC_DEFS[key].unit === "hours_per_week" ? v / 60 : v;
+}
+
+function resultText(m: MetricScore): string {
+  if (m.reason) return `Not scored: ${UNSCORED_LABEL[m.reason].toLowerCase()}`;
+  return m.point === 1 ? "Met" : m.color === "yellow" ? "Close, not met" : "Missed";
+}
+
+const SCORING_NOTE = "1 point for each metric at or above target; close (yellow) earns 0. Metrics without data, a target, enough records or scoring switched on are left out, not counted as misses.";
+
+function teamScoreSection(cur: Scorecard, prev: Scorecard): ReportSection {
+  const t = cur.team;
+  return {
+    title: "Team score",
+    note: `${SCORING_NOTE} Team score = all points earned ÷ all points scored.`,
+    columns: [
+      { label: "Team score (%)", unit: "percent" },
+      { label: "Points earned", unit: "count" },
+      { label: "Points scored", unit: "count" },
+      { label: "Points possible", unit: "count" },
+      { label: "Rating", unit: "text" },
+      { label: "Team score goal (%)", unit: "percent" },
+      { label: "Previous period (%)", unit: "percent" },
+      { label: "Change (percentage points)", unit: "decimal" },
+    ],
+    rows: [[t.percent, t.points, t.eligible, t.possible, t.band ?? "Not scored", t.target, prev.team.percent, t.percent !== null && prev.team.percent !== null ? t.percent - prev.team.percent : null]],
+  };
+}
+
+function categoriesSection(cur: Scorecard): ReportSection {
+  return {
+    title: "By category",
+    note: "Team actuals combine everyone's records. Volume targets are the sum of the reps' prorated goals.",
+    columns: [
+      { label: "Metric", unit: "text" },
+      { label: "Team actual", unit: "text" },
+      { label: "Team target", unit: "text" },
+      { label: "Gap", unit: "text" },
+      { label: "Reps meeting target", unit: "count" },
+      { label: "Reps scored", unit: "count" },
+      { label: "Reps meeting target (%)", unit: "percent" },
+      { label: "Counts toward scores", unit: "text" },
+      { label: "Judged on", unit: "text" },
+    ],
+    rows: SCORE_METRICS.map((k) => {
+      const c = cur.categories[k];
+      return [
+        SCORE_METRIC_DEFS[k].label,
+        scoreValue(k, c.team.value),
+        scoreValue(k, c.teamTarget),
+        c.teamTarget !== null ? scoreGap(k, c.team.value, c.teamTarget).replace(/^[+−±]/, (m) => (m === "+" ? "above by " : m === "−" ? "below by " : "")) : "",
+        c.repsMet,
+        c.repsScored,
+        c.metPercent,
+        c.enabled ? "Yes" : "No",
+        c.team.cohortLabel ?? "Selected range",
+      ];
+    }),
+  };
+}
+
+function repScoresSection(cur: Scorecard, prev: Scorecard, repIds?: string[]): ReportSection {
+  const prevById = new Map(prev.reps.map((r) => [r.repId, r]));
+  const reps = repIds ? cur.reps.filter((r) => repIds.includes(r.repId)) : cur.reps;
+  return {
+    title: "Rep scorecard",
+    note: SCORING_NOTE,
+    columns: [
+      { label: "Rep", unit: "text" },
+      { label: "Product lines", unit: "text" },
+      { label: "Points", unit: "count" },
+      { label: "Metrics scored", unit: "count" },
+      { label: "Score (%)", unit: "percent" },
+      { label: "Rating", unit: "text" },
+      { label: "Previous score (%)", unit: "percent" },
+      ...SCORE_METRICS.flatMap((k) => {
+        const d = SCORE_METRIC_DEFS[k];
+        const u = SCORE_UNIT_LABEL[d.unit];
+        return [
+          { label: `${d.label}${u}`, unit: SCORE_COLUMN_UNIT[d.unit] },
+          { label: `${d.label} target${u}`, unit: SCORE_COLUMN_UNIT[d.unit] },
+          { label: `${d.label} result`, unit: "text" as const },
+        ];
+      }),
+    ],
+    rows: [...reps]
+      .sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1))
+      .map((r) => [
+        r.name,
+        r.productLines.join(", "),
+        r.points,
+        r.eligible,
+        r.percent,
+        r.band ?? "Not scored",
+        prevById.get(r.repId)?.percent ?? null,
+        ...SCORE_METRICS.flatMap((k) => [scoreNumber(k, r.metrics[k].value), scoreNumber(k, r.metrics[k].target), resultText(r.metrics[k])]),
+      ]),
+  };
+}
+
+function oneRepSection(cur: Scorecard, prev: Scorecard, repId: string): ReportSection | null {
+  const r = cur.reps.find((x) => x.repId === repId);
+  if (!r) return null;
+  const p = prev.reps.find((x) => x.repId === repId);
+  return {
+    title: `Scorecard: ${r.eligible ? `${r.points} of ${r.eligible} (${percentWhole(r.percent)}, ${r.band})` : "not scored"}${p && p.eligible ? `; previous period ${p.points} of ${p.eligible}` : ""}`,
+    note: SCORING_NOTE,
+    columns: [
+      { label: "Metric", unit: "text" },
+      { label: "Actual", unit: "text" },
+      { label: "Target", unit: "text" },
+      { label: "Result", unit: "text" },
+      { label: "Previous period", unit: "text" },
+      { label: "Records (n)", unit: "count" },
+      { label: "Behind the number", unit: "text" },
+      { label: "Judged on", unit: "text" },
+    ],
+    rows: SCORE_METRICS.map((k) => {
+      const m = r.metrics[k];
+      return [
+        SCORE_METRIC_DEFS[k].label,
+        scoreValue(k, m.value),
+        scoreValue(k, m.target),
+        resultText(m),
+        scoreValue(k, p?.metrics[k].value ?? null),
+        m.sample,
+        m.facts.filter((f) => f.count > 0).map(factLine).join("; "),
+        m.cohortLabel ?? "Selected range",
+      ];
+    }),
+  };
+}
+
+function metricRepsSection(cur: Scorecard, key: ScoreMetricKey, repIds: string[]): ReportSection {
+  const d = SCORE_METRIC_DEFS[key];
+  return {
+    title: `${d.label}: every rep against target`,
+    note: SCORING_NOTE,
+    columns: [
+      { label: "Rep", unit: "text" },
+      { label: `Actual${SCORE_UNIT_LABEL[d.unit]}`, unit: SCORE_COLUMN_UNIT[d.unit] },
+      { label: `Target${SCORE_UNIT_LABEL[d.unit]}`, unit: SCORE_COLUMN_UNIT[d.unit] },
+      { label: "Result", unit: "text" },
+      { label: `Records (${d.sampleNoun})`, unit: "count" },
+      { label: "Behind the number", unit: "text" },
+    ],
+    rows: cur.reps
+      .filter((r) => repIds.includes(r.repId))
+      .map((r) => {
+        const m = r.metrics[key];
+        return [r.name, scoreNumber(key, m.value), scoreNumber(key, m.target), resultText(m), m.sample, m.facts.filter((f) => f.count > 0).map(factLine).join("; ")];
+      }),
+  };
+}
+
 function withDefaultRange(sp: SearchParams, preset: RangePreset): SearchParams {
   return sp.range ? sp : { ...sp, range: preset };
 }
@@ -197,11 +367,23 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
   const team = () => computeTeamTable(w.ctx, w.targets, { repIds: allIds, productLine: f.productLine }, f.range);
 
   switch (true) {
+    case key === "scorecard": {
+      const { current, previous } = scorecardsFor(w, f);
+      return base("Team scorecard", "scorecard", [teamScoreSection(current, previous), categoriesSection(current), repScoresSection(current, previous)]);
+    }
+
     case key === "team_summary" || key === "weekly_team" || key === "monthly_team": {
       const title = key === "weekly_team" ? "Weekly team report" : key === "monthly_team" ? "Monthly team report" : "Team summary";
       const cards = buildKpiCards(w.ctx, w.targets, scope, { repId: f.repId }, f.range, f.previous);
       const t = team();
-      return base(title, key.replace("_", "-"), [kpiSection(cards), teamSection(t.rows, t.total)]);
+      const { current, previous } = scorecardsFor(w, { ...f, repId: null });
+      return base(title, key.replace("_", "-"), [
+        teamScoreSection(current, previous),
+        categoriesSection(current),
+        repScoresSection(current, previous),
+        kpiSection(cards, "Supporting figures"),
+        teamSection(t.rows, t.total),
+      ]);
     }
 
     case key === "individual_rep" || key === "rep_summary": {
@@ -210,8 +392,11 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
       const s: Scope = { repIds: [rep.id], productLine: f.productLine };
       const cards = buildKpiCards(w.ctx, w.targets, s, { repId: rep.id }, f.range, f.previous);
       const deals = computeSales(w.ctx, s, f.range).rows;
+      const { current, previous } = scorecardsFor(w, f);
+      const repScore = oneRepSection(current, previous, rep.id);
       return base(`Individual rep report: ${rep.name}`, `rep-${rep.name.toLowerCase().replace(/\s+/g, "-")}`, [
-        kpiSection(cards),
+        ...(repScore ? [repScore] : []),
+        kpiSection(cards, "Supporting figures"),
         {
           title: "Deals sold",
           note: "Payments for the same order are combined into one deal.",
@@ -359,9 +544,11 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
     }
 
     case key.startsWith("metric_"): {
-      const metric = key.slice("metric_".length);
+      const requested = key.slice("metric_".length);
+      const scoreKey = isScoreMetricKey(requested) ? requested : null;
+      const metric = scoreKey ? SCORE_METRIC_DEFS[scoreKey].detail : requested;
       if (!isKpiKey(metric)) throw new ReportInputError("Unknown metric.");
-      const d = await getMetricDetail(viewer, metric, sp);
+      const d = await getMetricDetail(viewer, metric, sp, { uncohorted: scoreKey === "quotes_created", onlyMissed: sp.missed === "1" });
       const toSection = (title: string, t: NonNullable<typeof d.records>, nameCol?: string): ReportSection => {
         const cols = nameCol ? [{ key: "name", label: nameCol }, ...t.columns] : t.columns;
         const rows = [...t.rows.map((r) => r.cells), ...(t.total ? [t.total.cells] : [])];
@@ -372,8 +559,33 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
         };
       };
       const sections = [toSection("By representative", d.breakdown, "Rep")];
-      if (d.records) sections.push(toSection(d.recordsTitle, d.records));
+      if (d.records) sections.push(toSection(`${d.recordsTitle}${d.missFilter.on ? ` (${d.missFilter.label.toLowerCase()})` : ""}`, d.records));
+      if (scoreKey) {
+        const { current } = scorecardsFor(w, f);
+        const visible = d.canCompare ? allIds : allIds.filter((id) => id === viewer.repId);
+        return base(`${SCORE_METRIC_DEFS[scoreKey].label} detail`, `metric-${scoreKey.replace(/_/g, "-")}`, [metricRepsSection(current, scoreKey, visible), ...sections]);
+      }
       return base(`${KPI_LABELS[metric]} detail`, `metric-${metric.replace(/_/g, "-")}`, [kpiSection([d.card], "Headline"), ...sections]);
+    }
+
+    case key.startsWith("leaderboard_") && isScoreBoardKey(key.slice("leaderboard_".length)): {
+      const d = await getScoreLeaderboard(viewer, { ...sp, board: key.slice("leaderboard_".length) });
+      return base(`Leaderboard: ${d.label}`, `leaderboard-${d.board.replace(/_/g, "-")}`, [
+        {
+          title: d.label,
+          note: `Team: ${d.team.text}; target ${d.team.target}.${d.cohortLabel ? ` Judged on ${d.cohortLabel.toLowerCase()}.` : ""}`,
+          columns: [
+            { label: "Rank", unit: "count" },
+            { label: "Rep", unit: "text" },
+            { label: d.board === "overall" ? "Score (points)" : "Actual", unit: "text" },
+            { label: d.board === "overall" ? "Score and rating" : "Target", unit: "text" },
+            { label: "Previous period", unit: "text" },
+            { label: "Records (n)", unit: "count" },
+            { label: "Not ranked because", unit: "text" },
+          ],
+          rows: [...d.ranked, ...d.unranked].map((e) => [e.rank, e.name, e.display, e.detail, e.previous, e.sample, e.reason]),
+        },
+      ]);
     }
 
     case key.startsWith("leaderboard_"): {

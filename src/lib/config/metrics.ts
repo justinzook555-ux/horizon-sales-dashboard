@@ -3,7 +3,7 @@
  * The unit and direction drive formatting and the green/amber/red status.
  */
 
-export type MeasureUnit = "percent" | "currency" | "count_per_week" | "minutes_per_week" | "hours";
+export type MeasureUnit = "percent" | "currency" | "count" | "count_per_week" | "minutes_per_week" | "hours";
 export type Direction = "higher_is_better" | "lower_is_better" | "informational";
 
 export type MeasureKey =
@@ -16,6 +16,7 @@ export type MeasureKey =
   | "engagement_pct"
   | "engagement_legacy_call14_pct"
   | "talk_before_quote_pct"
+  | "monthly_quotes_created"
   | "monthly_sales_dollars"
   | "avg_deal_size"
   | "outbound_calls_per_week"
@@ -106,6 +107,14 @@ export const MEASURES: Record<MeasureKey, MeasureDef> = {
     direction: "higher_is_better",
     targetable: true,
     description: "Quoted opportunities with a real conversation before the first quote was sent.",
+  },
+  monthly_quotes_created: {
+    key: "monthly_quotes_created",
+    label: "Quotes created per month",
+    unit: "count",
+    direction: "higher_is_better",
+    targetable: true,
+    description: "Opportunities whose first quote was sent in the month (revisions count once). Prorated by working days for shorter periods.",
   },
   monthly_sales_dollars: {
     key: "monthly_sales_dollars",

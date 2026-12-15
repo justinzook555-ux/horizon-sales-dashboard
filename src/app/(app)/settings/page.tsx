@@ -7,16 +7,18 @@ import { canConfigureIntegrations, isAdmin, isManager } from "@/lib/auth/permiss
 import { requireViewer } from "@/lib/auth/session";
 import { cn } from "@/lib/utils";
 import { AuditTab } from "./audit-tab";
+import { DataChecksTab } from "./data-checks-tab";
 import { GoalsTab } from "./goals-tab";
 import { IntegrationsTab } from "./integrations-tab";
 import { RepsTab } from "./reps-tab";
 import { RulesTab } from "./rules-tab";
+import { ScorecardTab } from "./scorecard-tab";
 
 export const metadata: Metadata = { title: "Settings" };
 // A manual sync started from this page can take a few minutes.
 export const maxDuration = 300;
 
-type TabKey = "reps" | "goals" | "rules" | "integrations" | "audit";
+type TabKey = "reps" | "scorecard" | "data" | "goals" | "rules" | "integrations" | "audit";
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const viewer = await requireViewer();
@@ -26,6 +28,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
   const tabs: { key: TabKey; label: string }[] = [
     { key: "reps", label: "Representatives" },
+    { key: "scorecard", label: "Scorecard & targets" },
+    { key: "data", label: "Data checks" },
     { key: "goals", label: "Goals & benchmarks" },
     { key: "rules", label: "Business rules" },
     ...(canConfigureIntegrations(viewer) ? [{ key: "integrations" as const, label: "Connections & data" }] : []),
@@ -74,6 +78,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         </p>
       )}
       {tab === "reps" && <RepsTab viewer={viewer} />}
+      {tab === "scorecard" && <ScorecardTab viewer={viewer} />}
+      {tab === "data" && <DataChecksTab viewer={viewer} preset={one("period")} />}
       {tab === "goals" && <GoalsTab viewer={viewer} />}
       {tab === "rules" && <RulesTab viewer={viewer} />}
       {tab === "integrations" && <IntegrationsTab viewer={viewer} />}

@@ -56,6 +56,8 @@ export function formatMeasure(value: number | null | undefined, unit: MeasureUni
       return pct(value);
     case "currency":
       return money(value);
+    case "count":
+      return num(value);
     case "count_per_week":
       return value === null || value === undefined ? NA : `${num1(value)}/wk`;
     case "minutes_per_week":
@@ -77,6 +79,8 @@ export function formatDelta(value: number | null | undefined, unit: MeasureUnit)
       return `${sign}${a.toFixed(1)} pts`;
     case "currency":
       return `${sign}${moneyCompact(a)}`;
+    case "count":
+      return `${sign}${num1(a)}`;
     case "count_per_week":
       return `${sign}${num1(a)}/wk`;
     case "minutes_per_week":

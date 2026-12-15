@@ -53,6 +53,15 @@ export interface MetricDetail {
   recordCount: number;
   recordsTruncated: boolean;
   canCompare: boolean;
+  /** Whether the records can be narrowed to misses, and whether they are. */
+  missFilter: { available: boolean; on: boolean; label: string };
+}
+
+export interface MetricDetailOptions {
+  /** Quotes created: list quotes first sent in the selected dates, not the older judged batch. */
+  uncohorted?: boolean;
+  /** Show only the records that missed (late contact, missed follow-up, no engagement, no conversation). */
+  onlyMissed?: boolean;
 }
 
 const MAX_RECORDS = 300;
@@ -146,7 +155,7 @@ const CONTACT_LABEL: Record<ContactStatus, { text: string; tone: Cell["tone"] }>
   overdue: { text: "Overdue, not contacted", tone: "bad" },
 };
 
-export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchParams): Promise<MetricDetail> {
+export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchParams, opts: MetricDetailOptions = {}): Promise<MetricDetail> {
   const w = await loadWorld();
   const filters = resolveFilters(parseFilterState(sp), w.rules, w.asOf);
   const compare = canCompareReps(viewer);
@@ -179,6 +188,8 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
   let recordsTitle = "Records";
   let recordsNote: string | null = null;
   let recordCount = 0;
+  let missLabel = "";
+  const onlyMissed = !!opts.onlyMissed;
 
   const per = <T,>(fn: (s: Scope) => T) => ({
     reps: breakdownReps.map((r) => ({ rep: r, v: fn({ repIds: [r.id], productLine: filters.productLine }) })),
@@ -187,7 +198,8 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
 
   switch (key) {
     case "win_rate": {
-      const range: DateRange = cohortRange(w.ctx, filters.range, "win_rate").range;
+      const range: DateRange = opts.uncohorted ? filters.range : cohortRange(w.ctx, filters.range, "win_rate").range;
+      if (opts.uncohorted) breakdownNote = null;
       const p = per((s) => ({ ...computeWinRate(w.ctx, s, range), sent: countQuotesSent(w.ctx, s, filters.range) }));
       const row = (v: ReturnType<typeof computeWinRate> & { sent: ReturnType<typeof countQuotesSent> }) => ({
         rate: c(pct(v.countRate.value)),
@@ -214,8 +226,13 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
       };
       const cutoff = w.asOf.getTime() - w.rules.quoteCohortMaturityDays * 86_400_000;
-      trend = months.map((b) => ({ label: b.label, value: b.end.getTime() <= cutoff ? computeWinRate(w.ctx, teamOr(scope, teamScope), b).countRate.value : null }));
-      trendTitle = "Win rate by month quoted (only months old enough to judge)";
+      if (opts.uncohorted) {
+        trend = months.map((b) => ({ label: b.label, value: computeWinRate(w.ctx, teamOr(scope, teamScope), b).all.quoted }));
+        trendTitle = "Quotes created by month (revisions count once)";
+      } else {
+        trend = months.map((b) => ({ label: b.label, value: b.end.getTime() <= cutoff ? computeWinRate(w.ctx, teamOr(scope, teamScope), b).countRate.value : null }));
+        trendTitle = "Win rate by month quoted (only months old enough to judge)";
+      }
       const rr = computeWinRate(w.ctx, recordScope, range).rows;
       recordCount = rr.length;
       recordsTitle = `Quoted opportunities (${range.label.startsWith("Quotes sent") ? lowerFirst(range.label) : `first quoted ${lowerFirst(range.label)}`})`;
@@ -280,7 +297,10 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       if (p.team.excludedBeforeCoverage) breakdownNote = `${num(p.team.excludedBeforeCoverage)} leads created before call data existed are left out.`;
       trend = months.map((b) => ({ label: b.label, value: computeSpeedToContact(w.ctx, teamOr(scope, teamScope), b).sameDayRate.value }));
       trendTitle = "Same-day contact rate by month";
-      const rr = computeSpeedToContact(w.ctx, recordScope, filters.range).rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      missLabel = "Only leads not contacted the same business day";
+      const rr = computeSpeedToContact(w.ctx, recordScope, filters.range)
+        .rows.filter((x) => !onlyMissed || (x.status !== "same_day" && x.status !== "pending"))
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       recordCount = rr.length;
       recordsTitle = "Leads created in this range";
       records = {
@@ -333,9 +353,13 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       };
       trend = months.map((b) => ({ label: b.label, value: computeFollowUp(w.ctx, teamOr(scope, teamScope), b).allMilestones.value }));
       trendTitle = "Quotes meeting every milestone, by month quoted";
-      const rr = computeFollowUp(w.ctx, recordScope, range).rows.sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
+      missLabel = "Only quotes that missed a follow-up";
+      const rr = computeFollowUp(w.ctx, recordScope, range)
+        .rows.filter((x) => !onlyMissed || x.milestones.some((m) => m.status === "missed"))
+        .sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
       recordCount = rr.length;
       recordsTitle = range.label.startsWith("Quotes sent") ? range.label : `Quotes sent ${lowerFirst(range.label)}`;
+      const msLabel = new Map(ms.map((m) => [m.key, m.label]));
       const st = (s: string): Cell =>
         s === "completed" ? c("Done", { tone: "good" }) : s === "missed" ? c("Missed", { tone: "bad" }) : s === "in_progress" ? c("Open") : c("N/A");
       records = {
@@ -345,6 +369,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "sent", label: "Quote sent" },
           { key: "amount", label: "Amount", numeric: true },
           ...ms.map((m) => ({ key: m.key, label: m.label })),
+          { key: "missedAt", label: "Missed at" },
         ],
         rows: rr.slice(0, MAX_RECORDS).map((x) => ({
           id: x.opportunityId,
@@ -354,6 +379,13 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
             sent: c(dateOnly(x.firstQuoteAt, tz)),
             amount: c(money(x.amount)),
             ...Object.fromEntries(x.milestones.map((m) => [m.key, st(m.status)])),
+            missedAt: c(
+              x.milestones
+                .filter((m) => m.status === "missed")
+                .map((m) => msLabel.get(m.key) ?? m.key)
+                .join(", ") || "—",
+              { tone: x.milestones.some((m) => m.status === "missed") ? "bad" : null },
+            ),
           },
         })),
       };
@@ -387,7 +419,10 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       };
       trend = months.map((b) => ({ label: b.label, value: computeEngagement(w.ctx, teamOr(scope, teamScope), b).rate.value }));
       trendTitle = "Engagement rate by month quoted";
-      const rr = computeEngagement(w.ctx, recordScope, range).rows.sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
+      missLabel = "Only quotes with no engagement";
+      const rr = computeEngagement(w.ctx, recordScope, range)
+        .rows.filter((x) => !onlyMissed || (!x.engaged && x.windowClosed))
+        .sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
       recordCount = rr.length;
       recordsTitle = "Quotes and their engagement";
       const typeLabel: Record<string, string> = { connected_call: "Connected call", email_reply: "Email reply", conversation: "Conversation" };
@@ -436,7 +471,10 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       if (p.team.excludedBeforeCoverage) breakdownNote = `${num(p.team.excludedBeforeCoverage)} quotes whose lead began before call data existed are left out.`;
       trend = months.map((b) => ({ label: b.label, value: computeTalkBeforeQuote(w.ctx, teamOr(scope, teamScope), b).rate.value }));
       trendTitle = "Talk-before-quote rate by month quoted";
-      const rr = computeTalkBeforeQuote(w.ctx, recordScope, filters.range).rows.sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
+      missLabel = "Only quotes sent without a conversation";
+      const rr = computeTalkBeforeQuote(w.ctx, recordScope, filters.range)
+        .rows.filter((x) => !onlyMissed || !x.talked)
+        .sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
       recordCount = rr.length;
       recordsTitle = "Quotes sent in this range";
       records = {
@@ -582,6 +620,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     recordCount,
     recordsTruncated: recordCount > MAX_RECORDS,
     canCompare: compare,
+    missFilter: { available: missLabel !== "", on: onlyMissed && missLabel !== "", label: missLabel },
   };
 }
 

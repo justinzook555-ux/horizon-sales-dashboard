@@ -9,9 +9,11 @@ import { RULE_GROUPS, businessRulesSchema, type BusinessRules, type FollowUpMile
 import { MEASURES, type MeasureKey } from "@/lib/config/metrics";
 import { PRODUCT_LINES, isPermanentlyExcludedName } from "@/lib/config/roster";
 import { RULE_FIELDS } from "@/lib/config/rule-fields";
+import { SCORE_METRICS, SCORE_METRIC_DEFS, type ScoreMetricKey } from "@/lib/config/scorecard";
 import { getRepository } from "@/lib/data";
 import { referenceTargetInputs } from "@/lib/data/reference-targets";
 import type { NewTargetInput } from "@/lib/data/repository";
+import { isEffective, type TargetRecord } from "@/lib/metrics/targets";
 import { isLeaderboardKey } from "@/lib/metrics/leaderboard";
 import { clearDatasetCache } from "@/lib/services/world";
 import { dateKeyInTz } from "@/lib/time/calendar";
@@ -32,7 +34,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
  * and is recorded in the audit log by the repository.
  */
 
-type Tab = "reps" | "goals" | "rules" | "integrations";
+type Tab = "reps" | "scorecard" | "goals" | "rules" | "integrations";
 
 function done(tab: Tab, kind: "ok" | "error", message: string): never {
   redirect(`/settings?tab=${tab}&${kind}=${encodeURIComponent(message)}`);
@@ -194,6 +196,121 @@ export async function loadReferenceFiguresAction() {
   refresh();
   const extra = unmatched.length ? ` Not matched to a roster rep (add them first): ${unmatched.join(", ")}.` : "";
   done("goals", "ok", `Loaded ${added} reference figure${added === 1 ? "" : "s"} (all marked unverified, provisional or proposed).${extra}`);
+}
+
+// ---------------------------------------------------------------------------
+// Scorecard
+// ---------------------------------------------------------------------------
+
+/** Team score goal, where yellow starts, and which metrics count toward scores. */
+export async function saveScorecardSettingsAction(form: FormData) {
+  const viewer = await guard("scorecard", canManageGoals);
+  const repo = getRepository();
+  const current = await repo.getRules();
+  const teamScoreTarget = Number(str(form, "teamScoreTarget"));
+  const yellowFromPercent = Number(str(form, "yellowFromPercent"));
+  if (!Number.isFinite(teamScoreTarget) || teamScoreTarget < 1 || teamScoreTarget > 100) done("scorecard", "error", "The team score goal must be between 1% and 100%.");
+  if (!Number.isFinite(yellowFromPercent) || yellowFromPercent < 1 || yellowFromPercent > 99) done("scorecard", "error", "Yellow must start between 1% and 99% of target.");
+  const scoredMetrics = SCORE_METRICS.filter((k) => form.get(`score:${k}`) === "on");
+  const parsed = businessRulesSchema.safeParse({ ...current, scorecard: { teamScoreTarget, yellowFromPercent, scoredMetrics } });
+  if (!parsed.success) done("scorecard", "error", parsed.error.issues[0].message);
+  await repo.saveRules(parsed.data, actorOf(viewer));
+  refresh();
+  done("scorecard", "ok", `Saved. ${scoredMetrics.length} of ${SCORE_METRICS.length} metrics now count toward scores.`);
+}
+
+const SCORE_MEASURES = new Set<string>(SCORE_METRICS.map((k) => SCORE_METRIC_DEFS[k].measure));
+const METRIC_BY_MEASURE = new Map<string, ScoreMetricKey>(SCORE_METRICS.map((k) => [SCORE_METRIC_DEFS[k].measure, k]));
+
+function currentTarget(targets: TargetRecord[], measure: string, scope: string, scopeId: string | null, onKey: string): TargetRecord | null {
+  const list = targets
+    .filter((t) => t.kind === "target" && t.measure === measure && t.scope === scope && (t.scopeId ?? null) === scopeId && isEffective(t, onKey))
+    .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1));
+  return list[0] ?? null;
+}
+
+/**
+ * Saves a grid of scorecard targets. Fields are named
+ * t|<measure>|<company|product_line|rep>|<scopeId or empty>. Only changed
+ * cells are saved; an empty cell changes nothing (end a target in
+ * Goals & benchmarks). Talk time is entered in hours and stored in minutes.
+ */
+export async function saveScorecardTargetsAction(form: FormData) {
+  const viewer = await guard("scorecard", canManageGoals);
+  const repo = getRepository();
+  const rules = await repo.getRules();
+  const today = dateKeyInTz(new Date(), rules.timezone);
+  const status = str(form, "status");
+  const effectiveFrom = str(form, "effectiveFrom") || today;
+  const source = str(form, "source") || `Entered by ${viewer.name}`;
+  if (!(TARGET_STATUSES as readonly string[]).includes(status)) done("scorecard", "error", "Choose proposed, provisional or approved.");
+  if (!DATE_KEY.test(effectiveFrom)) done("scorecard", "error", "Enter the start date as YYYY-MM-DD.");
+  const [reps, targets] = await Promise.all([repo.getReps(), repo.getTargets()]);
+  const repIds = new Set(reps.filter((r) => !r.excluded).map((r) => r.id));
+
+  const changes: NewTargetInput[] = [];
+  for (const [name, raw] of form.entries()) {
+    if (!name.startsWith("t|")) continue;
+    const text = String(raw).trim().replace(/[$,%\s]/g, "");
+    if (!text) continue;
+    const [, measure, scope, rawId] = name.split("|");
+    const scopeId = rawId || null;
+    const metric = METRIC_BY_MEASURE.get(measure);
+    if (!SCORE_MEASURES.has(measure) || !metric) done("scorecard", "error", "Unknown measure.");
+    if (scope !== "company" && scope !== "product_line" && scope !== "rep") done("scorecard", "error", "Unknown scope.");
+    if (scope === "rep" && !repIds.has(scopeId ?? "")) done("scorecard", "error", "A rep in the grid is not on the roster.");
+    if (scope === "product_line" && !(PRODUCT_LINES as readonly string[]).includes(scopeId ?? "")) done("scorecard", "error", "Unknown product line.");
+    const def = SCORE_METRIC_DEFS[metric];
+    let value = Number(text);
+    if (!Number.isFinite(value) || value < 0) done("scorecard", "error", `${def.label}: enter a number.`);
+    if (def.unit === "percent" && value > 100) done("scorecard", "error", `${def.label}: a percentage can't be more than 100.`);
+    if (def.unit === "hours_per_week") value = Math.round(value * 60 * 100) / 100;
+    const existing = currentTarget(targets, measure, scope, scopeId, effectiveFrom);
+    // Unchanged numbers are left alone (their status too), so saving one cell never re-marks the rest.
+    if (existing && Math.abs(existing.value - value) < 1e-9) continue;
+    changes.push({ measure: measure as MeasureKey, scope, scopeId, kind: "target", status: status as NewTargetInput["status"], value, effectiveFrom, source, notes: null });
+  }
+  if (!changes.length) done("scorecard", "ok", "Nothing changed.");
+  try {
+    for (const c of changes) await repo.addTarget(c, actorOf(viewer));
+  } catch (e) {
+    done("scorecard", "error", (e as Error).message);
+  }
+  refresh();
+  done("scorecard", "ok", `Saved ${changes.length} target${changes.length === 1 ? "" : "s"} from ${effectiveFrom}. Earlier values stay in the history.`);
+}
+
+/** Adds the recommended company-wide starting targets (as proposed) where they differ from what is in effect. */
+export async function applyRecommendedTargetsAction() {
+  const viewer = await guard("scorecard", canManageGoals);
+  const repo = getRepository();
+  const rules = await repo.getRules();
+  const today = dateKeyInTz(new Date(), rules.timezone);
+  const targets = await repo.getTargets();
+  let added = 0;
+  for (const k of SCORE_METRICS) {
+    const rec = SCORE_METRIC_DEFS[k].recommendation;
+    if (rec.scope !== "company" || rec.value === null) continue;
+    const existing = currentTarget(targets, SCORE_METRIC_DEFS[k].measure, "company", null, today);
+    if (existing && existing.value === rec.value) continue;
+    await repo.addTarget(
+      {
+        measure: SCORE_METRIC_DEFS[k].measure,
+        scope: "company",
+        scopeId: null,
+        kind: "target",
+        status: "proposed",
+        value: rec.value,
+        effectiveFrom: today,
+        source: "Recommended starting target (scorecard brief, December 2026)",
+        notes: rec.text,
+      },
+      actorOf(viewer),
+    );
+    added++;
+  }
+  refresh();
+  done("scorecard", "ok", added ? `Added ${added} recommended company target${added === 1 ? "" : "s"} as proposed, starting today.` : "The recommended company targets are already in effect.");
 }
 
 // ---------------------------------------------------------------------------

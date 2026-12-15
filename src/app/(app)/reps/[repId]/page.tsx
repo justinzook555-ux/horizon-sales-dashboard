@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import { BarTrendChart, EmptyChart, PairedBarChart, TrendChart } from "@/components/charts/charts";
 import { ActionList } from "@/components/dashboard/action-list";
-import { KpiCard } from "@/components/dashboard/kpi-card";
+import { Opportunities, RepMetricTable, RepScoreHero } from "@/components/scorecard/rep-scorecard";
+import { ScoreLegend } from "@/components/scorecard/score-style";
 import { NoAccess } from "@/components/shell/no-access";
 import { Notice, PageHeader, Section } from "@/components/shell/page-header";
 import { Filters, Toolbar, frameQuery } from "@/components/shell/toolbar";
@@ -14,6 +14,7 @@ import { ForbiddenError, canCompareReps, canExport, canViewRep } from "@/lib/aut
 import { requireViewer } from "@/lib/auth/session";
 import { NA, dateOnly, formatDelta, formatMeasure, money, num } from "@/lib/format";
 import { getRepDashboard, type Comparison } from "@/lib/services/dashboard";
+import { getRepScorecard, type RepScorecardData } from "@/lib/services/scorecard";
 import type { SearchParams } from "@/lib/services/filters";
 import { getRepository } from "@/lib/data";
 import { cn } from "@/lib/utils";
@@ -49,8 +50,10 @@ export default async function RepPage({ params, searchParams }: { params: Promis
   if (!canViewRep(viewer, repId)) return <NoAccess message="Sales representatives can only open their own dashboard." />;
 
   let d: Awaited<ReturnType<typeof getRepDashboard>>;
+  let sc: RepScorecardData;
   try {
-    d = await getRepDashboard(viewer, repId, await searchParams);
+    const sp = await searchParams;
+    [d, sc] = await Promise.all([getRepDashboard(viewer, repId, sp), getRepScorecard(viewer, repId, sp)]);
   } catch (e) {
     if (e instanceof ForbiddenError) return <NoAccess message={e.message} />;
     throw e;
@@ -59,6 +62,7 @@ export default async function RepPage({ params, searchParams }: { params: Promis
   const q = frameQuery(frame);
   const manager = canCompareReps(viewer);
   const goalPct = header.pctOfGoal;
+  const metricHref = (key: string) => `/metrics/${key}${frameQuery(frame, { rep: d.rep.id })}`;
 
   return (
     <>
@@ -86,8 +90,36 @@ export default async function RepPage({ params, searchParams }: { params: Promis
         <Filters frame={frame} />
       </PageHeader>
 
+      <section aria-label="Score" className="grid gap-3 xl:grid-cols-[220px_1fr_1.3fr]">
+        <RepScoreHero d={sc} />
+        <div className="rounded-lg border border-line bg-surface p-4">
+          <div className="text-[12px] font-medium text-ink-3">Score by month</div>
+          {sc.trend.some((t) => t.percent !== null) ? (
+            <BarTrendChart
+              data={sc.trend.map((t) => ({ label: t.label, value: t.percent }))}
+              unit="percent"
+              target={sc.teamTarget}
+              height={170}
+              name="Score"
+              ariaLabel="Score by month, as a percent of points available"
+            />
+          ) : (
+            <EmptyChart height={170} message="No scored months yet" />
+          )}
+        </div>
+        <Opportunities d={sc} hrefFor={metricHref} />
+      </section>
+
+      <section aria-label="Actual versus target" className="mt-5">
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+          <h2 className="text-[14px] font-semibold text-ink">Actual vs target</h2>
+          <ScoreLegend yellowFrom={sc.yellowFrom} />
+        </div>
+        <RepMetricTable d={sc} hrefFor={metricHref} />
+      </section>
+
       {/* Sales snapshot */}
-      <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+      <div className="mt-5">
         <Card>
           <CardContent className="pt-4">
             <div className="flex flex-wrap items-end justify-between gap-4">
@@ -136,58 +168,69 @@ export default async function RepPage({ params, searchParams }: { params: Promis
             )}
           </CardContent>
         </Card>
+      </div>
 
-        {/* 30-second summary */}
+      <div className="mt-8 grid gap-4 xl:grid-cols-2">
+        <Section title="Quotes needing attention" description="Open quotes with a missed follow-up, no engagement, or a high value and no recent activity.">
+          <ActionList items={d.quotesNeedingAttention} timezone={frame.timezone} showRep={false} empty="No quotes need attention right now." />
+        </Section>
+        <Section title="Leads awaiting first contact" description="New leads not yet contacted, or past the response-time target.">
+          <ActionList items={d.leadsAwaiting} timezone={frame.timezone} showRep={false} empty="Every new lead has been contacted." />
+        </Section>
+      </div>
+
+      <Section className="mt-8" title="Recently sold" description={`Deals sold in ${frame.filters.range.label.toLowerCase()} (most recent first).`}>
         <Card>
-          <CardContent className="pt-4">
-            <div className="text-[12px] font-medium text-ink-3">At a glance ({frame.filters.range.label.toLowerCase()})</div>
-            <div className="mt-2 grid grid-cols-2 gap-4 text-[13px]">
-              <div>
-                <div className="mb-1 flex items-center gap-1 font-medium text-good-ink">
-                  <CheckCircle2 className="size-4 text-good" aria-hidden /> Strengths
-                </div>
-                {d.summary.strengths.length ? (
-                  <ul className="space-y-0.5">
-                    {d.summary.strengths.map((s) => (
-                      <li key={s}>{s}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-ink-3">None on target yet</p>
-                )}
-              </div>
-              <div>
-                <div className="mb-1 flex items-center gap-1 font-medium text-bad-ink">
-                  <AlertTriangle className="size-4 text-[#c98a00]" aria-hidden /> Needs attention
-                </div>
-                {d.summary.concerns.length ? (
-                  <ul className="space-y-0.5">
-                    {d.summary.concerns.map((s) => (
-                      <li key={s.label} className="flex items-center gap-1">
-                        {s.status === "critical" ? <XCircle className="size-3.5 text-bad" aria-label="Below target" /> : <AlertTriangle className="size-3.5 text-[#c98a00]" aria-label="Near target" />}
-                        {s.label}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-ink-3">Nothing below target</p>
-                )}
-              </div>
-            </div>
-            <p className="mt-3 text-[11px] text-ink-3">Only measures with a target and enough records are judged.</p>
-          </CardContent>
+          <Table>
+            <THead>
+              <tr>
+                <TH>Date</TH>
+                <TH>Customer</TH>
+                <TH>Product line</TH>
+                <TH className="text-right">Payments</TH>
+                <TH className="text-right">Amount</TH>
+              </tr>
+            </THead>
+            <TBody>
+              {d.sold.map((s) => (
+                <TR key={s.key}>
+                  <TD className="tabular">{dateOnly(s.date, frame.timezone)}</TD>
+                  <TD>
+                    {s.url ? (
+                      <a href={s.url} target="_blank" rel="noopener noreferrer" className="hover:text-series-1 hover:underline">
+                        {s.customerName ?? "Customer"}
+                      </a>
+                    ) : (
+                      (s.customerName ?? "—")
+                    )}
+                  </TD>
+                  <TD>{s.productLine ?? "—"}</TD>
+                  <TD className="text-right tabular">{num(s.transactionCount)}</TD>
+                  <TD className="text-right font-medium tabular">{money(s.amount)}</TD>
+                </TR>
+              ))}
+              {d.sold.length === 0 && (
+                <TR>
+                  <TD colSpan={5} className="py-6 text-center text-ink-3">
+                    No deals sold in this range.
+                  </TD>
+                </TR>
+              )}
+            </TBody>
+          </Table>
         </Card>
-      </div>
+        {frame.salesSource === "salesforce_provisional" && (
+          <div className="mt-2">
+            <Notice tone="warning">Provisional: from Salesforce closed-won opportunities until QuickBooks is connected.</Notice>
+          </div>
+        )}
+      </Section>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {d.cards.map((c) => (
-          <KpiCard key={c.key} card={c} href={`/metrics/${c.key}${frameQuery(frame, { rep: d.rep.id })}`} />
-        ))}
-      </div>
-
+      <details className="mt-8 rounded-lg border border-line bg-surface px-4 py-3">
+        <summary className="cursor-pointer text-[14px] font-semibold text-ink">Trends and baseline comparison</summary>
       <Section
-        className="mt-8"
-        title="How this compares"
+        className="mt-4"
+        title="Baseline comparison"
         description={
           manager
             ? `Peers share ${d.rep.name.split(" ")[0]}'s main product line (${d.rep.productLines[0]}): ${d.peers.join(", ") || "none"}. Dollar figures are per rep.`
@@ -335,61 +378,7 @@ export default async function RepPage({ params, searchParams }: { params: Promis
         </Card>
       </div>
 
-      <div className="mt-8 grid gap-4 xl:grid-cols-2">
-        <Section title="Quotes needing attention" description="Open quotes with a missed follow-up, no engagement, or a high value and no recent activity.">
-          <ActionList items={d.quotesNeedingAttention} timezone={frame.timezone} showRep={false} empty="No quotes need attention right now." />
-        </Section>
-        <Section title="Leads awaiting first contact" description="New leads not yet contacted, or past the response-time target.">
-          <ActionList items={d.leadsAwaiting} timezone={frame.timezone} showRep={false} empty="Every new lead has been contacted." />
-        </Section>
-      </div>
-
-      <Section className="mt-8" title="Recently sold" description={`Deals sold in ${frame.filters.range.label.toLowerCase()} (most recent first).`}>
-        <Card>
-          <Table>
-            <THead>
-              <tr>
-                <TH>Date</TH>
-                <TH>Customer</TH>
-                <TH>Product line</TH>
-                <TH className="text-right">Payments</TH>
-                <TH className="text-right">Amount</TH>
-              </tr>
-            </THead>
-            <TBody>
-              {d.sold.map((s) => (
-                <TR key={s.key}>
-                  <TD className="tabular">{dateOnly(s.date, frame.timezone)}</TD>
-                  <TD>
-                    {s.url ? (
-                      <a href={s.url} target="_blank" rel="noopener noreferrer" className="hover:text-series-1 hover:underline">
-                        {s.customerName ?? "Customer"}
-                      </a>
-                    ) : (
-                      (s.customerName ?? "—")
-                    )}
-                  </TD>
-                  <TD>{s.productLine ?? "—"}</TD>
-                  <TD className="text-right tabular">{num(s.transactionCount)}</TD>
-                  <TD className="text-right font-medium tabular">{money(s.amount)}</TD>
-                </TR>
-              ))}
-              {d.sold.length === 0 && (
-                <TR>
-                  <TD colSpan={5} className="py-6 text-center text-ink-3">
-                    No deals sold in this range.
-                  </TD>
-                </TR>
-              )}
-            </TBody>
-          </Table>
-        </Card>
-        {frame.salesSource === "salesforce_provisional" && (
-          <div className="mt-2">
-            <Notice tone="warning">Provisional: from Salesforce closed-won opportunities until QuickBooks is connected.</Notice>
-          </div>
-        )}
-      </Section>
+      </details>
     </>
   );
 }

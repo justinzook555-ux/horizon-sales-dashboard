@@ -9,6 +9,9 @@ import { latestQualityReport, type QualityReport } from "@/lib/integrations/reco
 import { DEFAULT_SALESFORCE_MAPPING, blockingReason, type SalesforceMapping } from "@/lib/integrations/salesforce/mapping";
 import { loadQuickBooksMapping, loadSalesforceMapping } from "@/lib/integrations/store";
 import { fetchAll, supabaseAdmin } from "@/lib/supabase/admin";
+import { computeDataChecks } from "@/lib/metrics/data-checks";
+import { measureScope } from "@/lib/metrics/scorecard";
+import { resolveRange } from "@/lib/time/ranges";
 import { loadWorld } from "./world";
 
 /** Data for each Settings tab. Every loader re-checks the viewer's role. */
@@ -23,6 +26,21 @@ export async function goalsData(viewer: Viewer) {
   const team = { repIds: w.ctx.reps.map((r) => r.id), productLine: null };
   const baselines = KPI_ORDER.map((k) => computeBaseline(k, w.ctx, team));
   return { w, baselines };
+}
+
+/** Scorecard tab: the world plus the last 90 days for each metric, to sanity-check the data before switching scoring on. */
+export async function scorecardSettingsData(viewer: Viewer) {
+  const w = await settingsBase(viewer);
+  const range = resolveRange("last_90_days", { now: w.asOf, timezone: w.rules.timezone, weekStartsOn: w.rules.weekStartsOn });
+  const team = measureScope(w.ctx, { repIds: w.ctx.reps.map((r) => r.id), productLine: null }, range);
+  return { w, team, range };
+}
+
+/** Data checks tab: diagnostics over the chosen period (last 30 days by default). */
+export async function dataChecksData(viewer: Viewer, preset: "last_30_days" | "last_90_days" | "this_month" | "last_month") {
+  const w = await settingsBase(viewer);
+  const range = resolveRange(preset, { now: w.asOf, timezone: w.rules.timezone, weekStartsOn: w.rules.weekStartsOn });
+  return { w, checks: computeDataChecks(w.ctx, range) };
 }
 
 export interface QuickBooksRepKey {

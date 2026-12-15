@@ -9,44 +9,97 @@ import { Filters, Toolbar, frameQuery } from "@/components/shell/toolbar";
 import { Card, CardContent } from "@/components/ui/card";
 import { canExport } from "@/lib/auth/permissions";
 import { requireViewer } from "@/lib/auth/session";
-import { KPI_LABELS } from "@/lib/config/metrics";
+import { MetricScoresPanel } from "@/components/scorecard/metric-scores";
+import { ScoreLegend } from "@/components/scorecard/score-style";
+import type { KpiKey } from "@/lib/config/metrics";
+import { SCORE_METRIC_DEFS, isScoreMetricKey, type ScoreMetricKey } from "@/lib/config/scorecard";
 import type { SearchParams } from "@/lib/services/filters";
 import { getMetricDetail, isKpiKey } from "@/lib/services/metric-detail";
+import { getMetricScores } from "@/lib/services/scorecard";
 
 // Reading every record can take a while on a cold start; same allowance as Settings.
 export const maxDuration = 300;
 
+/** Older links (before the scorecard) open the matching scorecard metric. */
+const LEGACY: Partial<Record<KpiKey, ScoreMetricKey>> = { speed_to_contact: "first_contact", sales: "dollars_sold", calls: "outbound_calls" };
+
+function scoreKeyFor(metric: string): ScoreMetricKey | null {
+  if (isScoreMetricKey(metric)) return metric;
+  if (isKpiKey(metric)) return LEGACY[metric] ?? null;
+  return null;
+}
+
 export async function generateMetadata({ params }: { params: Promise<{ metric: string }> }): Promise<Metadata> {
   const { metric } = await params;
-  return { title: isKpiKey(metric) ? KPI_LABELS[metric] : "Metric" };
+  const key = scoreKeyFor(metric);
+  return { title: key ? SCORE_METRIC_DEFS[key].label : "Metric" };
 }
 
 export default async function MetricPage({ params, searchParams }: { params: Promise<{ metric: string }>; searchParams: Promise<SearchParams> }) {
-  const { metric } = await params;
-  if (!isKpiKey(metric)) notFound();
+  const { metric: requested } = await params;
+  const key = scoreKeyFor(requested);
+  if (!key) notFound();
+  const def = SCORE_METRIC_DEFS[key];
+  const metric = def.detail;
   const viewer = await requireViewer();
-  const d = await getMetricDetail(viewer, metric, await searchParams);
+  const sp = await searchParams;
+  const onlyMissed = sp.missed === "1";
+  const [d, scores] = await Promise.all([
+    getMetricDetail(viewer, metric, sp, { uncohorted: key === "quotes_created", onlyMissed }),
+    getMetricScores(viewer, key, sp),
+  ]);
   const { frame, card } = d;
-  const q = frameQuery(frame);
-  const unit = chartUnitFor(card.unit);
+  const qNoRep = frameQuery(frame, {}, false);
+  const unit = key === "quotes_created" ? "count" : chartUnitFor(card.unit);
+  const here = (extra: Record<string, string | null>, withRep = true) => `/metrics/${key}${frameQuery(frame, { missed: onlyMissed ? "1" : null, ...extra }, withRep)}`;
+  const selectedRep = frame.filters.repId ? frame.reps.find((r) => r.id === frame.filters.repId) : null;
 
   return (
     <>
       <div className="no-print mb-2 text-[13px]">
-        <Link href={`/${q}`} className="text-ink-3 hover:text-ink">
-          ← Team Dashboard
+        <Link href={`/${qNoRep}`} className="text-ink-3 hover:text-ink">
+          ← Team Scorecard
         </Link>
       </div>
       <PageHeader
-        title={card.label}
-        description={frame.filters.range.label}
-        actions={<Toolbar frame={frame} exportReport={canExport(viewer) ? `metric_${metric}` : null} />}
+        title={def.label}
+        description={
+          <>
+            {frame.filters.range.label}
+            {selectedRep && (
+              <>
+                {" "}
+                · records for {selectedRep.name} ·{" "}
+                <Link href={here({}, false)} className="underline hover:text-ink">
+                  show everyone
+                </Link>
+              </>
+            )}
+          </>
+        }
+        actions={<Toolbar frame={frame} exportReport={canExport(viewer) ? `metric_${key}` : null} />}
       >
         <Filters frame={frame} showRep={d.canCompare} />
       </PageHeader>
 
-      <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
-        <KpiCard card={card} href={`#records`} />
+      <section aria-label="Reps against target">
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+          <h2 className="text-[14px] font-semibold text-ink">{d.canCompare ? "Every rep against target" : "You against target"}</h2>
+          <ScoreLegend yellowFrom={scores.yellowFrom} />
+        </div>
+        <MetricScoresPanel
+          metric={key}
+          category={scores.category}
+          reps={scores.reps}
+          selectedRepId={frame.filters.repId}
+          repHref={d.canCompare ? (id) => `/reps/${id}${qNoRep}` : null}
+          recordsHref={(id) => `${here({ rep: id })}#records`}
+        />
+        {scores.cohortLabel && <p className="mt-1.5 text-[11px] text-ink-3">Judged on {scores.cohortLabel.charAt(0).toLowerCase() + scores.cohortLabel.slice(1)}: quotes from the selected dates are too recent to judge.</p>}
+      </section>
+
+      <div className={key === "quotes_created" ? "mt-8" : "mt-8 grid gap-4 lg:grid-cols-[320px_1fr]"}>
+        {key !== "quotes_created" && <KpiCard card={card} href={`#records`} />}
         <Card>
           <CardContent className="pt-4">
             <h2 className="text-[14px] font-semibold">How this is measured</h2>
@@ -95,8 +148,8 @@ export default async function MetricPage({ params, searchParams }: { params: Pro
       <Section className="mt-8" title={d.trendTitle}>
         <Card>
           <CardContent className="pt-4">
-            {metric === "sales" ? (
-              <BarTrendChart data={d.trend} unit={unit} name="Dollars sold" ariaLabel={d.trendTitle} />
+            {metric === "sales" || key === "quotes_created" ? (
+              <BarTrendChart data={d.trend} unit={unit} name={key === "quotes_created" ? "Quotes created" : "Dollars sold"} ariaLabel={d.trendTitle} />
             ) : (
               <TrendChart data={d.trend} unit={unit} target={card.target?.value ?? null} ariaLabel={d.trendTitle} />
             )}
@@ -104,9 +157,9 @@ export default async function MetricPage({ params, searchParams }: { params: Pro
         </Card>
       </Section>
 
-      <Section className="mt-8" title={d.canCompare ? "By representative" : "You and the team"} description={d.breakdownNote ?? undefined}>
+      <Section className="mt-8" title={d.canCompare ? "Full breakdown by representative" : "You and the team"} description={d.breakdownNote ?? undefined}>
         <Card>
-          <SimpleTableView table={d.breakdown} nameColumn="Rep" rowHref={(id) => (d.canCompare ? `/reps/${id}${q}` : null)} />
+          <SimpleTableView table={d.breakdown} nameColumn="Rep" rowHref={(id) => (d.canCompare ? `/reps/${id}${qNoRep}` : null)} />
         </Card>
       </Section>
 
@@ -120,6 +173,20 @@ export default async function MetricPage({ params, searchParams }: { params: Pro
               {d.recordsTruncated ? " (showing the most recent 300; export for the full list)" : ""}.{d.recordsNote ? ` ${d.recordsNote}` : ""}
               {frame.isDemo ? " Demo records do not link to Salesforce." : ""}
             </>
+          }
+          actions={
+            d.missFilter.available ? (
+              <Link
+                href={`${here({ missed: onlyMissed ? null : "1" })}#records`}
+                className={
+                  onlyMissed
+                    ? "rounded-md bg-navy px-3 py-1.5 text-[12px] font-medium text-white hover:bg-navy-2"
+                    : "rounded-md border border-line-strong bg-surface px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-hover"
+                }
+              >
+                {onlyMissed ? "Showing misses only · show all" : d.missFilter.label}
+              </Link>
+            ) : undefined
           }
         >
           <div id="records">

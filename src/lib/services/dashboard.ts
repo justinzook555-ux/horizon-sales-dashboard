@@ -20,7 +20,6 @@ import { buildKpiCards, computeKpiRaw, kpiValue, type KpiCardData } from "@/lib/
 import { LEADERBOARDS, computeLeaderboard, type LeaderboardKey } from "@/lib/metrics/leaderboard";
 import { computeSales, salesSnapshot } from "@/lib/metrics/sales";
 import { resolveTarget } from "@/lib/metrics/targets";
-import { computeTeamTable } from "@/lib/metrics/team-table";
 import { cohortRange, isCohortMetric, rangeForMetric, type CohortMetric } from "@/lib/metrics/cohort";
 import { computeWinRate } from "@/lib/metrics/win-rate";
 import { trendBuckets, type DateRange } from "@/lib/time/ranges";
@@ -60,29 +59,6 @@ function frame(w: World, viewer: Viewer, filters: Filters): PageFrame {
 
 function allRepIds(w: World) {
   return w.ctx.reps.map((r) => r.id);
-}
-
-// ---------------------------------------------------------------------------
-// Team dashboard
-// ---------------------------------------------------------------------------
-
-export async function getTeamDashboard(viewer: Viewer, sp: SearchParams) {
-  const w = await loadWorld();
-  const filters = resolveFilters(parseFilterState(sp), w.rules, w.asOf);
-  const repFilter = filters.repId && w.ctx.repById.has(filters.repId) && canViewRep(viewer, filters.repId) ? filters.repId : null;
-  filters.repId = repFilter;
-  const scope: Scope = { repIds: repFilter ? [repFilter] : allRepIds(w), productLine: filters.productLine };
-  const cards = buildKpiCards(w.ctx, w.targets, scope, { repId: repFilter }, filters.range, filters.previous);
-
-  const table = computeTeamTable(w.ctx, w.targets, { repIds: allRepIds(w), productLine: filters.productLine }, filters.range);
-  const compare = canCompareReps(viewer);
-  const rows = compare ? table.rows : table.rows.filter((r) => r.repId === viewer.repId);
-  return {
-    frame: frame(w, viewer, filters),
-    cards,
-    table: { rows, total: table.total, canCompare: compare, cohortNote: cohortNote(w, filters.range) },
-    dataQuality: w.ctx.dataQuality,
-  };
 }
 
 /** Plain-language note when quote metrics are judged on an earlier cohort. */
@@ -235,20 +211,15 @@ export async function getRepDashboard(viewer: Viewer, repId: string, sp: SearchP
 // Representatives overview (management)
 // ---------------------------------------------------------------------------
 
-export async function getRepsOverview(viewer: Viewer, sp: SearchParams) {
-  const w = await loadWorld();
-  if (!canCompareReps(viewer)) throw new ForbiddenError("Only management can compare representatives.");
-  const filters = resolveFilters(parseFilterState(sp), w.rules, w.asOf);
-  filters.repId = null;
-  const table = computeTeamTable(w.ctx, w.targets, { repIds: allRepIds(w), productLine: filters.productLine }, filters.range);
-  const rows = table.rows.filter((r) => !filters.productLine || r.productLines.includes(filters.productLine));
-  const inactive = w.allReps.filter((r) => !r.active && !r.excluded).map((r) => r.name);
-  return { frame: frame(w, viewer, filters), rows, total: table.total, inactive, cohortNote: cohortNote(w, filters.range) };
-}
-
 // ---------------------------------------------------------------------------
 // Leaderboard
 // ---------------------------------------------------------------------------
+
+/** Which of the per-measure boards this viewer may open (no figures computed). */
+export async function leaderboardChoices(viewer: Viewer) {
+  const w = await loadWorld();
+  return LEADERBOARDS.filter((l) => canViewLeaderboard(viewer, l.key, w.rules.repVisibleLeaderboards)).map((l) => ({ key: l.key, label: l.label }));
+}
 
 export async function getLeaderboard(viewer: Viewer, sp: SearchParams) {
   const w = await loadWorld();

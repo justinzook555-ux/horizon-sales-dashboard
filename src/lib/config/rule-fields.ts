@@ -20,7 +20,7 @@ export type RuleFieldType =
   | "milestones"
   | "leaderboards";
 
-export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules">, { label: string; type: RuleFieldType; help?: string }> = {
+export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" | "scorecard">, { label: string; type: RuleFieldType; help?: string }> = {
   timezone: { label: "Business timezone", type: "text", help: "IANA name, e.g. America/New_York." },
   workDays: { label: "Work days", type: "weekdays" },
   dayStart: { label: "Business day starts", type: "time" },

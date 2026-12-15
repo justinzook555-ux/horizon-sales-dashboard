@@ -98,6 +98,19 @@ export const businessRulesSchema = z.object({
   /** Lead statuses that mean "no longer being worked" (never flagged as uncontacted). */
   actionIgnoreLeadStatuses: z.array(z.string()),
 
+  // --- Scorecard ---
+  scorecard: z.object({
+    /** Team score goal: percent of possible points earned. */
+    teamScoreTarget: z.number().min(0).max(100),
+    /** Below target but at least this % of it shows yellow; lower shows red. Yellow still earns no point. */
+    yellowFromPercent: z.number().min(0).max(100),
+    /**
+     * Scorecard metrics management has checked against Salesforce and
+     * switched on. Every other metric shows gray (unscored).
+     */
+    scoredMetrics: z.array(z.string()),
+  }),
+
   /** Keys of rules management has explicitly reviewed and confirmed. */
   confirmedRules: z.array(z.string()),
 });
@@ -145,6 +158,7 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   staleActivityDays: 7,
   missedCallLookbackDays: 7,
   actionIgnoreLeadStatuses: ["Unqualified", "Closed - Not Converted", "Disqualified", "Junk", "Duplicate"],
+  scorecard: { teamScoreTarget: 90, yellowFromPercent: 80, scoredMetrics: [] },
   confirmedRules: [],
 };
 

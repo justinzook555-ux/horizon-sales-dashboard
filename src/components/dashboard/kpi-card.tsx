@@ -14,6 +14,8 @@ export function chartUnitFor(u: MeasureUnit): ChartUnit {
       return "percent";
     case "currency":
       return "currency";
+    case "count":
+      return "count";
     case "count_per_week":
       return "per_week";
     case "minutes_per_week":
