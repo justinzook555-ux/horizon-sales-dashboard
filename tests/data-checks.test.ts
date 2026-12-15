@@ -25,10 +25,10 @@ describe("data checks", () => {
     const by = new Map(d.checks.map((x) => [x.key, x]));
     expect(by.get("emails")?.level).toBe("problem");
     expect(by.get("linking")?.level).toBe("problem");
-    expect(by.get("linking")?.finding).toMatch(/1 are not linked/);
+    expect(by.get("linking")?.finding).toMatch(/1 attached in Salesforce and 0 matched by the number dialed\. 1 is still not linked/);
     expect(by.get("lead_activity")?.finding).toMatch(/33.3% of 3 new leads/);
     expect(d.leadFunnel.map((s) => s.count)).toEqual([3, 3, 1, 1, 1]);
-    expect(d.activityByKind.find((a) => a.kind === "Outbound calls")).toEqual({ kind: "Outbound calls", total: 2, linked: 1 });
+    expect(d.activityByKind.find((a) => a.kind === "Outbound calls")).toEqual({ kind: "Outbound calls", total: 2, linked: 1, byPhone: 0 });
   });
 
   it("is satisfied when emails are imported and every lead is reached", () => {

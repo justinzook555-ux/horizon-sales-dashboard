@@ -168,7 +168,7 @@ export async function getRepDashboard(viewer: Viewer, repId: string, sp: SearchP
     // Only fully mature months are plotted: a partly mature month would understate.
     return { label: b.label, value: b.end.getTime() <= maturity ? r.countRate.value : null };
   });
-  const followTrend = months.map((b) => ({ label: b.label, value: computeFollowUp(w.ctx, scope, b).allMilestones.value }));
+  const followTrend = months.map((b) => ({ label: b.label, value: computeFollowUp(w.ctx, scope, b).passed.value }));
   const engageTrend = months.map((b) => ({ label: b.label, value: computeEngagement(w.ctx, scope, b).rate.value }));
 
   // --- 30-second summary ---

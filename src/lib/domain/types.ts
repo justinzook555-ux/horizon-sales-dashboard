@@ -36,6 +36,8 @@ export interface Lead {
   convertedAccountId: string | null;
   /** Came from the 3-D builder (Settings → Connections & data says which field marks it). */
   is3d?: boolean;
+  /** The lead's phone numbers as 10 digits, used to match calls with no record attached. */
+  phones?: string[];
 }
 
 export interface Opportunity {
@@ -57,6 +59,8 @@ export interface Opportunity {
   amount: number | null;
   /** Came from the 3-D builder (Settings → Connections & data says which field marks it). */
   is3d?: boolean;
+  /** The customer's phone numbers (account and contact) as 10 digits, used to match calls. */
+  phones?: string[];
 }
 
 /** One quote document. Several revisions can belong to one opportunity. */

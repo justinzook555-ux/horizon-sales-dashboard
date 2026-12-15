@@ -36,6 +36,16 @@ management confirms them. The code for each metric is in
   system-generated emails, and administrative tasks, don't count, with one
   exception: automated emails such as sequences count as follow-up (see
   Follow-up compliance). Administrative tasks never count.
+- **Calls with nothing attached.** RingCentral logs some calls with no
+  lead, contact, account or opportunity. Such a call is linked by its phone
+  number (the number dialed, or the caller's number) to the lead or
+  customer with that number: Lead Phone and Mobile, and each opportunity's
+  Account Phone and Contact Phone and Mobile, compared as 10 digits. A lead
+  and the account it became are one customer. A number on more than *3*
+  customers is too uncertain and isn't matched. A call attached in
+  Salesforce always keeps its own link. Nothing is written to Salesforce.
+  Data checks shows how many calls were attached in Salesforce, matched by
+  number, or still linked to nothing.
 
 ## Status colors
 
@@ -112,9 +122,17 @@ unknown rather than understated.
 - **Excluded:** a window for an opportunity won or lost before the follow-up
   was due (closed before the window opened, or inside it before any
   follow-up).
-- **Headline** = quotes that met every applicable window ÷ quotes whose
-  windows have all closed. Each window's own rate is also shown. A window
-  still open is "in progress" and joins the rate when it closes.
+- **Headline** = quotes that **passed** ÷ quotes whose windows have all
+  closed. A quote passes when *any one* applicable window has a qualifying
+  follow-up (management decision, 16 December 2026; Settings → Rules, "One
+  window is enough to pass follow-up", can require every window instead).
+  A quote that passed early is still only judged once all its windows have
+  closed, so recent figures aren't inflated by early passes. Each window's
+  own rate, and the share that met every window, are also shown. A window
+  still open is "in progress" and joins the rate when it closes. With one
+  window enough, the Action Center stops asking for follow-up on a quote
+  once it has passed, and lists a miss only when every window has closed
+  without one.
 - **Historical comparison (benchmark):** the brief's figures (David 12.8%,
   Denise 19.8%) were call-based: *any outbound call within 14 days*. That
   measure is shown separately as "Historical measure: outbound call within

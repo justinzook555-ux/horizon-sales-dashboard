@@ -74,7 +74,12 @@ describe("Data checks quote funnels", () => {
     const d = computeDataChecks(c, month);
     const steps = d.followUpFunnel;
     expect(steps[0]).toEqual({ label: "Quotes judged (every follow-up window closed)", count: 246 });
-    expect(steps.find((s) => s.label === "Met every milestone")?.count).toBe(13);
+    expect(steps.find((s) => s.label === "Met every window")?.count).toBe(13);
+    // Since 16 Dec 2026 one window is enough: the same quotes, judged the same way, pass far more often.
+    expect(fu.passed).toEqual(fu.anyMilestone);
+    expect(steps.find((s) => s.label === "Met at least one window (passes follow-up)")?.count).toBe(fu.anyMilestone.num);
+    expect([fu.passed.num, fu.passed.den]).toEqual([73, 246]);
+    expect(fu.passed.value?.toFixed(1)).toBe("29.7");
     expect(steps.find((s) => s.label === "Any follow-up that counts, after the quote")?.count).toBe(73);
     expect(steps.find((s) => s.label.startsWith('Met "within 2 business days'))?.count).toBe(73);
     expect(shares(steps).every((p) => p <= 100)).toBe(true);

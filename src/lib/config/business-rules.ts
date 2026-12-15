@@ -49,6 +49,8 @@ export const businessRulesSchema = z.object({
 
   // --- Follow-up compliance ---
   followUpMilestones: z.array(followUpMilestoneSchema).min(1),
+  /** A quote passes follow-up with a follow-up in any one window (true), or only in every window (false). */
+  followUpAnyWindowPasses: z.boolean(),
   followUpCountsOutboundCalls: z.boolean(),
   followUpCountsPersonalEmails: z.boolean(),
   followUpCountsConnectedInboundCalls: z.boolean(),
@@ -141,6 +143,7 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
     { key: "day7", label: "Around day 7", basis: "calendar_days", startOffset: 5, endOffset: 9 },
     { key: "day14", label: "Around day 14", basis: "calendar_days", startOffset: 12, endOffset: 16 },
   ],
+  followUpAnyWindowPasses: true,
   followUpCountsOutboundCalls: true,
   followUpCountsPersonalEmails: true,
   followUpCountsConnectedInboundCalls: false,
@@ -214,6 +217,7 @@ export const RULE_GROUPS: {
     label: "Follow-up windows and qualifying activity",
     fields: [
       "followUpMilestones",
+      "followUpAnyWindowPasses",
       "followUpCountsOutboundCalls",
       "followUpCountsPersonalEmails",
       "followUpCountsConnectedInboundCalls",
@@ -224,7 +228,7 @@ export const RULE_GROUPS: {
       "followUpPhoneOnlyAfterConversation",
     ],
     origin: "developer_default",
-    note: "The specification says 'within two business days', 'around day 7' and 'around day 14'. The exact windows (days 5–9 and 12–16) are developer defaults. Management decisions (December 2026): a revised quote counts as follow-up; emails count, automated ones (such as sequences) included; but a 3-D builder quote, or a quote whose customer has already had a phone conversation, needs a phone call: emails and revised quotes don't count for it.",
+    note: "The specification says 'within two business days', 'around day 7' and 'around day 14'. The exact windows (days 5–9 and 12–16) are developer defaults. Management decisions (December 2026): a revised quote counts as follow-up; emails count, automated ones (such as sequences) included; but a 3-D builder quote, or a quote whose customer has already had a phone conversation, needs a phone call: emails and revised quotes don't count for it. 16 December 2026: a quote passes when any one of the windows has a follow-up; it doesn't need all three.",
   },
   {
     key: "engagement",

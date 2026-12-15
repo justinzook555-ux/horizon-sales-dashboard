@@ -494,7 +494,12 @@ function readSalesforceSection(form: FormData, key: MappingSection, current: Sal
   const verified = form.get("verified") === "on";
   switch (key) {
     case "leads":
-      return { verified, productLineField: optional(form, "productLineField"), threeDFields: list(form, "threeDFields") };
+      return {
+        verified,
+        productLineField: optional(form, "productLineField"),
+        threeDFields: list(form, "threeDFields"),
+        phoneFields: form.has("phoneFields") ? list(form, "phoneFields") : current.leads.phoneFields,
+      };
     case "opportunities":
       return {
         verified,
@@ -504,6 +509,7 @@ function readSalesforceSection(form: FormData, key: MappingSection, current: Sal
         wonStageValues: list(form, "wonStageValues"),
         amountField: str(form, "amountField"),
         contactField: optional(form, "contactField"),
+        phoneFields: form.has("phoneFields") ? list(form, "phoneFields") : current.opportunities.phoneFields,
       };
     case "quotes":
       return {
@@ -531,6 +537,8 @@ function readSalesforceSection(form: FormData, key: MappingSection, current: Sal
         connectedIfSecondsAtLeast: secs ? Number(secs) : null,
         callKeyField: optional(form, "callKeyField"),
         occurredAtField: str(form, "occurredAtField"),
+        toNumberField: form.has("toNumberField") ? optional(form, "toNumberField") : current.calls.toNumberField,
+        fromNumberField: form.has("fromNumberField") ? optional(form, "fromNumberField") : current.calls.fromNumberField,
       };
     }
     case "emails":

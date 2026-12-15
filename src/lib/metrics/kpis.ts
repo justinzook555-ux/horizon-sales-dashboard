@@ -76,7 +76,7 @@ export function kpiValue(raw: KpiRaw, minSample: number): KpiValue {
     case "speed_to_contact":
       return pctVal(raw.result.sameDayRate.value, raw.result.sameDayRate.den, raw.result.coverage);
     case "follow_up":
-      return pctVal(raw.result.allMilestones.value, raw.result.allMilestones.den, raw.result.coverage);
+      return pctVal(raw.result.passed.value, raw.result.passed.den, raw.result.coverage);
     case "engagement":
       return pctVal(raw.result.rate.value, raw.result.rate.den, raw.result.coverage);
     case "talk_before_quote":
@@ -394,7 +394,7 @@ export function buildKpiCard(
 /** The quotes a delayed measure actually judged (see judgedSpan). */
 function judgedLabelOf(raw: KpiRaw, timezone: string): string | null {
   if (raw.key === "win_rate") return judgedSpan(raw.result.rows.filter((r) => r.mature), timezone);
-  if (raw.key === "follow_up") return judgedSpan(raw.result.rows.filter((r) => r.allComplete !== null), timezone);
+  if (raw.key === "follow_up") return judgedSpan(raw.result.rows.filter((r) => r.passed !== null), timezone);
   if (raw.key === "engagement") return judgedSpan(raw.result.rows.filter((r) => r.windowClosed), timezone);
   return null;
 }

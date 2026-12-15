@@ -20,7 +20,11 @@ import { quotedOppsInScope } from "./win-rate";
  * Metric 3: Follow-up compliance.
  *
  * For each quoted opportunity (first quote sent in range), each milestone
- * has a window measured from the first quote. A milestone is:
+ * has a window measured from the first quote. A quote passes when any one
+ * applicable window has a follow-up (management decision, 16 Dec 2026), or,
+ * with that rule switched off, only when every applicable window has one. It
+ * is judged once all its windows have closed, so a recent quote that passed
+ * early isn't counted while one that will fail isn't yet. A milestone is:
  * - completed: a qualifying activity happened inside its window
  * - missed: the window closed with no qualifying activity
  * - in_progress: the window has not closed yet and no follow-up has happened
@@ -62,7 +66,12 @@ export interface FollowUpRow {
   firstQuoteAt: Date;
   amount: number | null;
   milestones: { key: string; label: string; status: MilestoneStatus; final: boolean; windowEnd: Date; activityAt: Date | null }[];
+  /** Passed follow-up under the current rule; null until every window has closed (or none applied). */
+  passed: boolean | null;
+  /** Met every applicable window; null when not judged. */
   allComplete: boolean | null;
+  /** Met at least one applicable window; null when not judged. */
+  anyComplete: boolean | null;
   legacyCallWithin14: boolean | null;
   /** Why only a phone call counts on this quote (from when), or null when emails count too. */
   phoneOnly: PhoneOnly | null;
@@ -89,8 +98,12 @@ export interface MilestoneSummary {
 export interface FollowUpResult {
   quotes: number;
   milestones: MilestoneSummary[];
-  /** Headline: quotes that completed every applicable milestone. */
+  /** Headline: quotes that passed under the current rule (any one window, or every window). */
+  passed: Ratio;
+  /** Quotes that completed every applicable milestone. */
   allMilestones: Ratio;
+  /** Quotes that completed at least one applicable milestone. */
+  anyMilestone: Ratio;
   /** Historical comparison: any outbound call within 14 days of the quote. */
   legacyCallWithin14: Ratio;
   excludedBeforeCoverage: number;
@@ -228,6 +241,7 @@ export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRan
   }));
   const rows: FollowUpRow[] = [];
   let allNum = 0;
+  let anyNum = 0;
   let allDen = 0;
   let legacyNum = 0;
   let legacyDen = 0;
@@ -251,11 +265,15 @@ export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRan
     const final = results.every((r) => r.final);
     const applicable = results.filter((r) => r.status === "completed" || r.status === "missed");
     let allComplete: boolean | null = null;
+    let anyComplete: boolean | null = null;
     if (final && applicable.length > 0) {
       allComplete = applicable.every((r) => r.status === "completed");
+      anyComplete = applicable.some((r) => r.status === "completed");
       allDen++;
       if (allComplete) allNum++;
+      if (anyComplete) anyNum++;
     }
+    const passed = ctx.rules.followUpAnyWindowPasses ? anyComplete : allComplete;
 
     if (legacy !== null) {
       legacyDen++;
@@ -277,7 +295,9 @@ export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRan
         windowEnd: r.window.end,
         activityAt: r.activityAt,
       })),
+      passed,
       allComplete,
+      anyComplete,
       legacyCallWithin14: legacy,
       phoneOnly,
     });
@@ -288,7 +308,9 @@ export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRan
   return {
     quotes: rows.length,
     milestones: summaries,
+    passed: ratio(ctx.rules.followUpAnyWindowPasses ? anyNum : allNum, allDen),
     allMilestones: ratio(allNum, allDen),
+    anyMilestone: ratio(anyNum, allDen),
     legacyCallWithin14: ratio(legacyNum, legacyDen),
     excludedBeforeCoverage: excluded,
     coverage,

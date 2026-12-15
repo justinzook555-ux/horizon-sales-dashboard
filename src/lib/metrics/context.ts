@@ -2,6 +2,7 @@ import type { BusinessRules } from "@/lib/config/business-rules";
 import type { Activity, Dataset, Lead, Opportunity, Quote, SaleTransaction, SalesRep } from "@/lib/domain/types";
 import { calendarFromRules, dateKeyInTz, startOfDayInTz, type BusinessCalendar } from "@/lib/time/calendar";
 import type { Scope } from "./common";
+import { matchCallsByPhone, type PhoneMatchStats } from "./phone-match";
 
 /**
  * Everything the metric functions need, pre-processed once per request:
@@ -79,6 +80,10 @@ export interface MetricContext {
   dataQuality: DataQuality;
   activitiesFor(keys: string[]): Activity[];
   leadRelationKeys(lead: Lead): string[];
+  /** Records a call with nothing attached in Salesforce was linked to by its phone number (empty if none). */
+  phoneLinks(a: Activity): string[];
+  /** How calls with nothing attached fared when matched by phone number. */
+  phoneMatch: PhoneMatchStats;
 }
 
 export function includedReps(reps: SalesRep[]): SalesRep[] {
@@ -208,9 +213,12 @@ export function buildContext(dataset: Dataset, allReps: SalesRep[], rules: Busin
 
   // --- Activities: de-duplicate and index by related record ---
   const { kept: activities, removed: duplicateCallsRemoved } = dedupeActivities(dataset.activities);
+  // Calls logged with nothing attached are linked by their phone number where it identifies the customer.
+  const phone = matchCallsByPhone(activities, dataset.leads, dataset.opportunities);
+  const phoneLinks = (a: Activity): string[] => phone.keysByActivity.get(a.id) ?? [];
   const index = new Map<string, Activity[]>();
   for (const a of activities) {
-    for (const k of activityKeys(a)) {
+    for (const k of [...activityKeys(a), ...phoneLinks(a)]) {
       const list = index.get(k);
       if (list) list.push(a);
       else index.set(k, [a]);
@@ -329,6 +337,8 @@ export function buildContext(dataset: Dataset, allReps: SalesRep[], rules: Busin
     dataQuality,
     activitiesFor,
     leadRelationKeys,
+    phoneLinks,
+    phoneMatch: phone.stats,
   };
 }
 

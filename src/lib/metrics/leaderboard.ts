@@ -92,7 +92,7 @@ export function measureFor(key: LeaderboardKey, ctx: MetricContext, scope: Scope
       return { value: r.coverage.unavailable ? null : r.medianHours, sample: r.contacted };
     }
     case "follow_up": {
-      const r = computeFollowUp(ctx, scope, cohortRange(ctx, range, "follow_up").range).allMilestones;
+      const r = computeFollowUp(ctx, scope, cohortRange(ctx, range, "follow_up").range).passed;
       return { value: r.value, sample: r.den };
     }
     case "engagement": {

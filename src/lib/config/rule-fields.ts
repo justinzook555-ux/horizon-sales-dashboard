@@ -32,6 +32,11 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
   quoteCohortMaturityDays: { label: "Days before a quote can be judged won/lost", type: "int" },
   quoteAmountBasis: { label: "Quote value uses", type: "amount_basis" },
   followUpMilestones: { label: "Follow-up windows", type: "milestones", help: "Offsets count from the moment the first quote is sent." },
+  followUpAnyWindowPasses: {
+    label: "One window is enough to pass follow-up",
+    type: "bool",
+    help: "Yes: a quote passes when any one of the windows above has a follow-up. No: every window needs one.",
+  },
   followUpCountsOutboundCalls: { label: "Outbound calls count as follow-up", type: "bool" },
   followUpCountsPersonalEmails: { label: "Personal (non-automated) emails count as follow-up", type: "bool" },
   followUpCountsConnectedInboundCalls: { label: "Connected inbound calls count as follow-up", type: "bool" },

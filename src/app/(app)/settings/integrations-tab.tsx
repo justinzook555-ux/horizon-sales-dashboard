@@ -64,6 +64,8 @@ function List({ label, name, values, help }: { label: string; name: string; valu
 
 const THREE_D_HELP =
   "One per line. A checkbox or link field marks a record when it is ticked or filled in (e.g. X3D_Quote__c); for a picklist, add = and the values that count (e.g. c_form_source__c = Barn Builder). A quote is 3-D when its opportunity or the lead it came from is marked; 3-D quotes need a phone call for follow-up. Needs the 3-D builder database update (docs/SETUP.md, step 2) first. Leave empty if unused.";
+const PHONE_HELP =
+  "One API name per line. A call logged with no record attached is linked to the lead or customer whose number it dialed (or called from). Numbers are compared as 10 digits, so formatting doesn't matter.";
 
 function SectionFields({ k, m }: { k: MappingSection; m: SalesforceMapping }) {
   switch (k) {
@@ -72,6 +74,7 @@ function SectionFields({ k, m }: { k: MappingSection; m: SalesforceMapping }) {
         <>
           <Text label="Lead product line field" name="productLineField" value={m.leads.productLineField} placeholder="e.g. Product_Line__c" help="API name of the Lead field holding Barns, Sheds, Kennels, Greenhouses or Coops. Leave empty if leads have none." />
           <List label="Fields that mark a 3-D builder lead" name="threeDFields" values={m.leads.threeDFields} help={THREE_D_HELP} />
+          <List label="Lead phone fields" name="phoneFields" values={m.leads.phoneFields} help={PHONE_HELP} />
         </>
       );
     case "opportunities": {
@@ -80,6 +83,7 @@ function SectionFields({ k, m }: { k: MappingSection; m: SalesforceMapping }) {
         <>
           <Text label="Opportunity product line field" name="productLineField" value={o.productLineField} placeholder="e.g. Product_Line__c" />
           <List label="Fields that mark a 3-D builder opportunity" name="threeDFields" values={o.threeDFields} help={THREE_D_HELP} />
+          <List label="Customer phone fields (read through the opportunity)" name="phoneFields" values={o.phoneFields} help={PHONE_HELP} />
           <List
             label="Stages that count as a sale"
             name="wonStageValues"
@@ -138,6 +142,8 @@ function SectionFields({ k, m }: { k: MappingSection; m: SalesforceMapping }) {
           </label>
           <Text label="Telephony session id (for removing duplicates)" name="callKeyField" value={c.callKeyField} />
           <Text label="When the call happened" name="occurredAtField" value={c.occurredAtField} help="CreatedDate is when the task was logged. Use another field if RingCentral records the call start separately." />
+          <Text label="Number dialed (outbound calls)" name="toNumberField" value={c.toNumberField} help="Used to match a call logged with nothing attached to the lead or customer with that number. Leave empty to turn matching off." />
+          <Text label="Caller's number (inbound calls)" name="fromNumberField" value={c.fromNumberField} />
         </>
       );
     }

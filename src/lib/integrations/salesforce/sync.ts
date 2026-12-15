@@ -4,6 +4,7 @@ import { salesforceConfigured } from "@/lib/env";
 import { supabaseAdmin, upsertChunks } from "@/lib/supabase/admin";
 import { acquireJob, finishRun, getWatermark, loadSalesforceMapping, setWatermark, startRun, type RunHandle } from "../store";
 import { ApiLimitError, SalesforceClient, soqlDateTime, soqlString, type SalesforceRecord } from "./client";
+import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
 import { blockingReason, enabledSections, type SalesforceMapping } from "./mapping";
 import {
   leadFields,
@@ -19,6 +20,7 @@ import {
   userFields,
   userRow,
   type EmailInfo,
+  type RowOptions,
 } from "./normalize";
 
 /**
@@ -38,6 +40,13 @@ import {
  * sent), read only when the Quotes mapping says so. They go into sf_quotes
  * next to the quote records. Reading them is never allowed to stop the rest
  * of the sync: a failure is reported and the run is marked partial.
+ *
+ * Phone numbers (used to match calls logged with no record attached) are
+ * read with every call, lead and opportunity. Records imported before that
+ * are read once more by a one-off pass per object, which runs after the
+ * normal sync until it reaches the present and then never again. Lead and
+ * opportunity numbers need the database update that adds their "phones"
+ * column; until it has been run they are skipped and nothing else changes.
  */
 
 export type SalesforceObject = "users" | "leads" | "opportunities" | "quotes" | "tasks" | "quote_files";
@@ -85,21 +94,23 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
   const blocked = blockingReason(mapping);
   const enabled = enabledSections(mapping);
   const notes: string[] = [];
+  const phones = await phoneColumns();
+  const ctx: SyncContext = { client, run, deadline, m: mapping, tz: rules.timezone, enabled, notes, phones, emailsWithoutMessage: 0, phonesOff: new Set() };
 
   try {
     // The user list needs no field mapping, and lets admins pick reps.
-    await syncObject("users", client, run, deadline, mapping, rules.timezone, enabled, notes);
+    await syncObject("users", ctx);
     if (blocked) {
       run.details = { ...run.details, blocked };
       await finishRun(run, "blocked", blocked);
       return { status: "blocked", message: blocked, read: run.read, written: run.written };
     }
     for (const obj of ["leads", "opportunities", "quotes", "tasks"] as const) {
-      await syncObject(obj, client, run, deadline, mapping, rules.timezone, enabled, notes);
+      await syncObject(obj, ctx);
     }
     let filesFailed = false;
     try {
-      await syncObject("quote_files", client, run, deadline, mapping, rules.timezone, enabled, notes);
+      await syncObject("quote_files", ctx);
     } catch (e) {
       if (e instanceof OutOfTime || e instanceof ApiLimitError) throw e;
       filesFailed = true;
@@ -107,8 +118,27 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
       run.details = { ...run.details, quote_files: { error: why } };
       notes.push(`Quote PDFs could not be read, so revised quotes are not up to date (${why}).`);
     }
+    let phonesFailed = false;
+    try {
+      await backfillPhones(ctx, rules.callDataAvailableFrom);
+    } catch (e) {
+      if (e instanceof OutOfTime || e instanceof ApiLimitError) throw e;
+      phonesFailed = true;
+      const why = e instanceof Error ? e.message : String(e);
+      run.details = { ...run.details, phones: { error: why } };
+      notes.push(`Older phone numbers could not be read, so some calls can't be matched yet (${why}).`);
+    }
+    if (ctx.emailsWithoutMessage) {
+      run.details = { ...run.details, emailsWithoutMessage: ctx.emailsWithoutMessage };
+      notes.push(
+        `${ctx.emailsWithoutMessage.toLocaleString("en-US")} email ${ctx.emailsWithoutMessage === 1 ? "activity" : "activities"} had no matching email and ${ctx.emailsWithoutMessage === 1 ? "was" : "were"} left out (Connections & data → Emails decides).`,
+      );
+    }
+    if (!phones.leads || !phones.opportunities) {
+      notes.push("Phone matching is waiting for its one-time database update (supabase/migrations/20261216000001_phone_matching.sql).");
+    }
     run.details = { ...run.details, apiUsage: client.apiUsage, apiCalls: client.calls };
-    const status = filesFailed ? "partial" : "success";
+    const status = filesFailed || phonesFailed ? "partial" : "success";
     const msg = [filesFailed ? "Up to date except quote PDFs." : "Up to date.", ...notes].join(" ");
     await finishRun(run, status, msg);
     return { status, message: msg, read: run.read, written: run.written };
@@ -166,6 +196,38 @@ export function quoteFilesSoql(where: string): string {
   return `SELECT ${quoteFileFields().join(", ")} FROM ContentDocumentLink WHERE LinkedEntityId IN (SELECT Id FROM Opportunity WHERE CreatedDate >= ${soqlDateTime(initialWatermark())}) AND ContentDocument.FileExtension = 'pdf' AND ${where}`;
 }
 
+interface SyncContext {
+  client: SalesforceClient;
+  run: RunHandle;
+  deadline: number;
+  m: SalesforceMapping;
+  tz: string;
+  enabled: Set<string>;
+  notes: string[];
+  /** Which tables have their "phones" column yet. */
+  phones: { leads: boolean; opportunities: boolean };
+  /** Email tasks read this run that had no email message and were left out. */
+  emailsWithoutMessage: number;
+  /** Objects whose phone fields Salesforce refused this run (read without them). */
+  phonesOff: Set<SalesforceObject>;
+}
+
+/** Whether a column exists yet (a later database update may not have been run). */
+async function columnExists(table: string, column: string): Promise<boolean> {
+  const { error } = await supabaseAdmin().from(table).select(column).limit(1);
+  return !error;
+}
+
+async function phoneColumns(): Promise<SyncContext["phones"]> {
+  const [leads, opportunities] = await Promise.all([columnExists("sf_leads", "phones"), columnExists("sf_opportunities", "phones")]);
+  return { leads, opportunities };
+}
+
+const rowOptions = (obj: SalesforceObject, ctx: SyncContext): RowOptions => ({
+  // Phones refused this run: leave the stored numbers as they are rather than blanking them.
+  phones: ctx.phonesOff.has(obj) ? false : obj === "leads" ? ctx.phones.leads : obj === "opportunities" ? ctx.phones.opportunities : false,
+});
+
 const TABLE: Record<SalesforceObject, string> = {
   users: "sf_users",
   leads: "sf_leads",
@@ -175,57 +237,144 @@ const TABLE: Record<SalesforceObject, string> = {
   quote_files: "sf_quotes",
 };
 
-async function syncObject(
-  obj: SalesforceObject,
-  client: SalesforceClient,
-  run: RunHandle,
-  deadline: number,
-  m: SalesforceMapping,
-  tz: string,
-  enabled: Set<string>,
-  notes: string[],
-) {
+async function syncObject(obj: SalesforceObject, ctx: SyncContext) {
   const mark = (await getWatermark("salesforce", obj)) ?? (obj === "users" ? new Date(0) : initialWatermark());
-  const soql = soqlFor(obj, m, mark, enabled);
+  const soql = soqlFor(obj, ctx.m, mark, ctx.enabled);
   if (!soql) return;
+  // File links can't be read with deleted records included; the nightly check removes deleted ones.
+  const includeDeleted = obj !== "users" && obj !== "quote_files";
+  try {
+    await readInto(obj, obj, soql, includeDeleted, ctx);
+  } catch (e) {
+    // A phone field the dashboard's Salesforce user can't read must never stop the sync:
+    // read the object again without phone numbers, and say so.
+    if (!PHONE_OBJECTS.includes(obj) || !isFieldError(e) || ctx.phonesOff.has(obj)) throw e;
+    ctx.phonesOff.add(obj);
+    ctx.notes.push(`Phone numbers couldn't be read for ${obj === "tasks" ? "calls" : obj} (${e instanceof Error ? e.message.slice(0, 160) : String(e)}), so those can't be matched by number. Check the phone fields under Connections & data and the Salesforce user's field access.`);
+    const retry = soqlFor(obj, withoutPhones(ctx.m), mark, ctx.enabled);
+    if (retry) await readInto(obj, obj, retry, includeDeleted, ctx);
+  }
+}
 
+const PHONE_OBJECTS: SalesforceObject[] = ["leads", "opportunities", "tasks"];
+
+/** Salesforce's answer when a query names a field that doesn't exist or can't be read. */
+export function isFieldError(e: unknown): boolean {
+  return /INVALID_FIELD|No such column|didn't understand relationship/i.test(e instanceof Error ? e.message : String(e));
+}
+
+/** The mapping with every phone field left out (the sync's fallback). */
+export function withoutPhones(m: SalesforceMapping): SalesforceMapping {
+  return {
+    ...m,
+    leads: { ...m.leads, phoneFields: [] },
+    opportunities: { ...m.opportunities, phoneFields: [] },
+    calls: { ...m.calls, toNumberField: null, fromNumberField: null },
+  };
+}
+
+/**
+ * Read every page of `soql` into the object's table, saving the bookmark
+ * `state` after each page and stopping (to continue next run) once the
+ * run's time is up.
+ */
+async function readInto(obj: SalesforceObject, state: string, soql: string, includeDeleted: boolean, ctx: SyncContext) {
+  const { client, run, deadline, tz, enabled, notes } = ctx;
+  const m = ctx.phonesOff.has(obj) ? withoutPhones(ctx.m) : ctx.m;
   let read = 0;
   let written = 0;
-  // File links can't be read with deleted records included; the nightly check removes deleted ones.
-  for await (const page of client.queryPages(soql, obj !== "users" && obj !== "quote_files")) {
+  for await (const page of client.queryPages(soql, includeDeleted)) {
     if (!page.length) continue;
     let rows: Record<string, unknown>[];
     if (obj === "tasks") {
       const emailInfo = enabled.has("emails") ? await emailDetails(client, page, notes) : new Map<string, EmailInfo>();
       rows = page.map((r) => taskRow(r, { mapping: m, tz, enabled, emailByActivityId: emailInfo })).filter(isRow);
+      // Email tasks with no email message are left out under the Emails setting; say how many,
+      // because automated sequences can be logged that way and then never count as follow-up.
+      if (enabled.has("emails") && m.emails.taskWithoutMessage === "ignore") {
+        const skipped = page.filter((r) => String(r.TaskSubtype ?? "").toLowerCase() === "email" && r.IsDeleted !== true && !emailInfo.has(r.Id)).length;
+        if (skipped) ctx.emailsWithoutMessage += skipped;
+      }
       // Deleted tasks that no longer convert still need removing if imported earlier.
       const deletedIds = page.filter((r) => r.IsDeleted === true).map((r) => r.Id);
       if (deletedIds.length) await markDeleted("activities", deletedIds);
     } else {
-      rows = page.map((r) => convert(obj, r, m, tz)).filter(isRow);
+      rows = page.map((r) => convert(obj, r, m, tz, rowOptions(obj, ctx))).filter(isRow);
     }
     const stamp = new Date(String(page[page.length - 1].SystemModstamp));
     written += await upsertChunks(TABLE[obj], rows.map((r) => ({ ...r, synced_at: new Date().toISOString() })));
     read += page.length;
     run.read += page.length;
     run.written += rows.length;
-    if (!Number.isNaN(stamp.getTime())) await setWatermark("salesforce", obj, stamp);
+    if (!Number.isNaN(stamp.getTime())) await setWatermark("salesforce", state, stamp);
     if (Date.now() > deadline) {
-      run.details = { ...run.details, [obj]: { read, written, stoppedEarly: true } };
+      run.details = { ...run.details, [state]: { read, written, stoppedEarly: true } };
       throw new OutOfTime();
     }
   }
-  run.details = { ...run.details, [obj]: { read, written } };
+  run.details = { ...run.details, [state]: { read, written } };
 }
 
-function convert(obj: SalesforceObject, r: SalesforceRecord, m: SalesforceMapping, tz: string) {
+/** Bookmark of a one-off pass that has finished. */
+export const PASS_DONE = new Date(Date.UTC(2999, 11, 31));
+
+/**
+ * The one-off passes that read phone numbers for records imported before
+ * phone matching: calls since shortly before call data begins, the leads the
+ * dashboard reads (recent or converted) and every opportunity. Each keeps its
+ * own bookmark so it continues where it stopped, and is marked done once it
+ * reaches the present. Lead and opportunity passes wait for their column.
+ */
+export function phonePasses(m: SalesforceMapping, enabled: Set<string>, phones: SyncContext["phones"], callDataFrom: string, tz: string) {
+  const callsFrom = soqlDateTime(startOfDayInTz(addDaysToKey(callDataFrom, -90), tz));
+  const leadsFrom = soqlDateTime(startOfDayInTz(addDaysToKey(callDataFrom, -1), tz));
+  const order = "ORDER BY SystemModstamp ASC, Id ASC";
+  const passes: { obj: SalesforceObject; state: string; soql: (since: Date) => string }[] = [];
+  // A pass with no phone field to read would re-read records for nothing.
+  if (enabled.has("calls") && (m.calls.toNumberField || m.calls.fromNumberField)) {
+    passes.push({
+      obj: "tasks",
+      state: "phones_calls",
+      soql: (since) =>
+        `SELECT ${taskFields(m).join(", ")} FROM Task WHERE SystemModstamp >= ${soqlDateTime(since)} AND ${m.calls.directionField} != null AND CreatedDate >= ${callsFrom} ${order}`,
+    });
+  }
+  if (phones.leads && enabled.has("leads") && m.leads.phoneFields.length) {
+    passes.push({
+      obj: "leads",
+      state: "phones_leads",
+      soql: (since) =>
+        `SELECT ${leadFields(m).join(", ")} FROM Lead WHERE SystemModstamp >= ${soqlDateTime(since)} AND (CreatedDate >= ${leadsFrom} OR IsConverted = true) ${order}`,
+    });
+  }
+  if (phones.opportunities && enabled.has("opportunities") && m.opportunities.phoneFields.length) {
+    passes.push({
+      obj: "opportunities",
+      state: "phones_opportunities",
+      soql: (since) => `SELECT ${opportunityFields(m).join(", ")} FROM Opportunity WHERE SystemModstamp >= ${soqlDateTime(since)} ${order}`,
+    });
+  }
+  return passes;
+}
+
+async function backfillPhones(ctx: SyncContext, callDataFrom: string) {
+  for (const p of phonePasses(ctx.m, ctx.enabled, ctx.phones, callDataFrom, ctx.tz)) {
+    if (ctx.phonesOff.has(p.obj)) continue; // its phone fields can't be read: nothing to fill in
+    const mark = await getWatermark("salesforce", p.state);
+    if (mark && mark.getTime() >= PASS_DONE.getTime()) continue;
+    await readInto(p.obj, p.state, p.soql(mark ?? initialWatermark()), false, ctx);
+    await setWatermark("salesforce", p.state, PASS_DONE);
+  }
+}
+
+function convert(obj: SalesforceObject, r: SalesforceRecord, m: SalesforceMapping, tz: string, opts: RowOptions) {
   switch (obj) {
     case "users":
       return userRow(r);
     case "leads":
-      return leadRow(r, m, tz);
+      return leadRow(r, m, tz, opts);
     case "opportunities":
-      return opportunityRow(r, m, tz);
+      return opportunityRow(r, m, tz, opts);
     case "quotes":
       return quoteRow(r, m, tz);
     case "quote_files":

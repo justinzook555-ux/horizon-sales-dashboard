@@ -139,7 +139,8 @@ export async function DataChecksTab({ viewer, preset }: { viewer: Viewer; preset
               <tr>
                 <th className="px-4 py-2 text-left">Kind</th>
                 <th className="px-4 py-2 text-right">Records</th>
-                <th className="px-4 py-2 text-right">Linked to a customer record</th>
+                <th className="px-4 py-2 text-right">Attached in Salesforce</th>
+                <th className="px-4 py-2 text-right">Matched by phone number</th>
               </tr>
             </thead>
             <tbody>
@@ -148,6 +149,7 @@ export async function DataChecksTab({ viewer, preset }: { viewer: Viewer; preset
                   <td className="px-4 py-2">{a.kind}</td>
                   <td className={cn("px-4 py-2 text-right tabular", a.total === 0 && "text-bad-ink")}>{a.total.toLocaleString("en-US")}</td>
                   <td className="px-4 py-2 text-right tabular">{a.total ? `${((a.linked / a.total) * 100).toFixed(0)}%` : "—"}</td>
+                  <td className="px-4 py-2 text-right tabular">{a.total && a.byPhone ? `${((a.byPhone / a.total) * 100).toFixed(0)}%` : "—"}</td>
                 </tr>
               ))}
             </tbody>

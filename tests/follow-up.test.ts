@@ -34,6 +34,35 @@ describe("follow-up compliance", () => {
     expect(r.allMilestones.value).toBe(0);
   });
 
+  it("passes a quote with a follow-up in any one window (management rule, 16 Dec 2026)", () => {
+    const acts = (id: string) => [call({ ownerId: REP_A, occurredAt: et("2026-10-13", "09:00"), direction: "outbound", opportunityId: id })];
+    const any = computeFollowUp(setup(acts).c, ONLY_A, R);
+    expect(DEFAULT_BUSINESS_RULES.followUpAnyWindowPasses).toBe(true);
+    expect(any.passed).toEqual({ num: 1, den: 1, value: 100 });
+    expect(any.rows[0]).toMatchObject({ passed: true, anyComplete: true, allComplete: false });
+    expect(any.allMilestones.value).toBe(0);
+    // With the rule switched off, every window needs a follow-up again.
+    const every = computeFollowUp(setup(acts, undefined, { followUpAnyWindowPasses: false }).c, ONLY_A, R);
+    expect(every.passed).toEqual({ num: 0, den: 1, value: 0 });
+  });
+
+  it("fails a quote only when no window had a follow-up", () => {
+    const r = computeFollowUp(setup(() => []).c, ONLY_A, R);
+    expect(r.passed).toEqual({ num: 0, den: 1, value: 0 });
+    expect(r.rows[0].passed).toBe(false);
+  });
+
+  it("judges a quote only once all its windows have closed, even if it passed early", () => {
+    const o = opp({ ownerId: REP_A });
+    const sent = et("2026-12-01", "10:00");
+    const early = call({ ownerId: REP_A, occurredAt: et("2026-12-02", "10:00"), direction: "outbound", opportunityId: o.id });
+    const c = ctx({ opportunities: [o], quotes: [quote(o.id, sent)], activities: [early] }, asOf);
+    const r = computeFollowUp(c, ONLY_A, range("2026-12-01", "2026-12-11"));
+    expect(r.rows[0].milestones[0].status).toBe("completed");
+    expect(r.rows[0].passed).toBeNull();
+    expect(r.passed.den).toBe(0);
+  });
+
   it("does not let one activity satisfy two milestones, even if windows overlap", () => {
     const rules = {
       followUpMilestones: [

@@ -1,4 +1,5 @@
 import { PRODUCT_LINES } from "@/lib/config/roster";
+import { normalizePhone, phonesFrom } from "@/lib/phone";
 import { startOfDayInTz } from "@/lib/time/calendar";
 import { readField, type SalesforceRecord } from "./soql";
 import type { SalesforceMapping } from "./mapping";
@@ -108,7 +109,7 @@ export function leadFields(m: SalesforceMapping): string[] {
   return uniq([
     "Id", "OwnerId", "CreatedDate", "Name", "Status", "IsConverted",
     "ConvertedOpportunityId", "ConvertedContactId", "ConvertedAccountId",
-    "IsDeleted", "SystemModstamp", m.leads.productLineField, ...flagFieldNames(m.leads.threeDFields),
+    "IsDeleted", "SystemModstamp", m.leads.productLineField, ...flagFieldNames(m.leads.threeDFields), ...m.leads.phoneFields,
   ]);
 }
 
@@ -117,7 +118,7 @@ export function opportunityFields(m: SalesforceMapping): string[] {
   return uniq([
     "Id", "OwnerId", "Name", "AccountId", "Account.Name", "StageName", "IsClosed", "IsWon",
     "CloseDate", "CreatedDate", "IsDeleted", "SystemModstamp",
-    o.amountField, o.closedAtField, o.contactField, o.productLineField, ...flagFieldNames(o.threeDFields),
+    o.amountField, o.closedAtField, o.contactField, o.productLineField, ...flagFieldNames(o.threeDFields), ...o.phoneFields,
   ]);
 }
 
@@ -145,11 +146,22 @@ export function taskFields(m: SalesforceMapping): string[] {
   return uniq([
     "Id", "OwnerId", "CreatedById", "CreatedDate", "Subject", "Type", "TaskSubtype",
     "WhoId", "WhatId", "AccountId", "IsDeleted", "SystemModstamp",
-    c.directionField, c.durationSecondsField, c.resultField, c.callKeyField, c.occurredAtField,
+    c.directionField, c.durationSecondsField, c.resultField, c.callKeyField, c.occurredAtField, c.toNumberField, c.fromNumberField,
   ]);
 }
 
 // --- Row builders -----------------------------------------------------------
+
+/**
+ * Options for rows whose newer columns may not exist yet: phone numbers are
+ * only written once the database update that adds them has been run.
+ */
+export interface RowOptions {
+  phones?: boolean;
+}
+
+const phoneColumn = (r: SalesforceRecord, fields: string[], opts: RowOptions) =>
+  opts.phones ? { phones: phonesFrom(fields.map((f) => readField(r, f))) } : {};
 
 export function userRow(r: SalesforceRecord): Row {
   return {
@@ -161,7 +173,7 @@ export function userRow(r: SalesforceRecord): Row {
   };
 }
 
-export function leadRow(r: SalesforceRecord, m: SalesforceMapping, tz: string): Row | null {
+export function leadRow(r: SalesforceRecord, m: SalesforceMapping, tz: string, opts: RowOptions = {}): Row | null {
   const created = parseSfDate(r.CreatedDate, tz);
   const owner = str(r.OwnerId);
   if (!created || !owner) return null;
@@ -180,10 +192,11 @@ export function leadRow(r: SalesforceRecord, m: SalesforceMapping, tz: string): 
     system_modstamp: str(r.SystemModstamp),
     // Only written once a 3-D field is chosen (the column comes with a later database update).
     ...(m.leads.threeDFields.length ? { is_3d: flaggedBy(r, m.leads.threeDFields) } : {}),
+    ...phoneColumn(r, m.leads.phoneFields, opts),
   };
 }
 
-export function opportunityRow(r: SalesforceRecord, m: SalesforceMapping, tz: string): Row | null {
+export function opportunityRow(r: SalesforceRecord, m: SalesforceMapping, tz: string, opts: RowOptions = {}): Row | null {
   const o = m.opportunities;
   const created = parseSfDate(r.CreatedDate, tz);
   const owner = str(r.OwnerId);
@@ -215,6 +228,7 @@ export function opportunityRow(r: SalesforceRecord, m: SalesforceMapping, tz: st
     is_deleted: Boolean(r.IsDeleted),
     system_modstamp: str(r.SystemModstamp),
     ...(o.threeDFields.length ? { is_3d: flaggedBy(r, o.threeDFields) } : {}),
+    ...phoneColumn(r, o.phoneFields, opts),
   };
 }
 
@@ -328,7 +342,7 @@ export function taskRow(r: SalesforceRecord, ctx: TaskContext): Row | null {
     result: null as string | null,
     duration_seconds: null as number | null,
     call_key: null as string | null,
-    phone_number: null,
+    phone_number: null as string | null,
   };
 
   // 1. Calls: a task with a call direction value.
@@ -342,6 +356,8 @@ export function taskRow(r: SalesforceRecord, ctx: TaskContext): Row | null {
     if (!occurred) return null;
     const duration = num(readField(r, m.calls.durationSecondsField));
     const seconds = duration === null ? null : Math.max(0, Math.round(duration));
+    // The customer's end of the call: who was dialed, or who called in.
+    const numberField = direction === "outbound" ? m.calls.toNumberField : m.calls.fromNumberField;
     return {
       ...base,
       source: "salesforce_task",
@@ -351,6 +367,7 @@ export function taskRow(r: SalesforceRecord, ctx: TaskContext): Row | null {
       result: callResult(r, m, seconds),
       duration_seconds: seconds,
       call_key: str(readField(r, m.calls.callKeyField)),
+      phone_number: numberField ? normalizePhone(readField(r, numberField)) : null,
       is_automated: byAutomation,
     };
   }

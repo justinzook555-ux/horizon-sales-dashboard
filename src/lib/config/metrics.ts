@@ -70,11 +70,11 @@ export const MEASURES: Record<MeasureKey, MeasureDef> = {
   },
   follow_up_all_pct: {
     key: "follow_up_all_pct",
-    label: "Follow-up compliance (all milestones)",
+    label: "Follow-up compliance",
     unit: "percent",
     direction: "higher_is_better",
     targetable: true,
-    description: "Quotes that received follow-up at every applicable milestone.",
+    description: "Quotes that received a qualifying follow-up in at least one window (or in every window, if the rule says so).",
   },
   follow_up_legacy_call14_pct: {
     key: "follow_up_legacy_call14_pct",

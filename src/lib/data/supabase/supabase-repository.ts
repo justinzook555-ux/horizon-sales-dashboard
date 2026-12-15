@@ -54,6 +54,9 @@ const ACTIVITY_COLUMNS =
 
 /** Days of activities read before the call-data start date. */
 export const ACTIVITY_MARGIN_DAYS = 90;
+
+/** A text[] column of phone numbers (absent before its database update). */
+const phoneList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0) : []);
 const laterIso = (a: string, b: string) => (Date.parse(a) >= Date.parse(b) ? a : b);
 const SALES_COLUMNS = "*";
 
@@ -161,18 +164,22 @@ export class SupabaseRepository implements DataRepository {
 
     // The 3-D builder flag came with a later database update; read without
     // it (every record "not 3-D") until that update has been run.
-    const [leads3d, opps3d, useQb] = await Promise.all([
+    // Phone numbers likewise (they let calls with no record attached be matched).
+    const [leads3d, opps3d, leadPhones, oppPhones, useQb] = await Promise.all([
       this.hasColumn("sf_leads", "is_3d"),
       this.hasColumn("sf_opportunities", "is_3d"),
+      this.hasColumn("sf_leads", "phones"),
+      this.hasColumn("sf_opportunities", "phones"),
       this.useQuickBooksForSales(),
     ]);
+    const withColumns = (base: string, extra: [boolean, string][]) => [base, ...extra.filter(([on]) => on).map(([, c]) => c)].join(", ");
 
     // What each table contributes, as a database filter (full read) and as
     // the same test on one row (applying changes). Keep the two in step.
     const specs: Record<TableName, TableSpec | null> = {
       leads: {
         table: "sf_leads",
-        columns: leads3d ? `${LEAD_COLUMNS}, is_3d` : LEAD_COLUMNS,
+        columns: withColumns(LEAD_COLUMNS, [[leads3d, "is_3d"], [leadPhones, "phones"]]),
         timeColumn: "created_at",
         from: wide,
         extra: `created_at.gte."${leadsFrom}",is_converted.eq.true`,
@@ -180,7 +187,7 @@ export class SupabaseRepository implements DataRepository {
       },
       opportunities: {
         table: "sf_opportunities",
-        columns: opps3d ? `${OPPORTUNITY_COLUMNS}, is_3d` : OPPORTUNITY_COLUMNS,
+        columns: withColumns(OPPORTUNITY_COLUMNS, [[opps3d, "is_3d"], [oppPhones, "phones"]]),
         timeColumn: "created_at",
         from: wide,
         keep: (r) => !isDeletedRow(r) && onOrAfter(r, "created_at", wide),
@@ -210,7 +217,7 @@ export class SupabaseRepository implements DataRepository {
           }
         : null,
     };
-    const key = [wide, leadsFrom, activitiesFrom, salesFrom, leads3d, opps3d, useQb].join("|");
+    const key = [wide, leadsFrom, activitiesFrom, salesFrom, leads3d, opps3d, leadPhones, oppPhones, useQb].join("|");
 
     const started = Date.now();
     const store = rawStore.get();
@@ -256,6 +263,7 @@ export class SupabaseRepository implements DataRepository {
       convertedContactId: s(r.converted_contact_id),
       convertedAccountId: s(r.converted_account_id),
       is3d: r.is_3d === true,
+      phones: phoneList(r.phones),
     }));
     const opportunities: Opportunity[] = oppRows.map((r) => ({
       id: String(r.id),
@@ -273,6 +281,7 @@ export class SupabaseRepository implements DataRepository {
       closedAt: d(r.closed_at),
       createdAt: new Date(r.created_at as string),
       amount: n(r.amount),
+      phones: phoneList(r.phones),
     }));
     // Salesforce records the conversion on the Lead; copy it onto the opportunity
     // so calls made while it was still a lead count toward its quote.

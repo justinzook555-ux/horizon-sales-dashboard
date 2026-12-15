@@ -8,15 +8,17 @@ carry seven supporting figures, which are not scored:
 
 1. Quote win rate (by quote cohort, count and dollars)
 2. Speed to first contact on new leads
-3. Follow-up compliance after a quote (day 2, around day 7, around day 14)
+3. Follow-up compliance after a quote (day 2, around day 7, around day 14;
+   one window with a follow-up is enough to pass)
 4. Customer engagement within 14 days of a quote
 5. Talk before quote (a real conversation before the first quote)
 6. Dollars sold and average deal size
 7. Calls and talk time (RingCentral logs, available from September 16, 2026)
 
 Data comes from Salesforce (leads, opportunities, quotes, and the RingCentral
-call logs that RingCentral writes into Salesforce as Tasks) and QuickBooks
-Online (official sales). The dashboard **never** changes Salesforce or
+call logs that RingCentral writes into Salesforce as Tasks; a call logged
+with no record attached is matched to the customer by phone number) and
+QuickBooks Online (official sales). The dashboard **never** changes Salesforce or
 QuickBooks records and never contacts customers.
 
 ## Where things stand

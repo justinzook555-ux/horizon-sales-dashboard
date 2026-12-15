@@ -1,3 +1,4 @@
+import { formatPhone } from "@/lib/phone";
 import type { ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity } from "@/lib/domain/types";
 import { businessDayDeadline, dateKeyInTz } from "@/lib/time/calendar";
@@ -201,8 +202,11 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
       const mine = related.filter((a) => byAllowedUser(a, q.ownerId, rules));
       const results = evaluateMilestones(ctx, q, mine);
       const followUps = followUpEvents(ctx, q, mine);
+      // With "one window is enough", a quote with a follow-up in any window has passed: nothing more is due.
+      const anyWindow = rules.followUpAnyWindowPasses;
+      const passed = anyWindow && results.some((r) => r.status === "completed");
       // Work still possible: the milestone whose window is open now and has no follow-up yet.
-      const open = results.find((r) => r.status === "in_progress" && r.window.start.getTime() <= now);
+      const open = passed ? undefined : results.find((r) => r.status === "in_progress" && r.window.start.getTime() <= now);
       if (open) {
         const timing = timingFor(open.window.end, q.firstQuoteAt, ctx);
         const p: Priority = timing === "today" ? (highValue ? "high" : "medium") : "low";
@@ -210,13 +214,17 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
         priority = maxPriority(priority, p);
       }
       // On record: the most recent missed milestone, unless follow-up has happened since.
-      // Its window has closed, so nothing done now changes that miss.
-      const missed = [...results].reverse().find((r) => r.status === "missed");
+      // Its window has closed, so nothing done now changes that miss. With
+      // "one window is enough", a quote has only failed once every window
+      // has closed without one; until then a later window can still pass it.
+      const failed = !anyWindow || (results.every((r) => r.final) && !results.some((r) => r.status === "completed"));
+      const missed = failed ? [...results].reverse().find((r) => r.status === "missed") : undefined;
       if (missed) {
         const since = followUps.some((a) => a.occurredAt.getTime() > missed.window.end.getTime());
         if (!since) {
           const p: Priority = highValue ? "high" : "medium";
-          reasons.push({ code: "follow_up_missed", label: `Missed follow-up: ${missed.window.label.toLowerCase()}`, priority: p, verified: true, due: missed.window.end, timing: "expired" });
+          const label = anyWindow ? "Missed follow-up: no follow-up in any window" : `Missed follow-up: ${missed.window.label.toLowerCase()}`;
+          reasons.push({ code: "follow_up_missed", label, priority: p, verified: true, due: missed.window.end, timing: "expired" });
           priority = maxPriority(priority, p);
         }
       }
@@ -270,18 +278,26 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
     if (!scopeHasRep(scope, c.ownerId)) continue;
     const t = c.occurredAt.getTime();
     if (t < callCutoff || t > now) continue;
+    // The caller: the records attached in Salesforce, else those their number matched.
     const keys = [
-      c.opportunityId && `opp:${c.opportunityId}`,
-      c.leadId && `lead:${c.leadId}`,
-      c.contactId && `contact:${c.contactId}`,
-      c.accountId && `account:${c.accountId}`,
-    ].filter((k): k is string => Boolean(k));
+      ...[
+        c.opportunityId && `opp:${c.opportunityId}`,
+        c.leadId && `lead:${c.leadId}`,
+        c.contactId && `contact:${c.contactId}`,
+        c.accountId && `account:${c.accountId}`,
+      ].filter((k): k is string => Boolean(k)),
+      ...ctx.phoneLinks(c),
+    ];
     if (!keys.length && !c.phoneNumber) continue;
-    const opp = c.opportunityId ? ctx.oppById.get(c.opportunityId) : undefined;
-    const lead = c.leadId ? ctx.leadById.get(c.leadId) : undefined;
+    const linkedId = (kind: string) => keys.find((k) => k.startsWith(`${kind}:`))?.slice(kind.length + 1);
+    const oppId = c.opportunityId ?? linkedId("opp");
+    const leadId = c.leadId ?? linkedId("lead");
+    const opp = oppId ? ctx.oppById.get(oppId) : undefined;
+    const lead = leadId ? ctx.leadById.get(leadId) : undefined;
     const pl = opp?.productLine ?? (lead ? leadProductLine(ctx, lead) : null);
     if (scope.productLine && pl !== scope.productLine) continue;
-    const returned = (keys.length ? ctx.activitiesFor(keys) : ctx.calls.filter((x) => x.phoneNumber && x.phoneNumber === c.phoneNumber)).some(
+    const sameNumber = c.phoneNumber ? ctx.calls.filter((x) => x.phoneNumber === c.phoneNumber) : [];
+    const returned = [...(keys.length ? ctx.activitiesFor(keys) : []), ...sameNumber].some(
       (a) =>
         a.occurredAt.getTime() > t &&
         a.kind === "call" &&
@@ -290,9 +306,9 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
     if (returned) continue;
     items.push({
       id: `call:${c.id}`,
-      recordType: c.opportunityId ? "Opportunity" : c.leadId ? "Lead" : "Task",
-      recordId: c.opportunityId ?? c.leadId ?? c.id,
-      customerName: opp?.accountName ?? opp?.name ?? lead?.name ?? c.phoneNumber ?? "Unknown caller",
+      recordType: oppId ? "Opportunity" : leadId ? "Lead" : "Task",
+      recordId: oppId ?? leadId ?? c.id,
+      customerName: opp?.accountName ?? opp?.name ?? lead?.name ?? formatPhone(c.phoneNumber) ?? "Unknown caller",
       repId: c.ownerId,
       productLine: pl,
       quoteValue: null,

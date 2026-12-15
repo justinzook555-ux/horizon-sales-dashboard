@@ -341,7 +341,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       const p = per((s) => computeFollowUp(w.ctx, s, range));
       const ms = w.rules.followUpMilestones;
       const row = (v: ReturnType<typeof computeFollowUp>) => ({
-        all: c(pct(v.allMilestones.value)),
+        all: c(pct(v.passed.value)),
         ...Object.fromEntries(v.milestones.map((m) => [m.key, c(`${pct(m.rate.value, 0)}`)])),
         open: c(num(v.milestones.reduce((a, m) => a + m.inProgress, 0))),
         legacy: c(pct(v.legacyCallWithin14.value)),
@@ -349,7 +349,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       });
       breakdown = {
         columns: [
-          { key: "all", label: "All milestones", numeric: true },
+          { key: "all", label: w.rules.followUpAnyWindowPasses ? "Passed (any window)" : "Passed (every window)", numeric: true },
           ...ms.map((m) => ({ key: m.key, label: m.label, numeric: true })),
           { key: "open", label: "Windows still open", numeric: true },
           { key: "legacy", label: "Call within 14 days (historical measure)", numeric: true },
@@ -358,11 +358,11 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
         total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
       };
-      trend = months.map((b) => ({ label: b.label, value: computeFollowUp(w.ctx, teamOr(scope, teamScope), b).allMilestones.value }));
-      trendTitle = "Quotes meeting every milestone, by month quoted";
-      missLabel = "Only quotes that missed a follow-up";
+      trend = months.map((b) => ({ label: b.label, value: computeFollowUp(w.ctx, teamOr(scope, teamScope), b).passed.value }));
+      trendTitle = w.rules.followUpAnyWindowPasses ? "Quotes with a follow-up in at least one window, by month quoted" : "Quotes meeting every milestone, by month quoted";
+      missLabel = w.rules.followUpAnyWindowPasses ? "Only quotes that failed follow-up" : "Only quotes that missed a follow-up";
       const rr = computeFollowUp(w.ctx, recordScope, range)
-        .rows.filter((x) => !onlyMissed || x.milestones.some((m) => m.status === "missed"))
+        .rows.filter((x) => !onlyMissed || (w.rules.followUpAnyWindowPasses ? x.passed === false : x.milestones.some((m) => m.status === "missed")))
         .sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
       recordCount = rr.length;
       recordsTitle = range.label.startsWith("Quotes sent") ? range.label : `Quotes sent ${lowerFirst(range.label)}`;

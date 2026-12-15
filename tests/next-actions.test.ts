@@ -68,7 +68,9 @@ describe("Action Center timing", () => {
   it("takes an item's priority from work still possible, not from a miss that can no longer change", () => {
     const o = opp({ ownerId: REP_A, amount: 20000 });
     // Sent Thu Nov 26: the day-7 window (Dec 1–5) closed with nothing logged; day 14 (Dec 8–12) is open until Saturday.
-    const items = buildActionItems(ctx({ opportunities: [o], quotes: [quote(o.id, et("2026-11-26", "10:00"), 20000)] }, et("2026-12-10", "12:00")), ONLY_A);
+    // Under "every window must have a follow-up", that day-7 miss is final.
+    const everyWindow = { followUpAnyWindowPasses: false };
+    const items = buildActionItems(ctx({ opportunities: [o], quotes: [quote(o.id, et("2026-11-26", "10:00"), 20000)] }, et("2026-12-10", "12:00"), everyWindow), ONLY_A);
     const i = items[0];
     expect(i.reasons.map((r) => [r.code, r.timing, r.priority])).toEqual(
       expect.arrayContaining([
@@ -79,6 +81,28 @@ describe("Action Center timing", () => {
     expect(i.timing).toBe("upcoming");
     expect(i.priority).toBe("low");
     expect(applyVerification(items, ["follow_up", "engagement"])[0].priority).toBe("low");
+  });
+
+  it("with one window enough, an earlier miss isn't final while a later window is open", () => {
+    const o = opp({ ownerId: REP_A, amount: 20000 });
+    const q = quote(o.id, et("2026-11-26", "10:00"), 20000);
+    // Dec 10: windows 1 and 2 missed, window 3 (Dec 8–12) open. Still possible: no "already missed".
+    const open = buildActionItems(ctx({ opportunities: [o], quotes: [q] }, et("2026-12-10", "12:00")), ONLY_A)[0];
+    expect(open.reasons.map((r) => [r.code, r.timing])).toEqual(expect.arrayContaining([["follow_up_due", "upcoming"]]));
+    expect(open.reasons.some((r) => r.code === "follow_up_missed")).toBe(false);
+    // Dec 14: every window closed with none met: now it has failed, on record.
+    const failed = buildActionItems(ctx({ opportunities: [o], quotes: [q] }, et("2026-12-14", "12:00")), ONLY_A)[0];
+    const miss = failed.reasons.find((r) => r.code === "follow_up_missed");
+    expect(miss).toMatchObject({ timing: "expired", label: "Missed follow-up: no follow-up in any window" });
+    expect(failed.reasons.some((r) => r.code === "follow_up_due")).toBe(false);
+  });
+
+  it("with one window enough, a quote followed up once needs nothing more", () => {
+    const o = opp({ ownerId: REP_A, amount: 20000 });
+    const q = quote(o.id, et("2026-11-26", "10:00"), 20000);
+    const done = call({ ownerId: REP_A, occurredAt: et("2026-11-27", "10:00"), direction: "outbound", opportunityId: o.id });
+    const items = buildActionItems(ctx({ opportunities: [o], quotes: [q], activities: [done] }, et("2026-12-10", "12:00")), ONLY_A);
+    expect(items.flatMap((i) => i.reasons.map((r) => r.code)).filter((c) => c.startsWith("follow_up"))).toEqual([]);
   });
 
   it("works out an item's timing from verified reasons only", () => {
@@ -163,7 +187,7 @@ describe("rep next actions", () => {
     );
     expect(r.actions.map((a) => [a.text, a.dueText])).toEqual([["Follow up on 1 quote with an open follow-up window", "By Wed, Dec 16"]]);
     expect(r.expired.map((e) => e.text)).toEqual([
-      "1 open quote missed a follow-up window, with nothing logged since",
+      "1 open quote missed follow-up, with nothing logged since",
       "1 open quote had no customer engagement within 14 days",
     ]);
     expect(r.actions.some((a) => /missed|engagement/i.test(a.text))).toBe(false);

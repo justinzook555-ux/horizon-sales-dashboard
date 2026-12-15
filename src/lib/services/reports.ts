@@ -505,7 +505,7 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
       const reps = w.ctx.reps.filter((r) => scope.repIds.includes(r.id) && (!f.productLine || r.productLines.includes(f.productLine)));
       const row = (name: string, s: Scope): Value[] => {
         const r = computeFollowUp(w.ctx, s, range.range);
-        return [name, r.quotes, r.allMilestones.value, ...r.milestones.map((m) => m.rate.value), r.milestones.reduce((a, m) => a + m.inProgress, 0), r.legacyCallWithin14.value];
+        return [name, r.quotes, r.passed.value, ...r.milestones.map((m) => m.rate.value), r.milestones.reduce((a, m) => a + m.inProgress, 0), r.legacyCallWithin14.value];
       };
       const quotes = computeFollowUp(w.ctx, { repIds: reps.map((r) => r.id), productLine: f.productLine }, range.range).rows;
       const label = (s: string) => (s === "completed" ? "Done" : s === "missed" ? "Missed" : s === "in_progress" ? "Window open" : "Not applicable");
@@ -518,7 +518,7 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
           columns: [
             { label: "Rep", unit: "text" },
             { label: "Quotes", unit: "count" },
-            { label: "All milestones (%)", unit: "percent" },
+            { label: w.rules.followUpAnyWindowPasses ? "Passed: any window (%)" : "Passed: every window (%)", unit: "percent" },
             ...ms.map((m) => ({ label: `${m.label} (%)`, unit: "percent" as const })),
             { label: "Windows still open", unit: "count" },
             { label: "Outbound call within 14 days (historical measure, %)", unit: "percent" },

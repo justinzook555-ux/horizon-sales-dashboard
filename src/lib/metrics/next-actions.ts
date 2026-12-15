@@ -98,7 +98,7 @@ function actionText(code: ActionReasonCode, timing: NextAction["timing"], n: num
 }
 
 const EXPIRED_TEXT: Partial<Record<ActionReasonCode, (n: number, i: NextActionsInput) => string>> = {
-  follow_up_missed: (n) => `${s(n, "open quote")} missed a follow-up window, with nothing logged since`,
+  follow_up_missed: (n) => `${s(n, "open quote")} missed follow-up, with nothing logged since`,
   no_engagement: (n, i) => `${s(n, "open quote")} had no customer engagement within ${i.engagementDays} days`,
 };
 

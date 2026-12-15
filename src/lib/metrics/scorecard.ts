@@ -178,9 +178,11 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
   const callsOk = !calls.coverage.unavailable && calls.businessDays > 0;
   const talkOk = callsOk && !calls.resultMappingMissing;
 
-  const missedFacts: Fact[] = fu.milestones
-    .filter((m) => m.missed > 0)
-    .map((m) => ({ count: m.missed, text: `missed "${m.label.toLowerCase()}"` }));
+  // What lost the follow-up points: with "one window is enough", the quotes
+  // that had no follow-up in any window; otherwise each window missed.
+  const missedFacts: Fact[] = ctx.rules.followUpAnyWindowPasses
+    ? [{ count: fu.passed.den - fu.passed.num, text: "quotes with no follow-up in any window" }].filter((f) => f.count > 0)
+    : fu.milestones.filter((m) => m.missed > 0).map((m) => ({ count: m.missed, text: `missed "${m.label.toLowerCase()}"` }));
 
   return {
     quotes_created: {
@@ -217,12 +219,12 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       ].filter((f) => f.count > 0),
     },
     follow_up: {
-      value: fu.allMilestones.value,
-      sample: fu.allMilestones.den,
+      value: fu.passed.value,
+      sample: fu.passed.den,
       minimum: minSample,
       available: !fu.coverage.unavailable,
       cohortLabel: lag(fuRange),
-      judgedLabel: judged(fu.rows.filter((r) => r.allComplete !== null)),
+      judgedLabel: judged(fu.rows.filter((r) => r.passed !== null)),
       facts: missedFacts,
     },
     engagement: {

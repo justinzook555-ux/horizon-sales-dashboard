@@ -39,6 +39,8 @@ export const salesforceMappingSchema = z.object({
     productLineField: optionalApiName,
     /** Fields that mark a lead as coming from the 3-D builder. Empty: none is. */
     threeDFields: flagFields,
+    /** Lead phone fields, used to match calls that RingCentral logged with no record attached. */
+    phoneFields: z.array(apiName).default(["Phone", "MobilePhone"]),
   }),
   opportunities: z.object({
     verified: z.boolean(),
@@ -59,6 +61,8 @@ export const salesforceMappingSchema = z.object({
     amountField: apiName,
     /** Primary contact on the opportunity, if the org fills it. */
     contactField: optionalApiName,
+    /** The customer's phone fields (read through the opportunity), used to match calls. */
+    phoneFields: z.array(apiName).default(["Account.Phone", "Contact.Phone", "Contact.MobilePhone"]),
   }),
   quotes: z.object({
     verified: z.boolean(),
@@ -99,6 +103,14 @@ export const salesforceMappingSchema = z.object({
     callKeyField: optionalApiName,
     /** When the call happened. */
     occurredAtField: apiName,
+    /**
+     * The customer's number on a call: the number dialed on an outbound call
+     * and the caller's number on an inbound one. Used to match calls that
+     * were logged with no lead, contact or opportunity attached. RingCentral
+     * for Salesforce fills these (Horizon's setup scan of 14 Dec 2026 lists both).
+     */
+    toNumberField: optionalApiName.default("rcsfl__to_number__c"),
+    fromNumberField: optionalApiName.default("rcsfl__from_number__c"),
   }),
   emails: z.object({
     verified: z.boolean(),
@@ -133,7 +145,7 @@ export type SalesforceMapping = z.infer<typeof salesforceMappingSchema>;
 export type MappingSection = keyof SalesforceMapping;
 
 export const DEFAULT_SALESFORCE_MAPPING: SalesforceMapping = {
-  leads: { verified: false, productLineField: null, threeDFields: [] },
+  leads: { verified: false, productLineField: null, threeDFields: [], phoneFields: ["Phone", "MobilePhone"] },
   opportunities: {
     verified: false,
     productLineField: null,
@@ -142,6 +154,7 @@ export const DEFAULT_SALESFORCE_MAPPING: SalesforceMapping = {
     wonStageValues: [],
     amountField: "Amount",
     contactField: "ContactId",
+    phoneFields: ["Account.Phone", "Contact.Phone", "Contact.MobilePhone"],
   },
   quotes: {
     verified: false,
@@ -166,6 +179,8 @@ export const DEFAULT_SALESFORCE_MAPPING: SalesforceMapping = {
     connectedIfSecondsAtLeast: null,
     callKeyField: "CallObject",
     occurredAtField: "CreatedDate",
+    toNumberField: "rcsfl__to_number__c",
+    fromNumberField: "rcsfl__from_number__c",
   },
   emails: {
     verified: false,

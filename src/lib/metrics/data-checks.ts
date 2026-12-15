@@ -37,7 +37,8 @@ export interface FunnelStep {
 export interface DataChecks {
   range: DateRange;
   checks: DataCheck[];
-  activityByKind: { kind: string; total: number; linked: number }[];
+  /** linked: attached in Salesforce; byPhone: calls with nothing attached, matched by their number. */
+  activityByKind: { kind: string; total: number; linked: number; byPhone: number }[];
   leadFunnel: FunnelStep[];
   followUpFunnel: FunnelStep[];
   followUpCohort: string;
@@ -100,13 +101,15 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
   // ---- What was imported -------------------------------------------------
   const acts = ctx.dataset.activities.filter((a) => onRoster.has(a.ownerId) && inRange(a.occurredAt, range));
   const genuine = acts.filter((a) => !a.isAutomated && !a.isAdministrative);
-  const byKind = new Map<string, { total: number; linked: number }>();
-  for (const k of Object.keys(KIND_LABEL)) byKind.set(k, { total: 0, linked: 0 });
+  const byKind = new Map<string, { total: number; linked: number; byPhone: number }>();
+  for (const k of Object.keys(KIND_LABEL)) byKind.set(k, { total: 0, linked: 0, byPhone: 0 });
   for (const a of genuine) {
     const e = byKind.get(kindOf(a))!;
     e.total++;
     if (isLinked(a)) e.linked++;
+    else if (ctx.phoneLinks(a).length) e.byPhone++;
   }
+  const phonesLoaded = ctx.dataset.leads.some((l) => (l.phones?.length ?? 0) > 0);
   const emails = (byKind.get("email_outbound")?.total ?? 0) + (byKind.get("email_inbound")?.total ?? 0);
   const outbound = byKind.get("call_outbound")!;
   const automated = acts.filter((a) => a.isAutomated).length;
@@ -147,19 +150,37 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
   const quotedById = new Map(ctx.quotedOpps.map((q) => [q.opp.id, q]));
   const fuCohort = cohortRange(ctx, range, "follow_up");
   const fu = computeFollowUp(ctx, scope, fuCohort.range);
-  const fuJudged = fu.rows.filter((r) => r.allComplete !== null);
+  const fuJudged = fu.rows.filter((r) => r.passed !== null);
   const fuOpen = fu.rows.filter((r) => r.milestones.some((m) => !m.final)).length;
   const fuNothingDue = fu.rows.length - fuJudged.length - fuOpen;
   let fuAnyFollowUp = 0;
   let fuNoActivity = 0;
+  // Which follow-ups earned the credit: sequences and other automated emails, or something else.
+  const actById = new Map(ctx.dataset.activities.map((a) => [a.id, a]));
+  const isAutomatedEmail = (id: string) => {
+    const a = actById.get(id);
+    return Boolean(a && a.isAutomated && a.kind === "email_outbound");
+  };
+  let fuBySequence = 0;
+  let fuOnlySequence = 0;
   for (const row of fuJudged) {
     const q = quotedById.get(row.opportunityId);
     if (!q) continue;
     const t0 = q.firstQuoteAt.getTime();
     const after = (t: number) => t > t0 && t <= asOfMs;
-    if (followUpEvents(ctx, q).some((e) => after(e.occurredAt.getTime()))) fuAnyFollowUp++;
+    const events = followUpEvents(ctx, q);
+    if (events.some((e) => after(e.occurredAt.getTime()))) fuAnyFollowUp++;
     if (!ctx.activitiesFor(q.relationKeys).some((a) => after(a.occurredAt.getTime()))) fuNoActivity++;
+    const credited = row.milestones
+      .filter((m) => m.status === "completed" && m.activityAt)
+      .map((m) => events.find((e) => e.occurredAt.getTime() === m.activityAt!.getTime()))
+      .filter((e): e is (typeof events)[number] => e !== undefined);
+    if (credited.some((e) => isAutomatedEmail(e.id))) {
+      fuBySequence++;
+      if (credited.every((e) => isAutomatedEmail(e.id))) fuOnlySequence++;
+    }
   }
+  const automatedEmailsSent = acts.filter((a) => a.isAutomated && a.kind === "email_outbound").length;
   const fuMetMilestone = (i: number) => fuJudged.filter((r) => r.milestones[i]?.status === "completed").length;
 
   const engCohort = cohortRange(ctx, range, "engagement");
@@ -193,7 +214,8 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     figures: [{ label: "Emails", value: int(emails) }],
   });
 
-  const unlinked = outbound.total - outbound.linked;
+  const unlinked = outbound.total - outbound.linked - outbound.byPhone;
+  const linkedAll = outbound.linked + outbound.byPhone;
   checks.push({
     key: "linking",
     title: "Calls linked to a customer record",
@@ -201,13 +223,17 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     finding:
       outbound.total === 0
         ? "No outbound calls were imported for this period."
-        : `${pct(outbound.linked, outbound.total)} of outbound calls are linked to a lead, opportunity, contact or account; ${int(unlinked)} are not linked to anything.`,
+        : `${pct(linkedAll, outbound.total)} of outbound calls are linked to a customer: ${int(outbound.linked)} attached in Salesforce and ${int(outbound.byPhone)} matched by the number dialed. ${int(unlinked)} ${unlinked === 1 ? "is" : "are"} still not linked to anything.`,
     advice:
-      outbound.total > 0 && unlinked / outbound.total > 0.1
-        ? "An unlinked call can't count toward any lead or quote. Check that RingCentral logs calls against the matching Salesforce record."
-        : null,
+      outbound.total > 0 && !phonesLoaded
+        ? "Matching calls by phone number starts once its one-time database update has been run and the next syncs have read the phone numbers."
+        : outbound.total > 0 && unlinked / outbound.total > 0.1
+          ? "A call with no record attached, whose number isn't on exactly one lead or customer, can't count toward any lead or quote. Check that RingCentral logs calls against the matching Salesforce record, and that leads have their phone number filled in."
+          : null,
     figures: [
       { label: "Outbound calls", value: int(outbound.total) },
+      { label: "Attached in Salesforce", value: int(outbound.linked) },
+      { label: "Matched by phone number", value: int(outbound.byPhone) },
       { label: "Not linked", value: int(unlinked) },
     ],
   });
@@ -304,11 +330,31 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     ],
   });
 
+  const sequencesCount = ctx.rules.followUpCountsAutomatedEmails;
+  checks.push({
+    key: "sequences",
+    title: "Sequences and other automated emails",
+    level: !sequencesCount ? "info" : automatedEmailsSent === 0 ? "warning" : "ok",
+    finding: !sequencesCount
+      ? "Automated emails don't count as follow-up under the current rules."
+      : automatedEmailsSent === 0
+        ? "No automated emails (such as sequences) were imported for this period, so none can count as follow-up."
+        : `${int(automatedEmailsSent)} automated emails (such as sequences) were imported for this period. They count as follow-up, except on 3-D quotes and after a phone conversation where those rules are on: they earned the credit on ${int(fuBySequence)} of ${int(fuJudged.length)} judged quotes${fuOnlySequence ? `, and were the only follow-up on ${int(fuOnlySequence)}` : ""}.`,
+    advice:
+      sequencesCount && automatedEmailsSent === 0
+        ? "Check the latest sync message under Connections & data: it says how many email activities were left out for having no matching email. If sequences are among them, set Emails → \"Email tasks with no matching email message\" to count them. Sequences sent from another system (such as Marketing Cloud) aren't Salesforce activities and can't count until they're logged. If sequence emails are imported but not marked automated, they already count as follow-up (as personal emails); list their sender or subject words under Emails to tell them apart."
+        : null,
+    figures: [
+      { label: "Automated emails sent", value: int(automatedEmailsSent) },
+      { label: "Quotes credited by one", value: int(fuBySequence) },
+    ],
+  });
+
   checks.push({
     key: "classification",
     title: "Activity left out on purpose",
     level: "info",
-    finding: `${int(automated)} automated or marketing activities and ${int(administrative)} administrative tasks were left out, as the rules require.`,
+    finding: `${int(automated)} automated or marketing activities and ${int(administrative)} administrative tasks were left out of first contact, engagement and call figures, as the rules require.${sequencesCount ? " Automated emails such as sequences still count as follow-up." : ""}`,
     advice: null,
     figures: [],
   });
@@ -323,8 +369,9 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
   const followUpFunnel: FunnelStep[] = [
     { label: "Quotes judged (every follow-up window closed)", count: fuJudged.length },
     { label: "Any follow-up that counts, after the quote", count: fuAnyFollowUp },
+    { label: `Met at least one window${ctx.rules.followUpAnyWindowPasses ? " (passes follow-up)" : ""}`, count: fu.anyMilestone.num },
     ...fu.milestones.map((m, i) => ({ label: `Met "${m.label.toLowerCase()}"`, count: fuMetMilestone(i) })),
-    { label: "Met every milestone", count: fu.allMilestones.num },
+    { label: `Met every window${ctx.rules.followUpAnyWindowPasses ? "" : " (passes follow-up)"}`, count: fu.allMilestones.num },
   ];
   const engagementFunnel: FunnelStep[] = [
     { label: `Quotes judged (${ctx.rules.engagementWindowDays}-day window closed)`, count: engJudged.length },
