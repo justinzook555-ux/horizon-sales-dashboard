@@ -286,15 +286,15 @@ export default async function RepPage({ params, searchParams }: { params: Promis
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>Engagement by month quoted</CardTitle>
+            <CardTitle>Talk after quote by month quoted</CardTitle>
           </CardHeader>
           <CardContent>
             <TrendChart
               data={d.charts.engageTrend}
               unit="percent"
               target={d.cards.find((c) => c.key === "engagement")?.target?.value ?? null}
-              name="Engagement"
-              ariaLabel="Engagement rate by month quoted"
+              name="Talk after quote"
+              ariaLabel="Talk after quote rate by month quoted"
             />
           </CardContent>
         </Card>

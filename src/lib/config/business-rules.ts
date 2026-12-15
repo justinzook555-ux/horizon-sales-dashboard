@@ -64,10 +64,10 @@ export const businessRulesSchema = z.object({
   /** Once a phone conversation has happened, only a phone call counts as follow-up. */
   followUpPhoneOnlyAfterConversation: z.boolean(),
 
-  // --- Engagement ---
+  // --- Talk after quote (scorecard key "engagement") ---
   engagementWindowDays: z.number().int().min(1),
-  /** Minimum duration for a connected call to count as engagement. */
-  engagementMinCallSeconds: z.number().int().min(0),
+  /** A connected call must be LONGER than this to count as a conversation after the quote. */
+  talkAfterQuoteMinSeconds: z.number().int().min(0),
 
   // --- Talk before quote ---
   /** A connected call must be LONGER than this to count as a real conversation. */
@@ -153,7 +153,7 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   followUpPhoneOnlyFor3D: true,
   followUpPhoneOnlyAfterConversation: true,
   engagementWindowDays: 14,
-  engagementMinCallSeconds: 0,
+  talkAfterQuoteMinSeconds: 60,
   talkBeforeQuoteMinSeconds: 60,
   meaningfulCallSeconds: 60,
   ignoreAfterHoursMissedCalls: true,
@@ -232,10 +232,10 @@ export const RULE_GROUPS: {
   },
   {
     key: "engagement",
-    label: "Engagement window",
-    fields: ["engagementWindowDays", "engagementMinCallSeconds"],
+    label: "Talk after quote",
+    fields: ["engagementWindowDays", "talkAfterQuoteMinSeconds"],
     origin: "developer_default",
-    note: "14 days is from the specification. Counting any connected call (no minimum duration) is a developer default.",
+    note: "14 days is from the specification. Management decision (16 December 2026): this category is talk after quote. A connected call longer than 60 seconds (either direction), a customer email reply or a logged conversation within the window counts; shorter calls don't.",
   },
   {
     key: "after_hours_missed_calls",

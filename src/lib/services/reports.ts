@@ -98,7 +98,7 @@ function describeDelta(v: number, unit: KpiCardData["unit"], kind: "target" | "c
 function kpiSection(cards: KpiCardData[], title = "KPI summary"): ReportSection {
   return {
     title,
-    note: "Status compares the headline figure with its target. Win rate, follow-up and engagement use quotes old enough to judge (see Judged on).",
+    note: "Status compares the headline figure with its target. Win rate, follow-up and talk after quote use quotes old enough to judge (see Judged on).",
     columns: [
       { label: "KPI", unit: "text" },
       { label: "Headline measure", unit: "text" },
@@ -160,7 +160,7 @@ function teamSection(rows: TeamRow[], total: TeamRow | null): ReportSection {
       { label: "Median first contact (business hours)", unit: "hours" },
       { label: "Same-day contact (%)", unit: "percent" },
       { label: "Follow-up compliance (%)", unit: "percent" },
-      { label: "Engagement (%)", unit: "percent" },
+      { label: "Talk after quote (%)", unit: "percent" },
       { label: "Talk before quote (%)", unit: "percent" },
       { label: "Dollars sold", unit: "currency" },
       { label: "Deals", unit: "count" },

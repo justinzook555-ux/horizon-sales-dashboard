@@ -49,7 +49,7 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
   followUpCountsAutomatedEmails: {
     label: "Automated emails (e.g. sequences) count as follow-up",
     type: "bool",
-    help: "Except where a phone call is required (the two rules below). Automated emails never count as first contact or engagement.",
+    help: "Except where a phone call is required (the two rules below). Automated emails never count as first contact or talk after quote.",
   },
   followUpPhoneOnlyFor3D: {
     label: "3-D builder quotes need a phone call",
@@ -61,8 +61,8 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
     type: "bool",
     help: "Once the customer has had a real conversation (a connected call longer than the talk-before-quote length, or a logged in-person conversation), later emails and revised quotes don't count as follow-up.",
   },
-  engagementWindowDays: { label: "Engagement window (days after quote)", type: "int" },
-  engagementMinCallSeconds: { label: "Minimum connected-call length for engagement (seconds)", type: "int" },
+  engagementWindowDays: { label: "Talk after quote window (days after quote)", type: "int" },
+  talkAfterQuoteMinSeconds: { label: "Talk after quote: call must be longer than (seconds)", type: "int" },
   talkBeforeQuoteMinSeconds: { label: "Talk before quote: call must be longer than (seconds)", type: "int" },
   meaningfulCallSeconds: { label: "\"Connected call\" benchmark: longer than (seconds)", type: "int" },
   ignoreAfterHoursMissedCalls: {

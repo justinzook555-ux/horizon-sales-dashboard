@@ -205,11 +205,11 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     level: emails === 0 ? "problem" : "ok",
     finding:
       emails === 0
-        ? "No emails have been imported for this period. Only calls can count as first contact, follow-up or engagement."
+        ? "No emails have been imported for this period. Only calls can count as first contact, follow-up or talk after quote."
         : `${int(emails)} emails imported (${int(byKind.get("email_outbound")!.total)} sent by reps, ${int(byKind.get("email_inbound")!.total)} from customers).`,
     advice:
       emails === 0
-        ? "Leads and quotes handled by email show no recorded contact, which pushes first contact, follow-up and engagement down. Set up the Emails section under Connections & data, or keep those metrics switched off until it is."
+        ? "Leads and quotes handled by email show no recorded contact, which pushes first contact, follow-up and talk after quote down. Set up the Emails section under Connections & data, or keep those metrics switched off until it is."
         : null,
     figures: [{ label: "Emails", value: int(emails) }],
   });
@@ -306,7 +306,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     finding: `${int(calls.total)} calls in this period. ${int(ctx.dataQuality.callsWithUnknownResult)} calls (all time) have a result that isn't mapped; ${int(ctx.dataQuality.callsWithoutDuration)} have no duration; ${int(ctx.dataQuality.duplicateCallsRemoved)} duplicate call logs were removed.`,
     advice:
       ctx.dataQuality.callsWithUnknownResult > calls.total * 0.1
-        ? "Calls with an unmapped result can't count as connected, which lowers engagement, talk before quote and talk time. Map the remaining call results under Connections & data."
+        ? "Calls with an unmapped result can't count as connected, which lowers talk before and after quote and talk time. Map the remaining call results under Connections & data."
         : null,
     figures: [],
   });
@@ -354,7 +354,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     key: "classification",
     title: "Activity left out on purpose",
     level: "info",
-    finding: `${int(automated)} automated or marketing activities and ${int(administrative)} administrative tasks were left out of first contact, engagement and call figures, as the rules require.${sequencesCount ? " Automated emails such as sequences still count as follow-up." : ""}`,
+    finding: `${int(automated)} automated or marketing activities and ${int(administrative)} administrative tasks were left out of first contact, talk after quote and call figures, as the rules require.${sequencesCount ? " Automated emails such as sequences still count as follow-up." : ""}`,
     advice: null,
     figures: [],
   });
@@ -376,8 +376,8 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
   const engagementFunnel: FunnelStep[] = [
     { label: `Quotes judged (${ctx.rules.engagementWindowDays}-day window closed)`, count: engJudged.length },
     { label: "Any call after the quote (by anyone)", count: engAnyCall },
-    { label: "Two-way contact of any length (by anyone)", count: engAnyTwoWay },
-    { label: `Engaged within ${ctx.rules.engagementWindowDays} days`, count: eng.rate.num },
+    { label: "A conversation after the quote, at any time (by anyone)", count: engAnyTwoWay },
+    { label: `Talked within ${ctx.rules.engagementWindowDays} days (passes)`, count: eng.rate.num },
   ];
 
   return {

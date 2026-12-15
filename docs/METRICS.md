@@ -139,13 +139,21 @@ unknown rather than understated.
   14 days" so it can be compared like-for-like. It is not the same as full
   milestone compliance.
 
-## 4. Customer engagement
+## 4. Talk after quote
 
-- A quoted opportunity is **engaged** if, within *14 days* after the first
-  quote, there was a **connected call** (either direction, any length by
-  default), a **customer email reply**, or a **logged conversation**.
-- Unanswered or voicemail calls and automated emails don't count.
-- Rate = engaged ÷ quoted opportunities whose 14-day window has closed.
+Called "customer engagement" until 16 December 2026, when management
+renamed it and set the call length (the scorecard key is still
+`engagement`, so existing targets carry over).
+
+- A quoted opportunity passes if, within *14 days* after the first quote,
+  the customer had a **real conversation** with the rep: a **connected call
+  longer than *60 seconds*** (either direction; the same length as talk
+  before quote), a **customer email reply** (an email conversation counts
+  just as well as a call), or a **logged conversation**.
+- Calls of 60 seconds or less, unanswered or voicemail calls, and automated
+  emails don't count.
+- Rate = quotes that passed ÷ quoted opportunities whose 14-day window has
+  closed.
 - **Historical comparison:** the brief's figures (David 14.6%, Denise 22.6%,
   proposed target 25%) were call-only ("any logged call within 14 days"),
   shown separately as a historical measure.

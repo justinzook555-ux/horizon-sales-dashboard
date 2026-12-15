@@ -48,7 +48,7 @@ export const LEADERBOARDS: LeaderboardDef[] = [
   { key: "win_rate", label: "Quote win rate", unit: "percent", lowerIsBetter: false, sample: "pct", sampleLabel: "mature quotes" },
   { key: "fastest_response", label: "Fastest lead response (median)", unit: "hours", lowerIsBetter: true, sample: "pct", sampleLabel: "contacted leads" },
   { key: "follow_up", label: "Follow-up compliance", unit: "percent", lowerIsBetter: false, sample: "pct", sampleLabel: "quotes" },
-  { key: "engagement", label: "Customer engagement", unit: "percent", lowerIsBetter: false, sample: "pct", sampleLabel: "quotes" },
+  { key: "engagement", label: "Talk after quote", unit: "percent", lowerIsBetter: false, sample: "pct", sampleLabel: "quotes" },
   { key: "talk_before_quote", label: "Talk before quote", unit: "percent", lowerIsBetter: false, sample: "pct", sampleLabel: "quotes" },
   { key: "avg_deal_size", label: "Average deal size", unit: "currency", lowerIsBetter: false, sample: "deals", sampleLabel: "deals" },
   { key: "outbound_calls", label: "Outbound calls", unit: "count", lowerIsBetter: false, sample: null, sampleLabel: "calls" },

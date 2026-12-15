@@ -234,7 +234,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       available: !eng.coverage.unavailable,
       cohortLabel: lag(engRange),
       judgedLabel: judged(eng.rows.filter((r) => r.windowClosed)),
-      facts: eng.unengaged > 0 ? [{ count: eng.unengaged, text: `quotes with no connected call or reply within ${ctx.rules.engagementWindowDays} days` }] : [],
+      facts: eng.unengaged > 0 ? [{ count: eng.unengaged, text: `quotes with no conversation (call over ${ctx.rules.talkAfterQuoteMinSeconds}s or email reply) within ${ctx.rules.engagementWindowDays} days` }] : [],
     },
     talk_before_quote: {
       value: talk.rate.value,

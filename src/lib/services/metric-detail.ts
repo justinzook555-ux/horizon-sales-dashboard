@@ -112,12 +112,14 @@ function definitionFor(key: KpiKey, w: World): string[] {
       return [
         `Each quote has ${r.followUpMilestones.length} follow-up windows: ${r.followUpMilestones.map((m) => `${m.label.toLowerCase()} (${m.basis === "business_days" ? "business" : "calendar"} days ${m.startOffset}–${m.endOffset})`).join(", ")}.`,
         "One activity can only satisfy one milestone. Windows that came due after the quote was already won or lost are not counted.",
-        "A quote counts as compliant only when every applicable milestone was met. Windows still open are left out until they close.",
+        r.followUpAnyWindowPasses
+          ? "A quote passes when any one applicable window has a follow-up. It is judged once all its windows have closed, so recent quotes aren't counted early."
+          : "A quote passes only when every applicable window was met. Windows still open are left out until they close.",
       ];
     case "engagement":
       return [
-        `A quote is engaged if, within ${r.engagementWindowDays} days of being sent, there was a connected call or a customer email reply.`,
-        "Unanswered calls, voicemails and automated emails don't count. Quotes are judged once their window has closed.",
+        `A quote passes if, within ${r.engagementWindowDays} days of being sent, the customer had a real conversation with the rep: a connected call longer than ${r.talkAfterQuoteMinSeconds} seconds (either side dialing), a customer email reply, or a logged conversation.`,
+        "Short calls, unanswered calls, voicemails and automated emails don't count. Quotes are judged once their window has closed.",
         "The historical benchmark counted any logged call; that call-only measure is shown alongside for comparison.",
       ];
     case "talk_before_quote":
@@ -415,9 +417,9 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       });
       breakdown = {
         columns: [
-          { key: "rate", label: "Engagement rate", numeric: true },
-          { key: "engaged", label: "Engaged", numeric: true },
-          { key: "unengaged", label: "Not engaged", numeric: true },
+          { key: "rate", label: "Talk after quote rate", numeric: true },
+          { key: "engaged", label: "Talked", numeric: true },
+          { key: "unengaged", label: "No conversation", numeric: true },
           { key: "call", label: "Connected call", numeric: true },
           { key: "email", label: "Email reply", numeric: true },
           { key: "open", label: "Window still open", numeric: true },
@@ -427,13 +429,13 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
       };
       trend = months.map((b) => ({ label: b.label, value: computeEngagement(w.ctx, teamOr(scope, teamScope), b).rate.value }));
-      trendTitle = "Engagement rate by month quoted";
-      missLabel = "Only quotes with no engagement";
+      trendTitle = "Talk after quote rate by month quoted";
+      missLabel = "Only quotes with no conversation after the quote";
       const rr = computeEngagement(w.ctx, recordScope, range)
         .rows.filter((x) => !onlyMissed || (!x.engaged && x.windowClosed))
         .sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
       recordCount = rr.length;
-      recordsTitle = "Quotes and their engagement";
+      recordsTitle = "Quotes and conversations after the quote";
       const typeLabel: Record<string, string> = { connected_call: "Connected call", email_reply: "Email reply", conversation: "Conversation" };
       records = {
         columns: [
@@ -441,7 +443,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "rep", label: "Rep" },
           { key: "sent", label: "Quote sent" },
           { key: "amount", label: "Amount", numeric: true },
-          { key: "engaged", label: "Engaged" },
+          { key: "engaged", label: "Talked after quote" },
           { key: "how", label: "How" },
         ],
         rows: rr.slice(0, MAX_RECORDS).map((x) => ({

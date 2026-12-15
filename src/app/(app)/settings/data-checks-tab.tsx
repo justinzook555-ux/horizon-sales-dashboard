@@ -128,7 +128,7 @@ export async function DataChecksTab({ viewer, preset }: { viewer: Viewer; preset
         <div className="grid gap-3 lg:grid-cols-3">
           <Funnel title="New leads → first contact" steps={d.leadFunnel} />
           <Funnel title="Quotes → follow-up" note={d.followUpCohort} steps={d.followUpFunnel} />
-          <Funnel title="Quotes → engagement" note={d.engagementCohort} steps={d.engagementFunnel} />
+          <Funnel title="Quotes → talk after quote" note={d.engagementCohort} steps={d.engagementFunnel} />
         </div>
       </Section>
 

@@ -7,7 +7,7 @@ const asOf = et("2026-12-11", "12:00");
 const Q = et("2026-10-06", "10:00");
 const R = range("2026-10-01", "2026-10-31");
 
-describe("opportunity engagement", () => {
+describe("talk after quote", () => {
   function run(acts: (id: string) => ReturnType<typeof call>[], rules = {}) {
     const o = opp({ ownerId: REP_A });
     return computeEngagement(ctx({ opportunities: [o], quotes: [quote(o.id, Q)], activities: acts(o.id) }, asOf, rules), ONLY_A, R);
@@ -56,10 +56,33 @@ describe("opportunity engagement", () => {
     expect(r.rate.value).toBeNull();
   });
 
-  it("respects a configured minimum call length", () => {
-    const acts = (id: string) => [call({ ownerId: REP_A, occurredAt: et("2026-10-10"), direction: "outbound", durationSeconds: 20, opportunityId: id })];
-    expect(run(acts).engaged).toBe(1);
-    expect(run(acts, { engagementMinCallSeconds: 30 }).engaged).toBe(0);
+  it("a connected call must be longer than 60 seconds, like talk before quote", () => {
+    const at = (durationSeconds: number) => (id: string) => [call({ ownerId: REP_A, occurredAt: et("2026-10-10"), direction: "outbound", durationSeconds, opportunityId: id })];
+    expect(run(at(20)).engaged).toBe(0);
+    expect(run(at(60)).engaged).toBe(0);
+    expect(run(at(61)).engaged).toBe(1);
+    expect(run(at(61)).withConnectedConversation).toBe(1);
+  });
+
+  it("an email conversation counts just as well as a call", () => {
+    const r = run((id) => [
+      call({ ownerId: REP_A, occurredAt: et("2026-10-08"), direction: "outbound", durationSeconds: 25, opportunityId: id }),
+      email({ ownerId: REP_A, occurredAt: et("2026-10-09"), kind: "email_inbound", opportunityId: id }),
+    ]);
+    expect(r.engaged).toBe(1);
+    expect(r.withConnectedConversation).toBe(0);
+    expect(r.withEmailReply).toBe(1);
+  });
+
+  it("a logged in-person conversation counts", () => {
+    const r = run((id) => [activity({ ownerId: REP_A, occurredAt: et("2026-10-12"), kind: "conversation", opportunityId: id })]);
+    expect(r.engaged).toBe(1);
+  });
+
+  it("respects a configured call length", () => {
+    const acts = (id: string) => [call({ ownerId: REP_A, occurredAt: et("2026-10-10"), direction: "outbound", durationSeconds: 45, opportunityId: id })];
+    expect(run(acts).engaged).toBe(0);
+    expect(run(acts, { talkAfterQuoteMinSeconds: 30 }).engaged).toBe(1);
   });
 });
 

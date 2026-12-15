@@ -219,7 +219,7 @@ export const MAPPING_SECTIONS: {
     key: "quotes",
     label: "Quotes",
     required: true,
-    explains: "Which object holds quotes, which date means 'sent', and whether each version sent is saved as a PDF. Used for win rate, quotes sent, follow-up, engagement and talk-before-quote.",
+    explains: "Which object holds quotes, which date means 'sent', and whether each version sent is saved as a PDF. Used for win rate, quotes sent, follow-up, and talk before and after quote.",
   },
   {
     key: "calls",

@@ -86,11 +86,11 @@ export const MEASURES: Record<MeasureKey, MeasureDef> = {
   },
   engagement_pct: {
     key: "engagement_pct",
-    label: "Opportunities with engagement",
+    label: "Talk after quote",
     unit: "percent",
     direction: "higher_is_better",
     targetable: true,
-    description: "Quoted opportunities with a connected call or customer email reply within 14 days of the quote.",
+    description: "Quoted opportunities where the customer had a real conversation with the rep within 14 days after the quote: a connected call longer than 60 seconds, a customer email reply, or a logged conversation.",
   },
   engagement_legacy_call14_pct: {
     key: "engagement_legacy_call14_pct",
@@ -98,7 +98,7 @@ export const MEASURES: Record<MeasureKey, MeasureDef> = {
     unit: "percent",
     direction: "higher_is_better",
     targetable: false,
-    description: "The older call-only measure behind the supplied engagement benchmarks. Not the same as engagement.",
+    description: "The older call-only measure behind the supplied engagement benchmarks. Not the same as talk after quote.",
   },
   talk_before_quote_pct: {
     key: "talk_before_quote_pct",
@@ -201,7 +201,7 @@ export const KPI_LABELS: Record<KpiKey, string> = {
   win_rate: "Quote Win Rate",
   speed_to_contact: "Speed to First Contact",
   follow_up: "Follow-Up Compliance",
-  engagement: "Opportunity Engagement",
+  engagement: "Talk After Quote",
   talk_before_quote: "Talk Before Quote",
   sales: "Dollars Sold",
   calls: "Calls and Talk Time",

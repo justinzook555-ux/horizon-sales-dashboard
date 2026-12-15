@@ -69,7 +69,7 @@ function allRepIds(w: World) {
 
 /** Plain-language note when quote metrics are judged on an earlier cohort. */
 function cohortNote(w: World, range: DateRange, only?: CohortMetric[]): string | null {
-  const names: Record<CohortMetric, string> = { win_rate: "Win rate", follow_up: "follow-up", engagement: "engagement" };
+  const names: Record<CohortMetric, string> = { win_rate: "Win rate", follow_up: "follow-up", engagement: "talk after quote" };
   const groups = new Map<string, CohortMetric[]>();
   for (const m of only ?? (["win_rate", "follow_up", "engagement"] as CohortMetric[])) {
     const c = cohortRange(w.ctx, range, m);

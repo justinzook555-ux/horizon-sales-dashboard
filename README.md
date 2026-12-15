@@ -10,7 +10,8 @@ carry seven supporting figures, which are not scored:
 2. Speed to first contact on new leads
 3. Follow-up compliance after a quote (day 2, around day 7, around day 14;
    one window with a follow-up is enough to pass)
-4. Customer engagement within 14 days of a quote
+4. Talk after quote: a real conversation (a call over 60 seconds or an
+   email reply) within 14 days of a quote
 5. Talk before quote (a real conversation before the first quote)
 6. Dollars sold and average deal size
 7. Calls and talk time (RingCentral logs, available from September 16, 2026)

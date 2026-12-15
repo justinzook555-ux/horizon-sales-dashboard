@@ -188,7 +188,7 @@ describe("rep next actions", () => {
     expect(r.actions.map((a) => [a.text, a.dueText])).toEqual([["Follow up on 1 quote with an open follow-up window", "By Wed, Dec 16"]]);
     expect(r.expired.map((e) => e.text)).toEqual([
       "1 open quote missed follow-up, with nothing logged since",
-      "1 open quote had no customer engagement within 14 days",
+      "1 open quote had no conversation within 14 days of the quote",
     ]);
     expect(r.actions.some((a) => /missed|engagement/i.test(a.text))).toBe(false);
   });

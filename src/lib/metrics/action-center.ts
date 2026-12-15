@@ -41,7 +41,7 @@ export const ACTION_REASON_LABELS: Record<ActionReasonCode, string> = {
   lead_overdue: "Lead past response-time target",
   follow_up_due: "Follow-up window open",
   follow_up_missed: "Missed follow-up",
-  no_engagement: "No customer engagement",
+  no_engagement: "No conversation since quote",
   missed_inbound_call: "Missed inbound call not returned",
   high_value_stale: "High-value quote without recent activity",
 };
@@ -237,7 +237,7 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
           const p: Priority = highValue ? "high" : "medium";
           reasons.push({
             code: "no_engagement",
-            label: `No customer engagement since quote (${rules.engagementWindowDays}+ days)`,
+            label: `No conversation since quote (${rules.engagementWindowDays}+ days)`,
             priority: p,
             verified: true,
             due: new Date(engEnd),

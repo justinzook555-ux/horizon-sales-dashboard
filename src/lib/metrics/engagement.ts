@@ -6,12 +6,14 @@ import { clipToCallCoverage } from "./coverage";
 import { quotedOppsInScope } from "./win-rate";
 
 /**
- * Metric 4: Opportunities with engagement.
+ * Metric 4: Talk after quote (key "engagement"; called customer engagement
+ * until 16 December 2026).
  *
- * A quoted opportunity (first quote sent in range) is engaged if, within the
- * engagement window after the quote, there is a connected call (either
- * direction), a customer email reply, or a logged conversation. Automated
- * emails and unanswered outbound calls/emails do not count.
+ * A quoted opportunity (first quote sent in range) passes if, within the
+ * window after the quote, there is a connected call (either direction)
+ * longer than the talk-after-quote length, a customer email reply, or a
+ * logged conversation. Short calls, automated emails and unanswered
+ * outbound calls/emails do not count.
  *
  * Only opportunities whose window has closed are included in the rate;
  * the rest are reported as "in progress".

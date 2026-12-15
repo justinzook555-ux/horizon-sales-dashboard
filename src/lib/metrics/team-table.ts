@@ -17,7 +17,7 @@ export const TEAM_COLUMNS = [
   { key: "winRate", label: "Quote win rate", numeric: true },
   { key: "firstContactHours", label: "First-contact time", numeric: true },
   { key: "followUp", label: "Follow-up compliance", numeric: true },
-  { key: "engagement", label: "Engagement rate", numeric: true },
+  { key: "engagement", label: "Talk after quote", numeric: true },
   { key: "talkBeforeQuote", label: "Talk before quote", numeric: true },
   { key: "dollarsSold", label: "Dollars sold", numeric: true },
   { key: "avgDealSize", label: "Avg deal size", numeric: true },

@@ -30,7 +30,7 @@ const CAPTION: Record<KpiCardData["key"], string> = {
   win_rate: "of mature quotes won",
   speed_to_contact: "of new leads contacted the same business day",
   follow_up: "of quotes passed follow-up",
-  engagement: "of quotes had customer engagement within 14 days",
+  engagement: "of quotes had a conversation within 14 days after the quote",
   talk_before_quote: "of quotes had a real conversation first",
   sales: "sold in this date range",
   calls: "outbound calls per rep per week",

@@ -235,8 +235,8 @@ function secondaryFor(raw: KpiRaw, ctx: MetricContext, scope: Scope, range: Date
     case "engagement": {
       const r = raw.result;
       return [
-        { label: "Engaged / unengaged", value: `${num(r.engaged)} / ${num(r.unengaged)}` },
-        { label: "Connected conversation", value: num(r.withConnectedConversation) },
+        { label: "Talked / no conversation", value: `${num(r.engaged)} / ${num(r.unengaged)}` },
+        { label: "Call or logged conversation", value: num(r.withConnectedConversation) },
         { label: "Customer email reply", value: num(r.withEmailReply) },
       ];
     }
@@ -339,7 +339,7 @@ export function buildKpiCard(
     }
   }
   if ((key === "follow_up" || key === "engagement") && cohort.lagged) {
-    const what = key === "follow_up" ? "follow-up windows" : "14-day engagement windows";
+    const what = key === "follow_up" ? "follow-up windows" : `${ctx.rules.engagementWindowDays}-day talk-after-quote windows`;
     notes.push(
       `Quotes from the selected dates still have their ${what} open, so they can't be judged yet. Showing ${cohort.range.label.replace("Quotes sent ", "quotes sent ")}.`,
     );

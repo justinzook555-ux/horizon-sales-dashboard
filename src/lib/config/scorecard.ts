@@ -109,8 +109,8 @@ export const SCORE_METRIC_DEFS: Record<ScoreMetricKey, ScoreMetricDef> = {
   },
   engagement: {
     key: "engagement",
-    label: "Customer engagement",
-    short: "Engagement",
+    label: "Talk after quote",
+    short: "Talk after",
     measure: "engagement_pct",
     unit: "percent",
     basis: "rate",

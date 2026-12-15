@@ -46,15 +46,16 @@ export function isPhoneFollowUp(a: Activity, rules: BusinessRules): boolean {
 }
 
 /**
- * Customer engagement: two-way contact. A connected call (inbound or
- * outbound), a customer email reply, or a manually logged conversation.
- * Unanswered outbound calls/emails and automated emails do not count.
+ * Talk after quote (scorecard key "engagement"): a real conversation. A
+ * connected call (inbound or outbound) longer than the talk-after-quote
+ * length, a customer email reply, or a manually logged conversation.
+ * Short calls, unanswered outbound calls/emails and automated emails do not count.
  */
 export type EngagementType = "connected_call" | "email_reply" | "conversation";
 
 export function engagementType(a: Activity, rules: BusinessRules): EngagementType | null {
   if (!isGenuine(a)) return null;
-  if (isConnectedCall(a) && (a.durationSeconds ?? 0) >= rules.engagementMinCallSeconds) return "connected_call";
+  if (isConnectedCall(a) && (a.durationSeconds ?? 0) > rules.talkAfterQuoteMinSeconds) return "connected_call";
   if (a.kind === "email_inbound") return "email_reply";
   if (a.kind === "conversation") return "conversation";
   return null;
