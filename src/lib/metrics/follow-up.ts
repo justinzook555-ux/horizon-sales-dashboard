@@ -144,6 +144,38 @@ export function evaluateMilestones(ctx: MetricContext, q: QuotedOpportunity, act
   });
 }
 
+type Outcome = { results: ReturnType<typeof evaluateMilestones>; legacy: boolean | null };
+
+// A quote's follow-up outcome depends only on the quote and the moment the
+// figures are as of, never on the filters, so work it out once per quote and
+// reuse it for every card, trend point and rep row on the page.
+const outcomes = new WeakMap<MetricContext, Map<string, Outcome>>();
+
+function followUpOutcome(ctx: MetricContext, q: QuotedOpportunity): Outcome {
+  let memo = outcomes.get(ctx);
+  if (!memo) outcomes.set(ctx, (memo = new Map()));
+  const hit = memo.get(q.opp.id);
+  if (hit) return hit;
+
+  const related = ctx.activitiesFor(q.relationKeys).filter((a) => byAllowedUser(a, q.ownerId, ctx.rules));
+  const results = evaluateMilestones(
+    ctx,
+    q,
+    related.filter((a) => isFollowUpActivity(a, ctx.rules)),
+  );
+  // Historical call-based measure: any outbound call within 14 days.
+  const legacyEnd = q.firstQuoteAt.getTime() + 14 * DAY_MS;
+  let legacy: boolean | null = null;
+  if (legacyEnd <= ctx.asOf.getTime()) {
+    legacy = related.some(
+      (a) => isLegacyFollowUpCall(a) && a.occurredAt.getTime() > q.firstQuoteAt.getTime() && a.occurredAt.getTime() <= legacyEnd,
+    );
+  }
+  const out = { results, legacy };
+  memo.set(q.opp.id, out);
+  return out;
+}
+
 export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRange): FollowUpResult {
   const { effective, coverage } = clipToCallCoverage(ctx, range);
   const summaries: MilestoneSummary[] = ctx.rules.followUpMilestones.map((m) => ({
@@ -167,12 +199,7 @@ export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRan
       excluded++;
       continue;
     }
-    const related = ctx.activitiesFor(q.relationKeys).filter((a) => byAllowedUser(a, q.ownerId, ctx.rules));
-    const results = evaluateMilestones(
-      ctx,
-      q,
-      related.filter((a) => isFollowUpActivity(a, ctx.rules)),
-    );
+    const { results, legacy } = followUpOutcome(ctx, q);
 
     results.forEach((r, i) => {
       const s = summaries[i];
@@ -191,13 +218,7 @@ export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRan
       if (allComplete) allNum++;
     }
 
-    // Historical call-based measure: any outbound call within 14 days.
-    const legacyEnd = q.firstQuoteAt.getTime() + 14 * DAY_MS;
-    let legacy: boolean | null = null;
-    if (legacyEnd <= ctx.asOf.getTime()) {
-      legacy = related.some(
-        (a) => isLegacyFollowUpCall(a) && a.occurredAt.getTime() > q.firstQuoteAt.getTime() && a.occurredAt.getTime() <= legacyEnd,
-      );
+    if (legacy !== null) {
       legacyDen++;
       if (legacy) legacyNum++;
     }

@@ -131,12 +131,23 @@ export function lastOfMonthKey(key: string): string {
   return makeKey(y, m, daysInMonth(y, m));
 }
 
+// Working out a wall-clock time in a timezone is slow, and the same few
+// (date, time) pairs come up thousands of times per page: remember them.
+const zonedCache = new Map<string, number>();
+
 /** The instant of a local wall-clock time on a given local date. */
 export function zonedInstant(key: string, minutesOfDay: number, tz: string): Date {
-  const { y, m, d } = parseKey(key);
-  const h = Math.floor(minutesOfDay / 60);
-  const min = minutesOfDay % 60;
-  return new Date(new TZDate(y, m - 1, d, h, min, 0, 0, tz).getTime());
+  const cacheKey = `${tz}|${key}|${minutesOfDay}`;
+  let ms = zonedCache.get(cacheKey);
+  if (ms === undefined) {
+    const { y, m, d } = parseKey(key);
+    const h = Math.floor(minutesOfDay / 60);
+    const min = minutesOfDay % 60;
+    ms = new TZDate(y, m - 1, d, h, min, 0, 0, tz).getTime();
+    if (zonedCache.size >= 100_000) zonedCache.clear();
+    zonedCache.set(cacheKey, ms);
+  }
+  return new Date(ms);
 }
 
 export function startOfDayInTz(key: string, tz: string): Date {

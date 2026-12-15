@@ -5,7 +5,8 @@ import type { Activity, Dataset, Lead, Opportunity, Quote, SaleTransaction, Sale
 import type { TargetRecord } from "@/lib/metrics/targets";
 import { quickbooksConfigured, salesforceConfigured } from "@/lib/env";
 import { SYNC_SCHEDULE, isBehindSchedule } from "@/lib/integrations/schedule";
-import { fetchAll, fetchAllAfterId, supabaseAdmin } from "@/lib/supabase/admin";
+import { fetchAll, supabaseAdmin } from "@/lib/supabase/admin";
+import { createLimiter, fetchAllAfterId, timeSlices } from "@/lib/supabase/paging";
 import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
 import { isQuoteFileId } from "@/lib/integrations/salesforce/normalize";
 import type {
@@ -38,6 +39,15 @@ const SOURCES: { source: SyncSource; label: string }[] = [
   { source: "quickbooks", label: "QuickBooks" },
   { source: "reconcile", label: "Nightly reconciliation" },
 ];
+
+// Only the columns the dashboard reads (bookkeeping columns stay behind).
+const LEAD_COLUMNS =
+  "id, owner_id, created_at, name, product_line, status, is_converted, converted_opportunity_id, converted_contact_id, converted_account_id";
+const OPPORTUNITY_COLUMNS =
+  "id, owner_id, name, account_id, account_name, contact_id, lead_id, product_line, stage, is_closed, is_won, closed_at, created_at, amount";
+const QUOTE_COLUMNS = "id, opportunity_id, created_at, sent_at, amount, status, name";
+const ACTIVITY_COLUMNS =
+  "id, owner_id, occurred_at, kind, source, lead_id, opportunity_id, contact_id, account_id, direction, result, duration_seconds, call_key, phone_number, is_automated, is_administrative, subject";
 
 export class SupabaseRepository implements DataRepository {
   readonly mode = "live" as const;
@@ -108,17 +118,30 @@ export class SupabaseRepository implements DataRepository {
     // every lead since the window opened is ~170,000 rows at Horizon and made
     // pages time out.
     const leadsFrom = startOfDayInTz(addDaysToKey(rules.callDataAvailableFrom, -1), rules.timezone).toISOString();
-    const page = (table: string, timeColumn: string, from: string, extra?: string) => (after: string | null, size: number) => {
-      let q = db.from(table).select("*").eq("is_deleted", false).gte(timeColumn, from);
-      if (extra) q = q.or(extra);
-      if (after) q = q.gt("id", after);
-      return q.order("id").limit(size);
+    // Each table is read in three-month pieces, several at a time, so the
+    // first load after a quiet spell doesn't wait on one long queue of pages.
+    const run = createLimiter(8);
+    const readAll = async (table: string, columns: string, timeColumn: string, from: string, extra?: string): Promise<Row[]> => {
+      const parts = await Promise.all(
+        timeSlices(from, 3).map((slice) =>
+          run(() =>
+            fetchAllAfterId<Row>((after, size) => {
+              let q = db.from(table).select(columns).eq("is_deleted", false).gte(timeColumn, slice.from);
+              if (slice.to) q = q.lt(timeColumn, slice.to);
+              if (extra) q = q.or(extra);
+              if (after) q = q.gt("id", after);
+              return q.order("id").limit(size).returns<Row[]>();
+            }),
+          ),
+        ),
+      );
+      return parts.flat();
     };
     const [leadRows, oppRows, quoteRows, actRows] = await Promise.all([
-      fetchAllAfterId<Row>(page("sf_leads", "created_at", wide, `created_at.gte."${leadsFrom}",is_converted.eq.true`)),
-      fetchAllAfterId<Row>(page("sf_opportunities", "created_at", wide)),
-      fetchAllAfterId<Row>(page("sf_quotes", "created_at", wide)),
-      fetchAllAfterId<Row>(page("activities", "occurred_at", recent)),
+      readAll("sf_leads", LEAD_COLUMNS, "created_at", wide, `created_at.gte."${leadsFrom}",is_converted.eq.true`),
+      readAll("sf_opportunities", OPPORTUNITY_COLUMNS, "created_at", wide),
+      readAll("sf_quotes", QUOTE_COLUMNS, "created_at", wide),
+      readAll("activities", ACTIVITY_COLUMNS, "occurred_at", recent),
     ]);
 
     const leads: Lead[] = leadRows.map((r) => ({
@@ -229,11 +252,16 @@ export class SupabaseRepository implements DataRepository {
     const now = Date.now();
     const sources: SourceFreshness[] = [];
     let lastSuccess: string | null = null;
-    for (const src of SOURCES) {
-      const [{ data: okRow }, { data: lastRow }] = await Promise.all([
-        this.db.from("sync_runs").select("finished_at").eq("source", src.source).eq("status", "success").order("finished_at", { ascending: false }).limit(1).maybeSingle(),
-        this.db.from("sync_runs").select("status, started_at, message").eq("source", src.source).order("started_at", { ascending: false }).limit(1).maybeSingle(),
-      ]);
+    const latest = await Promise.all(
+      SOURCES.map((src) =>
+        Promise.all([
+          this.db.from("sync_runs").select("finished_at").eq("source", src.source).eq("status", "success").order("finished_at", { ascending: false }).limit(1).maybeSingle(),
+          this.db.from("sync_runs").select("status, started_at, message").eq("source", src.source).order("started_at", { ascending: false }).limit(1).maybeSingle(),
+        ]),
+      ),
+    );
+    SOURCES.forEach((src, i) => {
+      const [{ data: okRow }, { data: lastRow }] = latest[i];
       const lastSuccessAt = (okRow?.finished_at as string | undefined) ?? null;
       const lastStatus = (lastRow?.status as SyncRun["status"] | undefined) ?? null;
       let state: SourceFreshness["state"];
@@ -253,7 +281,7 @@ export class SupabaseRepository implements DataRepository {
         state,
         message: (lastRow?.message as string | undefined) ?? null,
       });
-    }
+    });
     return {
       sources,
       lastSuccessfulSync: lastSuccess,

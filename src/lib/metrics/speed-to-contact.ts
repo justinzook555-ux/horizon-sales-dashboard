@@ -1,3 +1,4 @@
+import type { Lead } from "@/lib/domain/types";
 import type { DateRange } from "@/lib/time/ranges";
 import { businessDayDeadline, businessHoursBetween } from "@/lib/time/calendar";
 import { inRange, mean, median, ratio, type Coverage, type Ratio, type Scope } from "./common";
@@ -56,41 +57,65 @@ export interface SpeedResult {
   rows: SpeedRow[];
 }
 
+interface ContactOutcome {
+  first: Date | null;
+  hours: number | null;
+  status: ContactStatus;
+  sameDayDeadline: Date;
+}
+
+// A lead's outcome depends only on the lead and the moment the figures are
+// as of, never on the filters, so work it out once per lead and reuse it for
+// every card, trend point and rep row on the page.
+const outcomes = new WeakMap<MetricContext, Map<string, ContactOutcome>>();
+
+function contactOutcome(ctx: MetricContext, lead: Lead): ContactOutcome {
+  let memo = outcomes.get(ctx);
+  if (!memo) outcomes.set(ctx, (memo = new Map()));
+  const hit = memo.get(lead.id);
+  if (hit) return hit;
+
+  const first = ctx
+    .activitiesFor(ctx.leadRelationKeys(lead))
+    .find(
+      (a) =>
+        a.occurredAt.getTime() >= lead.createdAt.getTime() &&
+        a.occurredAt.getTime() <= ctx.asOf.getTime() &&
+        isFirstContactActivity(a) &&
+        byAllowedUser(a, lead.ownerId, ctx.rules),
+    );
+
+  const sameDayDeadline = businessDayDeadline(lead.createdAt, 0, ctx.cal);
+  const nextDayDeadline = businessDayDeadline(lead.createdAt, 1, ctx.cal);
+  let status: ContactStatus;
+  let hours: number | null = null;
+  if (first) {
+    hours = businessHoursBetween(lead.createdAt, first.occurredAt, ctx.cal);
+    const t = first.occurredAt.getTime();
+    status = t <= sameDayDeadline.getTime() ? "same_day" : t <= nextDayDeadline.getTime() ? "next_day" : "late";
+  } else {
+    status = ctx.asOf.getTime() > sameDayDeadline.getTime() ? "overdue" : "pending";
+  }
+  const out: ContactOutcome = { first: first?.occurredAt ?? null, hours, status, sameDayDeadline };
+  memo.set(lead.id, out);
+  return out;
+}
+
 export function computeSpeedToContact(ctx: MetricContext, scope: Scope, range: DateRange): SpeedResult {
   const { effective, coverage } = clipToCallCoverage(ctx, range);
   const rows: SpeedRow[] = [];
   let excludedBeforeCoverage = 0;
 
   for (const lead of ctx.leads) {
+    if (!inRange(lead.createdAt, range)) continue;
     if (!scopeHasRep(scope, lead.ownerId)) continue;
     if (!matchesProductLine(scope, leadProductLine(ctx, lead))) continue;
-    if (!inRange(lead.createdAt, range)) continue;
     if (!effective || !inRange(lead.createdAt, effective)) {
       excludedBeforeCoverage++;
       continue;
     }
 
-    const first = ctx
-      .activitiesFor(ctx.leadRelationKeys(lead))
-      .find(
-        (a) =>
-          a.occurredAt.getTime() >= lead.createdAt.getTime() &&
-          a.occurredAt.getTime() <= ctx.asOf.getTime() &&
-          isFirstContactActivity(a) &&
-          byAllowedUser(a, lead.ownerId, ctx.rules),
-      );
-
-    const sameDayDeadline = businessDayDeadline(lead.createdAt, 0, ctx.cal);
-    const nextDayDeadline = businessDayDeadline(lead.createdAt, 1, ctx.cal);
-    let status: ContactStatus;
-    let hours: number | null = null;
-    if (first) {
-      hours = businessHoursBetween(lead.createdAt, first.occurredAt, ctx.cal);
-      const t = first.occurredAt.getTime();
-      status = t <= sameDayDeadline.getTime() ? "same_day" : t <= nextDayDeadline.getTime() ? "next_day" : "late";
-    } else {
-      status = ctx.asOf.getTime() > sameDayDeadline.getTime() ? "overdue" : "pending";
-    }
+    const { first, hours, status, sameDayDeadline } = contactOutcome(ctx, lead);
 
     rows.push({
       leadId: lead.id,
@@ -98,7 +123,7 @@ export function computeSpeedToContact(ctx: MetricContext, scope: Scope, range: D
       ownerId: lead.ownerId,
       productLine: leadProductLine(ctx, lead),
       createdAt: lead.createdAt,
-      firstContactAt: first?.occurredAt ?? null,
+      firstContactAt: first,
       businessHours: hours,
       status,
       sameDayDeadline,
