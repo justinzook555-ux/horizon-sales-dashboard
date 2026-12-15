@@ -1,4 +1,4 @@
-# Deployment (Vercel free plan + GitHub Actions)
+# Deployment (Vercel free plan + Supabase scheduler)
 
 The dashboard is its own **public** GitHub repository,
 `justinzook555-ux/horizon-sales-dashboard`. Anyone can read the code, so
@@ -12,12 +12,12 @@ Everything runs on free plans:
 | Service | Plan | Used for |
 |---|---|---|
 | Vercel | Hobby (free) | Hosting, the passcode screen, the nightly sync jobs |
-| GitHub Actions | Free for public repositories | The daytime data refresh (every 30 minutes on weekdays) |
-| Supabase | Free | Database and history |
+| Supabase | Free | Database and history, and the daytime data refresh (every 15 minutes on weekdays) |
+| GitHub Actions | Free for public repositories | A backup daytime refresh (every 30 minutes, when GitHub runs it) |
 
 Vercel describes Hobby as being for personal, non-commercial use. If Vercel
 asks, or more frequent syncs are wanted, upgrading to Pro needs no code
-change (the daytime schedule can then move into `vercel.json`).
+change (the daytime schedule could then move into `vercel.json`).
 
 ## One-time setup
 
@@ -43,22 +43,49 @@ change (the daytime schedule can then move into `vercel.json`).
 
 ## Scheduled syncs
 
-Times are UTC. 11:00–23:30 UTC is about 7 am–7 pm Eastern in summer and
+Times are UTC. 11:00–23:45 UTC is about 7 am–7 pm Eastern in summer and
 6 am–6 pm in winter.
 
 | What | When | Run by |
 |---|---|---|
-| Salesforce + RingCentral call logs | Every 30 minutes, Monday–Friday, 11:00–23:30 | GitHub Actions (`.github/workflows/sync.yml`) |
-| QuickBooks | Every 30 minutes, Monday–Friday, 11:00–23:30 | GitHub Actions |
+| Salesforce + RingCentral call logs | Every 15 minutes, Monday–Friday, 11:00–23:45 | Supabase's scheduler (`supabase/daytime-sync.sql`) |
+| QuickBooks | Every 15 minutes, Monday–Friday, 11:00–23:45 | Supabase's scheduler |
 | Salesforce + RingCentral call logs | Nightly, between 06:00 and 07:00 | Vercel Cron (`vercel.json`) |
 | QuickBooks | Nightly, between 07:00 and 08:00 | Vercel Cron |
 | Reconciliation and data-quality report | Nightly, between 08:00 and 09:00 | Vercel Cron |
+| Salesforce and QuickBooks (backup) | Every 30 minutes, Monday–Friday, 11:00–23:30, when GitHub runs it | GitHub Actions (`.github/workflows/sync.yml`) |
 
 Administrators can also press **Sync now** in Settings → Connections & data
-at any time.
+at any time. A Salesforce round stops after about 3½ minutes; when there is
+more to read, the button starts the next round by itself until the import
+is caught up (leave the page open; **Stop after this round** stops it).
 
-**Turning on the daytime refresh (once, after `CRON_SECRET` is set in
-Vercel):**
+**Turning on the daytime refresh (once):**
+
+1. In Supabase, open the project → **SQL Editor** → **New query**.
+2. Paste the whole of `supabase/daytime-sync.sql` and press **Run**. It
+   should say "Success". Running it again is harmless.
+3. Check: **Integrations → Cron → Jobs** lists `dashboard-daytime-sync`.
+   Within 15 minutes during weekday working hours, the dashboard's
+   Settings → Connections & data shows **Daytime refresh: Last started …**
+   on the Salesforce and QuickBooks boxes.
+
+It needs no secret. Supabase only asks; the dashboard's
+`/api/cron/daytime` starts a sync only during the weekday window above and
+at most once per source every 10 minutes, and it never returns any data
+(`src/lib/integrations/daytime.ts`). It replies straight away and the sync
+carries on in the background, so Supabase never waits for it.
+
+If the dashboard's address ever changes, edit the two addresses in
+`supabase/daytime-sync.sql` and run it again. To stop the daytime refresh:
+`select cron.unschedule('dashboard-daytime-sync');` in the SQL Editor.
+
+**The backup (GitHub Actions), once, after `CRON_SECRET` is set in Vercel:**
+
+GitHub's free scheduler runs late or skips runs when it is busy (in its
+first week here it started only a couple of the runs it should have), so the
+dashboard doesn't rely on it. It does no harm: if a sync is already running,
+the extra request is skipped.
 
 1. On GitHub, open the `horizon-sales-dashboard` repository → **Settings** →
    **Secrets and variables** → **Actions** → **Secrets** tab.
@@ -78,23 +105,22 @@ Settings → Connections & data → Sync history.
 
 Notes:
 
-- The jobs refuse to run unless `CRON_SECRET` is set; Vercel sends it to its
-  own nightly jobs automatically, and the GitHub workflow sends the copy
-  stored in GitHub.
+- The nightly jobs and the backup refuse to run unless `CRON_SECRET` is
+  set; Vercel sends it to its own nightly jobs automatically, and the GitHub
+  workflow sends the copy stored in GitHub.
 - Each request has 5 minutes (the Hobby limit). The dashboard stops a sync
   after 4 minutes and the next run carries on where it left off (progress is
   saved after every page of records), so a large first import simply takes
-  several runs. Pressing **Sync now** a few times speeds it up.
-- GitHub can start scheduled runs late when it is busy, and Vercel may miss
-  a nightly run now and then. The dashboard allows an hour of lateness
-  before it shows **Behind schedule** (top right of every page).
-- Cost: none. GitHub Actions is free for public repositories.
+  several runs.
+- Vercel may miss a nightly run now and then. The dashboard allows an hour
+  of lateness before it shows **Behind schedule** (top right of every page).
+- Cost: none.
 - **GitHub pauses scheduled workflows in public repositories after 60 days
-  with no new commits** (it emails a warning first). The dashboard then
-  shows *Behind schedule* during the day. To restart: **Actions → Sync data
-  → Enable workflow**.
-- To change the schedule, change `.github/workflows/sync.yml`, `vercel.json`
-  and `src/lib/integrations/schedule.ts` together.
+  with no new commits** (it emails a warning first). That only stops the
+  backup. To restart: **Actions → Sync data → Enable workflow**.
+- To change the schedule, change `supabase/daytime-sync.sql` (and run it
+  again in Supabase), `vercel.json`, `.github/workflows/sync.yml` and
+  `src/lib/integrations/schedule.ts` together.
 
 ## Going live checklist
 
@@ -103,7 +129,7 @@ Notes:
 3. `TEAM_PASSCODE`, `ADMIN_PASSCODE` and `CRON_SECRET` in Vercel; redeploy
    (SETUP §2).
 4. Open the dashboard with the admin passcode (SETUP §3).
-5. Daytime refresh turned on in GitHub (above).
+5. Daytime refresh turned on in Supabase, and the backup in GitHub (above).
 6. Salesforce credentials in Vercel; redeploy. **Settings → Connections &
    data → Scan Salesforce setup**; go through the field mapping with your
    Salesforce administrator and tick **Verified** (SETUP §4). The first

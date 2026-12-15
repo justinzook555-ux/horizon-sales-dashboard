@@ -1,10 +1,12 @@
-# Daytime data refresh (free).
+# Backup daytime data refresh (free).
 #
 # Vercel's free plan runs each scheduled job only once a night (vercel.json).
-# This workflow asks the dashboard to sync Salesforce/RingCentral and
-# QuickBooks every 30 minutes on weekdays, 11:00-23:30 UTC (about 7 am-7 pm
-# Eastern in summer, 6 am-6 pm in winter). Keep it in step with
-# src/lib/integrations/schedule.ts.
+# The main daytime refresh is Supabase's scheduler (supabase/daytime-sync.sql),
+# every 15 minutes. GitHub often runs scheduled workflows late or skips them,
+# so this is only a backup: it asks the dashboard to sync Salesforce/RingCentral
+# and QuickBooks every 30 minutes on weekdays, 11:00-23:30 UTC (about 7 am-7 pm
+# Eastern in summer, 6 am-6 pm in winter). If a sync is already running, the
+# request is skipped. Keep it in step with src/lib/integrations/schedule.ts.
 #
 # Setup (GitHub -> this repository -> Settings -> Secrets and variables ->
 # Actions -> Secrets tab -> New repository secret), both as SECRETS so they

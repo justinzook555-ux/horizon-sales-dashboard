@@ -24,7 +24,7 @@ export async function repIdsByQuickBooksKey(): Promise<Map<string, string>> {
 export async function runQuickBooksSync(opts: { job?: "scheduled" | "manual" | "backfill"; client?: QuickBooksClient } = {}): Promise<SyncResult> {
   if (!quickbooksConfigured()) return { status: "skipped", message: "QuickBooks credentials are not set.", read: 0, written: 0 };
   if (!(await connectionStatus()).connected) return { status: "skipped", message: "QuickBooks is not connected yet.", read: 0, written: 0 };
-  if (!(await acquireJob("quickbooks"))) return { status: "skipped", message: "A QuickBooks sync is already running.", read: 0, written: 0 };
+  if (!(await acquireJob("quickbooks"))) return { status: "skipped", message: "A QuickBooks sync is already running.", read: 0, written: 0, busy: true };
 
   const run = await startRun("quickbooks", opts.job ?? "scheduled");
   const client = opts.client ?? new QuickBooksClient();

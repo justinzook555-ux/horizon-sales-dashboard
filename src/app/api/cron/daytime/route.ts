@@ -1,0 +1,41 @@
+import { NextResponse, after } from "next/server";
+import { env } from "@/lib/env";
+import { DAYTIME_SOURCES, claimDaytimeRun, type DaytimeSource } from "@/lib/integrations/daytime";
+import { runQuickBooksSync } from "@/lib/integrations/quickbooks/sync";
+import { runSalesforceSync } from "@/lib/integrations/salesforce/sync";
+import { clearDatasetCache } from "@/lib/services/world";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
+/**
+ * The daytime refresh: /api/cron/daytime?source=salesforce (or quickbooks).
+ * Supabase's scheduler calls it every 15 minutes on weekdays (see
+ * supabase/daytime-sync.sql and src/lib/integrations/schedule.ts).
+ *
+ * It needs no secret: it only starts a sync the schedule wants anyway
+ * (working hours, at most once per source every few minutes; see
+ * src/lib/integrations/daytime.ts) and never returns any data. It answers
+ * straight away and the sync carries on after the reply, so the scheduler
+ * doesn't wait. Results are in Settings → Connections & data → Sync history.
+ */
+export async function GET(req: Request) {
+  const source = new URL(req.url).searchParams.get("source") as DaytimeSource | null;
+  if (!source || !DAYTIME_SOURCES.includes(source)) return NextResponse.json({ error: "Unknown source." }, { status: 400 });
+  if (env.dataMode !== "live") return NextResponse.json({ status: "skipped", message: "Demo mode: nothing to sync." });
+
+  const claim = await claimDaytimeRun(source, new Date());
+  if (!claim.ok) return NextResponse.json({ status: "not_due", message: claim.reason });
+
+  after(async () => {
+    try {
+      if (source === "salesforce") await runSalesforceSync({ job: "scheduled", deadline: Date.now() + 240_000 });
+      else await runQuickBooksSync({ job: "scheduled" });
+    } catch (e) {
+      console.error(`Daytime ${source} sync failed to start:`, e);
+    } finally {
+      clearDatasetCache();
+    }
+  });
+  return NextResponse.json({ status: "started" }, { status: 202 });
+}

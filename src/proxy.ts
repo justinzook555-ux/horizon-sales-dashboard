@@ -9,7 +9,8 @@ import { ACCESS_COOKIE, ACCESS_MAX_AGE_SECONDS, passcodeSettings, verifyAccessCo
  * Demo mode has no passcode, so nothing happens.
  *
  * Open without a passcode: the passcode page itself, sign-out, the
- * scheduled sync endpoints (they check CRON_SECRET) and the QuickBooks
+ * scheduled sync endpoints (they check CRON_SECRET, except the
+ * daytime refresh, which can only start a sync that is due anyway) and the QuickBooks
  * return address (it checks for the administrator itself).
  */
 

@@ -2,7 +2,6 @@ import { CheckCircle2, CircleDashed, ExternalLink, XCircle } from "lucide-react"
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ConfirmButton } from "@/components/settings/confirm-button";
-import { PendingButton } from "@/components/settings/pending-button";
 import { Notice, Section } from "@/components/shell/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,11 +19,11 @@ import { cn } from "@/lib/utils";
 import {
   disconnectQuickBooksAction,
   mapQuickBooksRepAction,
-  runSyncAction,
   saveQuickBooksMappingAction,
   saveSalesforceMappingAction,
   setQuickBooksForSalesAction,
 } from "./actions";
+import { SyncNowButton } from "./sync-now-button";
 
 const STATE: Record<SourceFreshness["state"], { label: string; variant: "good" | "warning" | "critical" | "neutral" | "brand" }> = {
   fresh: { label: "Up to date", variant: "good" },
@@ -189,15 +188,8 @@ function SectionFields({ k, m }: { k: MappingSection; m: SalesforceMapping }) {
   }
 }
 
-function SyncButton({ source, label, disabled }: { source: string; label: string; disabled: boolean }) {
-  return (
-    <form action={runSyncAction}>
-      <input type="hidden" name="source" value={source} />
-      <PendingButton size="sm" variant="outline" disabled={disabled} pendingText="Running… (can take a few minutes)">
-        {label}
-      </PendingButton>
-    </form>
-  );
+function daytimeText(at: string | null, tz: string, asOf: Date): string {
+  return at ? `Last started ${dateTime(at, tz)} (${relativeAge(at, asOf)})` : "Not started yet (needs a one-time setup in Supabase).";
 }
 
 function qualityRows(q: DataQuality): { label: string; value: number; good: boolean; detail: string }[] {
@@ -230,7 +222,10 @@ export async function IntegrationsTab({ viewer }: { viewer: Viewer }) {
       )}
       {d.loadError && <Notice tone="warning">Some connection details could not be loaded: {d.loadError}</Notice>}
 
-      <Section title="Sync status" description="Salesforce, RingCentral and QuickBooks sync every 30 minutes during the working day on weekdays and once every night; a reconciliation also runs nightly. Sync now runs one straight away.">
+      <Section
+        title="Sync status"
+        description="Salesforce, RingCentral and QuickBooks sync every 15 minutes during the working day on weekdays (started by Supabase's scheduler) and once every night; a reconciliation also runs nightly. Sync now runs one straight away and keeps going until it's caught up."
+      >
         <div className="grid gap-3 md:grid-cols-3">
           {w.sync.sources.map((s) => (
             <Card key={s.source}>
@@ -246,10 +241,17 @@ export async function IntegrationsTab({ viewer }: { viewer: Viewer }) {
                   <dd>{s.lastAttemptAt ? dateTime(s.lastAttemptAt, tz) : "—"}</dd>
                   <dt className="text-ink-3">Schedule</dt>
                   <dd>{s.schedule}</dd>
+                  {live && (s.source === "salesforce" || s.source === "quickbooks") && (
+                    <>
+                      <dt className="text-ink-3">Daytime refresh</dt>
+                      <dd>{daytimeText(d.daytimeStarts[s.source], tz, w.asOf)}</dd>
+                    </>
+                  )}
                 </dl>
                 {s.message && <p className="text-[12px] text-ink-2">{s.message}</p>}
-                <SyncButton
+                <SyncNowButton
                   source={s.source}
+                  sourceLabel={s.label}
                   label={s.source === "reconcile" ? "Run reconciliation now" : "Sync now"}
                   disabled={!live || (s.source === "salesforce" && !d.salesforceConfigured) || (s.source === "quickbooks" && !d.qbConnection.connected)}
                 />

@@ -663,17 +663,26 @@ export async function disconnectQuickBooksAction() {
   done("integrations", "ok", "QuickBooks disconnected. Dollars sold now use Salesforce (provisional). Imported transactions are kept.");
 }
 
-export async function runSyncAction(form: FormData) {
+/**
+ * One round of a manual sync, for the Sync now button. It returns the result
+ * instead of reloading the page, so the button can start another round by
+ * itself while a long import still has more to read (see sync-now-button.tsx).
+ */
+export async function syncRoundAction(source: string): Promise<{ ok: boolean; message: string; read: number; written: number; more: boolean; busy: boolean }> {
   await guard("integrations", canTriggerSync);
   liveOnly();
-  const source = str(form, "source");
   let result;
   if (source === "salesforce") result = await runSalesforceSync({ job: "manual", deadline: Date.now() + 200_000 });
   else if (source === "quickbooks") result = await runQuickBooksSync({ job: "manual" });
   else if (source === "reconcile") result = await runReconcile();
-  else done("integrations", "error", "Unknown source.");
+  else return { ok: false, message: "Unknown source.", read: 0, written: 0, more: false, busy: false };
+  clearDatasetCache();
+  const ok = result.status === "success" || result.status === "partial" || (result.status === "skipped" && result.busy === true);
+  return { ok, message: result.message, read: result.read, written: result.written, more: result.more === true, busy: result.busy === true };
+}
+
+/** Called once the Sync now button has finished all its rounds: show the new data everywhere. */
+export async function syncFinishedAction() {
+  await guard("integrations", canTriggerSync);
   refresh();
-  const label = source === "salesforce" ? "Salesforce" : source === "quickbooks" ? "QuickBooks" : "Reconciliation";
-  const ok = result.status === "success" || result.status === "partial";
-  done("integrations", ok ? "ok" : "error", `${label}: ${result.message} (${result.read} read, ${result.written} saved)`);
 }

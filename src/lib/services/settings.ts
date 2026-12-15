@@ -3,6 +3,7 @@ import { KPI_ORDER } from "@/lib/config/metrics";
 import { canConfigureIntegrations, isManager, ForbiddenError, type Viewer } from "@/lib/auth/permissions";
 import { configurationChecklist, env, quickbooksConfigured, salesforceConfigured } from "@/lib/env";
 import { computeBaseline } from "@/lib/metrics/baseline";
+import { lastDaytimeStarts, type DaytimeSource } from "@/lib/integrations/daytime";
 import { connectionStatus, type QuickBooksConnection } from "@/lib/integrations/quickbooks/client";
 import { DEFAULT_QUICKBOOKS_MAPPING, quickBooksMappingProblems, type QuickBooksMapping } from "@/lib/integrations/quickbooks/mapping";
 import { latestQualityReport, type QualityReport } from "@/lib/integrations/reconcile";
@@ -63,6 +64,8 @@ export interface IntegrationsData {
   qbRepKeys: QuickBooksRepKey[];
   useQuickBooks: boolean;
   report: QualityReport | null;
+  /** When the daytime refresh last started each sync; null until Supabase's scheduler is set up. */
+  daytimeStarts: Record<DaytimeSource, string | null>;
   loadError: string | null;
 }
 
@@ -83,15 +86,17 @@ export async function integrationsData(viewer: Viewer): Promise<IntegrationsData
     qbRepKeys: [],
     useQuickBooks: await w.repo.getIntegrationSetting("quickbooks.use_for_sales"),
     report: null,
+    daytimeStarts: { salesforce: null, quickbooks: null },
     loadError: null,
   };
   if (!live) return base;
   try {
-    const [sfMapping, qbMapping, qbConnection, report] = await Promise.all([
+    const [sfMapping, qbMapping, qbConnection, report, daytimeStarts] = await Promise.all([
       loadSalesforceMapping(),
       loadQuickBooksMapping(),
       connectionStatus(),
       latestQualityReport(),
+      lastDaytimeStarts(),
     ]);
     const since = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
     const rows = await fetchAll<Record<string, unknown>>((a, b) =>
@@ -117,6 +122,7 @@ export async function integrationsData(viewer: Viewer): Promise<IntegrationsData
       qbConnection,
       qbRepKeys: [...byKey.values()].sort((a, b) => Number(a.repId !== null) - Number(b.repId !== null) || b.amount - a.amount),
       report,
+      daytimeStarts,
     };
   } catch (e) {
     return { ...base, loadError: e instanceof Error ? e.message : String(e) };

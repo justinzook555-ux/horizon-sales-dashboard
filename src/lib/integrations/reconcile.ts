@@ -5,7 +5,7 @@ import { quickbooksConfigured, salesforceConfigured } from "@/lib/env";
 import { fetchAll, supabaseAdmin } from "@/lib/supabase/admin";
 import { addDaysToKey, calendarFromRules, dateKeyInTz, isBusinessDay, startOfDayInTz } from "@/lib/time/calendar";
 import { num, pct } from "@/lib/format";
-import { acquireJob, finishRun, loadQuickBooksMapping, loadSalesforceMapping, setWatermark, startRun } from "./store";
+import { acquireJob, finishRun, getWatermark, loadQuickBooksMapping, loadSalesforceMapping, setWatermark, startRun } from "./store";
 import { SalesforceClient, soqlDateTime, soqlString } from "./salesforce/client";
 import { enabledSections, type SalesforceMapping } from "./salesforce/mapping";
 import { QUOTE_FILE_ID_PREFIX, isKnownProductLine } from "./salesforce/normalize";
@@ -41,7 +41,7 @@ export interface QualityReport {
 }
 
 export async function runReconcile(): Promise<SyncResult> {
-  if (!(await acquireJob("reconcile"))) return { status: "skipped", message: "Reconciliation is already running.", read: 0, written: 0 };
+  if (!(await acquireJob("reconcile"))) return { status: "skipped", message: "Reconciliation is already running.", read: 0, written: 0, busy: true };
   const run = await startRun("reconcile", "nightly");
   const notes: string[] = [];
   try {
@@ -73,6 +73,17 @@ export async function runReconcile(): Promise<SyncResult> {
     await finishRun(run, "failed", msg);
     return { status: "failed", message: msg, read: run.read, written: run.written };
   }
+}
+
+/**
+ * Where the sync should restart from when records are missing: never later
+ * than its current bookmark. Moving it forward would skip everything between
+ * the two dates (for example older history while a first import is still
+ * under way). No bookmark means the next sync starts from its first-import
+ * date, which is earlier still. Null means leave it as it is.
+ */
+export function rewoundWatermark(current: Date | null, since: Date): Date | null {
+  return current === null || current.getTime() <= since.getTime() ? null : since;
 }
 
 async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
@@ -136,8 +147,13 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
       await db.from(t.table).update({ is_deleted: true }).in("id", removed.slice(i, i + 200));
     }
     if (missing.length) {
-      await setWatermark("salesforce", t.obj, since);
-      notes.push(`${missing.length} ${t.obj} were missing from the dashboard; the next sync re-reads the last ${WINDOW_DAYS} days.`);
+      const rewind = rewoundWatermark(await getWatermark("salesforce", t.obj), since);
+      if (rewind) await setWatermark("salesforce", t.obj, rewind);
+      notes.push(
+        rewind
+          ? `${missing.length} ${t.obj} were missing from the dashboard; the next sync re-reads the last ${WINDOW_DAYS} days.`
+          : `${missing.length} ${t.obj} are not in the dashboard yet; the import already under way will bring them in.`,
+      );
     }
     out[t.obj] = { inSalesforce: sfIds.size, inDashboard: dbIds.size, missing: missing.length, removed: removed.length };
   }

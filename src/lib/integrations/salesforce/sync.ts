@@ -48,6 +48,10 @@ export interface SyncResult {
   message: string;
   read: number;
   written: number;
+  /** Stopped at its time limit with more to read: running it again continues. */
+  more?: boolean;
+  /** Skipped because another run of the same job was still going. */
+  busy?: boolean;
 }
 
 export interface SalesforceSyncOptions {
@@ -70,7 +74,7 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
     return { status: "skipped", message: "Salesforce credentials are not set.", read: 0, written: 0 };
   }
   if (!(await acquireJob("salesforce"))) {
-    return { status: "skipped", message: "A Salesforce sync is already running.", read: 0, written: 0 };
+    return { status: "skipped", message: "A Salesforce sync is already running.", read: 0, written: 0, busy: true };
   }
 
   const mapping = await loadSalesforceMapping();
@@ -113,7 +117,7 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
     if (e instanceof OutOfTime) {
       const msg = "Time limit reached; the next run continues where this one stopped.";
       await finishRun(run, "partial", msg);
-      return { status: "partial", message: msg, read: run.read, written: run.written };
+      return { status: "partial", message: msg, read: run.read, written: run.written, more: true };
     }
     if (e instanceof ApiLimitError) {
       await finishRun(run, "partial", e.message);

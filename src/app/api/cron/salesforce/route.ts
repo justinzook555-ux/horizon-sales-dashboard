@@ -9,8 +9,8 @@ export const maxDuration = 300;
 
 /**
  * Salesforce records and RingCentral call logs (Salesforce Tasks). Called
- * nightly by Vercel Cron and during the working day by GitHub Actions (see
- * src/lib/integrations/schedule.ts).
+ * nightly by Vercel Cron, and during the working day by GitHub Actions as a
+ * backup to /api/cron/daytime (see src/lib/integrations/schedule.ts).
  */
 export async function GET(req: Request) {
   if (!isCronRequest(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

@@ -72,8 +72,9 @@ a minute). Always show a plain-English summary of the change and get a clear
 1. **Start from the latest version:** `git status`, then `git pull`. If
    there are leftover uncommitted changes, ask whether they're intentional.
 2. **Make the change.** Metric definitions are in `docs/METRICS.md`; keep
-   it accurate when a calculation changes. Schedules live in three places
-   that must agree: `vercel.json`, `.github/workflows/sync.yml` and
+   it accurate when a calculation changes. Schedules live in four places
+   that must agree: `vercel.json`, `supabase/daytime-sync.sql`,
+   `.github/workflows/sync.yml` (a backup) and
    `src/lib/integrations/schedule.ts`.
 3. **Check the work** (needs Node.js 20.9 or newer; the maintainer's Mac
    doesn't have it, so run these in a cloud session, or ask before
@@ -132,5 +133,7 @@ a minute). Always show a plain-English summary of the change and get a clear
   site reads but that isn't in the code.
 - **Sync:** the dashboard copying new and changed records from Salesforce or
   QuickBooks into its own database. It never changes the originals.
-- **GitHub Actions:** GitHub's free scheduler; here it asks the dashboard to
-  sync every 30 minutes during the working day.
+- **Supabase scheduler (pg_cron):** a clock built into the database; here it
+  asks the dashboard to sync every 15 minutes during the working day.
+- **GitHub Actions:** GitHub's free scheduler; a backup that also asks for a
+  sync every 30 minutes, though GitHub often runs it late or skips it.
