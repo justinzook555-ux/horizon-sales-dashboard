@@ -13,6 +13,9 @@ import { KPI_LABELS } from "@/lib/config/metrics";
 import type { SearchParams } from "@/lib/services/filters";
 import { getMetricDetail, isKpiKey } from "@/lib/services/metric-detail";
 
+// Reading every record can take a while on a cold start; same allowance as Settings.
+export const maxDuration = 300;
+
 export async function generateMetadata({ params }: { params: Promise<{ metric: string }> }): Promise<Metadata> {
   const { metric } = await params;
   return { title: isKpiKey(metric) ? KPI_LABELS[metric] : "Metric" };

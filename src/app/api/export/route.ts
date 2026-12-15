@@ -5,6 +5,9 @@ import { getViewer } from "@/lib/auth/session";
 import type { SearchParams } from "@/lib/services/filters";
 import { ReportInputError, buildReport, reportToCsv } from "@/lib/services/reports";
 
+// Reading every record can take a while on a cold start; same allowance as Settings.
+export const maxDuration = 300;
+
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {

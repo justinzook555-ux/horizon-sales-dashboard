@@ -9,6 +9,9 @@ import { requireViewer } from "@/lib/auth/session";
 import { getTeamDashboard } from "@/lib/services/dashboard";
 import type { SearchParams } from "@/lib/services/filters";
 
+// Reading every record can take a while on a cold start; same allowance as Settings.
+export const maxDuration = 300;
+
 export const metadata: Metadata = { title: "Team Dashboard" };
 
 export default async function TeamDashboardPage({ searchParams }: { searchParams: Promise<SearchParams> }) {

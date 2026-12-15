@@ -21,8 +21,9 @@ export interface World {
 }
 
 // Short-lived per-instance cache so every page view doesn't re-read every
-// record from the database. Cleared by a manual refresh.
-const TTL_MS = 90_000;
+// record from the database (data syncs every 30 minutes at most). Cleared by
+// a manual refresh.
+const TTL_MS = 5 * 60_000;
 const g = globalThis as unknown as { __hzDataset?: { at: number; key: string; data: Dataset } };
 
 export function clearDatasetCache() {

@@ -11,6 +11,9 @@ import { getActionCenter } from "@/lib/services/dashboard";
 import type { SearchParams } from "@/lib/services/filters";
 import { cn } from "@/lib/utils";
 
+// Reading every record can take a while on a cold start; same allowance as Settings.
+export const maxDuration = 300;
+
 export const metadata: Metadata = { title: "Action Center" };
 
 export default async function ActionCenterPage({ searchParams }: { searchParams: Promise<SearchParams> }) {

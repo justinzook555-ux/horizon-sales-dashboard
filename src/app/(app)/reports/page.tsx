@@ -11,6 +11,9 @@ import { REPORT_CATALOG } from "@/lib/services/reports";
 import { loadWorld } from "@/lib/services/world";
 import { RANGE_PRESETS } from "@/lib/time/ranges";
 
+// Reading every record can take a while on a cold start; same allowance as Settings.
+export const maxDuration = 300;
+
 export const metadata: Metadata = { title: "Reports" };
 
 export default async function ReportsPage() {

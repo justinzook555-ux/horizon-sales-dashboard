@@ -5,7 +5,7 @@ import type { Activity, Dataset, Lead, Opportunity, Quote, SaleTransaction, Sale
 import type { TargetRecord } from "@/lib/metrics/targets";
 import { quickbooksConfigured, salesforceConfigured } from "@/lib/env";
 import { SYNC_SCHEDULE, isBehindSchedule } from "@/lib/integrations/schedule";
-import { fetchAll, supabaseAdmin } from "@/lib/supabase/admin";
+import { fetchAll, fetchAllAfterId, supabaseAdmin } from "@/lib/supabase/admin";
 import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
 import { isQuoteFileId } from "@/lib/integrations/salesforce/normalize";
 import type {
@@ -102,11 +102,23 @@ export class SupabaseRepository implements DataRepository {
     const recent = new Date(since.getTime() - 180 * DAY).toISOString();
     const db = this.db;
 
+    // Leads only matter from the day before call data begins (speed to
+    // contact and the Action Center can't judge earlier ones), plus converted
+    // leads, which link quotes back to where the customer started. Reading
+    // every lead since the window opened is ~170,000 rows at Horizon and made
+    // pages time out.
+    const leadsFrom = startOfDayInTz(addDaysToKey(rules.callDataAvailableFrom, -1), rules.timezone).toISOString();
+    const page = (table: string, timeColumn: string, from: string, extra?: string) => (after: string | null, size: number) => {
+      let q = db.from(table).select("*").eq("is_deleted", false).gte(timeColumn, from);
+      if (extra) q = q.or(extra);
+      if (after) q = q.gt("id", after);
+      return q.order("id").limit(size);
+    };
     const [leadRows, oppRows, quoteRows, actRows] = await Promise.all([
-      fetchAll<Row>((a, b) => db.from("sf_leads").select("*").eq("is_deleted", false).gte("created_at", wide).order("id").range(a, b)),
-      fetchAll<Row>((a, b) => db.from("sf_opportunities").select("*").eq("is_deleted", false).gte("created_at", wide).order("id").range(a, b)),
-      fetchAll<Row>((a, b) => db.from("sf_quotes").select("*").eq("is_deleted", false).gte("created_at", wide).order("id").range(a, b)),
-      fetchAll<Row>((a, b) => db.from("activities").select("*").eq("is_deleted", false).gte("occurred_at", recent).order("id").range(a, b)),
+      fetchAllAfterId<Row>(page("sf_leads", "created_at", wide, `created_at.gte."${leadsFrom}",is_converted.eq.true`)),
+      fetchAllAfterId<Row>(page("sf_opportunities", "created_at", wide)),
+      fetchAllAfterId<Row>(page("sf_quotes", "created_at", wide)),
+      fetchAllAfterId<Row>(page("activities", "occurred_at", recent)),
     ]);
 
     const leads: Lead[] = leadRows.map((r) => ({

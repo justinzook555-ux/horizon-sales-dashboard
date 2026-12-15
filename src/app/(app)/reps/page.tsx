@@ -12,6 +12,9 @@ import type { TeamColumnKey, TeamRow } from "@/lib/metrics/team-table";
 import { getRepsOverview } from "@/lib/services/dashboard";
 import type { SearchParams } from "@/lib/services/filters";
 
+// Reading every record can take a while on a cold start; same allowance as Settings.
+export const maxDuration = 300;
+
 export const metadata: Metadata = { title: "Sales Representatives" };
 
 const FIGURES: { key: TeamColumnKey; label: string; value: (r: TeamRow) => string }[] = [

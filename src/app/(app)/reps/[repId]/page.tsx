@@ -18,6 +18,9 @@ import type { SearchParams } from "@/lib/services/filters";
 import { getRepository } from "@/lib/data";
 import { cn } from "@/lib/utils";
 
+// Reading every record can take a while on a cold start; same allowance as Settings.
+export const maxDuration = 300;
+
 export async function generateMetadata({ params }: { params: Promise<{ repId: string }> }): Promise<Metadata> {
   const { repId } = await params;
   const rep = (await getRepository().getReps()).find((r) => r.id === repId);

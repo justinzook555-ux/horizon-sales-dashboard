@@ -8,6 +8,9 @@ import type { SearchParams } from "@/lib/services/filters";
 import { PrintButton } from "./print-button";
 import { ReportInputError, buildReport, type ColumnUnit, type Report, type Value } from "@/lib/services/reports";
 
+// Reading every record can take a while on a cold start; same allowance as Settings.
+export const maxDuration = 300;
+
 export const metadata: Metadata = { title: "Printable report" };
 export const dynamic = "force-dynamic";
 

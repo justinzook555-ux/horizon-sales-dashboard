@@ -12,6 +12,9 @@ import { getLeaderboard } from "@/lib/services/dashboard";
 import type { SearchParams } from "@/lib/services/filters";
 import { cn } from "@/lib/utils";
 
+// Reading every record can take a while on a cold start; same allowance as Settings.
+export const maxDuration = 300;
+
 export const metadata: Metadata = { title: "Leaderboard" };
 
 function fmt(v: number | null, unit: LeaderboardUnit): string {
