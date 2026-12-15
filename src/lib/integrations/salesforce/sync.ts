@@ -239,7 +239,7 @@ const isRow = (r: Record<string, unknown> | null): r is Record<string, unknown> 
 
 async function markDeleted(table: string, ids: string[]) {
   for (let i = 0; i < ids.length; i += 200) {
-    const { error } = await supabaseAdmin().from(table).update({ is_deleted: true }).in("id", ids.slice(i, i + 200));
+    const { error } = await supabaseAdmin().from(table).update({ is_deleted: true, synced_at: new Date().toISOString() }).in("id", ids.slice(i, i + 200));
     if (error) throw new Error(`${table}: ${error.message}`);
   }
 }

@@ -79,7 +79,9 @@ describe("data cache plan", () => {
   it("uses a fresh copy", () => expect(cachePlan(loaded, loaded + 4 * min, null)).toBe("use"));
   it("uses an older copy and refreshes it in the background", () => expect(cachePlan(loaded, loaded + 10 * min, loaded - min)).toBe("use_and_refresh"));
   it("reloads after 30 minutes", () => expect(cachePlan(loaded, loaded + 31 * min, null)).toBe("reload"));
-  it("reloads when a sync started after the copy was loaded", () => expect(cachePlan(loaded, loaded + min, loaded + 30_000)).toBe("reload"));
+  it("after a sync, shows the copy and refreshes it in the background (nobody waits)", () =>
+    expect(cachePlan(loaded, loaded + min, loaded + 30_000)).toBe("use_and_refresh"));
+  it("reloads first when the copy is over 30 minutes old, sync or not", () => expect(cachePlan(loaded, loaded + 31 * min, loaded + 30 * min)).toBe("reload"));
   it("takes the latest start or finish of any sync", () => {
     const src = (lastAttemptAt: string | null, lastSuccessAt: string | null) => ({ lastAttemptAt, lastSuccessAt }) as never;
     expect(lastDataChange({ sources: [] })).toBeNull();

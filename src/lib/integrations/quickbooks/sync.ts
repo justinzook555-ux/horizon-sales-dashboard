@@ -48,7 +48,7 @@ export async function runQuickBooksSync(opts: { job?: "scheduled" | "manual" | "
           const { deleted, truncated } = await client.deletedSince([entity], mark);
           const ids = (deleted.get(entity) ?? []).map((id) => `${entity}:${id}`);
           for (let i = 0; i < ids.length; i += 200) {
-            const { error } = await supabaseAdmin().from("sales_transactions").update({ is_deleted: true }).in("id", ids.slice(i, i + 200));
+            const { error } = await supabaseAdmin().from("sales_transactions").update({ is_deleted: true, synced_at: new Date().toISOString() }).in("id", ids.slice(i, i + 200));
             if (error) throw new Error(error.message);
           }
           if (truncated) notes.push(`More than 1,000 ${entity} changes since the last run; deletions are re-checked nightly.`);

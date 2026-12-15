@@ -7,6 +7,7 @@ import { quickbooksConfigured, salesforceConfigured } from "@/lib/env";
 import { SYNC_SCHEDULE, isBehindSchedule } from "@/lib/integrations/schedule";
 import { fetchAll, supabaseAdmin } from "@/lib/supabase/admin";
 import { createLimiter, fetchAllAfterId, timeSlices } from "@/lib/supabase/paging";
+import { TABLES, emptyTables, isDeletedRow, mergeChanged, onOrAfter, planRead, rawStore, type RawTables, type Row, type TableName } from "./dataset-store";
 import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
 import { isQuoteFileId } from "@/lib/integrations/salesforce/normalize";
 import type {
@@ -27,7 +28,6 @@ import type {
  * check the viewer's permissions before calling (see lib/services).
  */
 
-type Row = Record<string, unknown>;
 const d = (v: unknown) => (v ? new Date(v as string) : null);
 const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 const s = (v: unknown) => (v === null || v === undefined ? null : String(v));
@@ -51,6 +51,27 @@ const OPPORTUNITY_COLUMNS =
 const QUOTE_COLUMNS = "id, opportunity_id, created_at, sent_at, amount, status, name";
 const ACTIVITY_COLUMNS =
   "id, owner_id, occurred_at, kind, source, lead_id, opportunity_id, contact_id, account_id, direction, result, duration_seconds, call_key, phone_number, is_automated, is_administrative, subject";
+
+/** Days of activities read before the call-data start date. */
+export const ACTIVITY_MARGIN_DAYS = 90;
+const laterIso = (a: string, b: string) => (Date.parse(a) >= Date.parse(b) ? a : b);
+const SALES_COLUMNS = "*";
+
+/** How one table is read into the dashboard's copy (see dataset-store.ts). */
+interface TableSpec {
+  table: string;
+  columns: string;
+  /** Null: read the whole table (QuickBooks sales, filtered by date key). */
+  timeColumn: string | null;
+  from: string;
+  /** Extra PostgREST "or" filter for the full read. */
+  extra?: string;
+  /** The same filters as the full read, for one row. */
+  keep: (r: Row) => boolean;
+}
+
+/** Database reads in flight at once while loading the dashboard's copy. */
+const readLimiter = createLimiter(8);
 
 export class SupabaseRepository implements DataRepository {
   readonly mode = "live" as const;
@@ -131,34 +152,97 @@ export class SupabaseRepository implements DataRepository {
     // every lead since the window opened is ~170,000 rows at Horizon and made
     // pages time out.
     const leadsFrom = startOfDayInTz(addDaysToKey(rules.callDataAvailableFrom, -1), rules.timezone).toISOString();
-    // Each table is read in three-month pieces, several at a time, so the
-    // first load after a quiet spell doesn't wait on one long queue of pages.
-    const run = createLimiter(8);
-    const readAll = async (table: string, columns: string, timeColumn: string, from: string, extra?: string): Promise<Row[]> => {
-      const parts = await Promise.all(
-        timeSlices(from, 3).map((slice) =>
-          run(() =>
-            fetchAllAfterId<Row>((after, size) => {
-              let q = db.from(table).select(columns).eq("is_deleted", false).gte(timeColumn, slice.from);
-              if (slice.to) q = q.lt(timeColumn, slice.to);
-              if (extra) q = q.or(extra);
-              if (after) q = q.gt("id", after);
-              return q.order("id").limit(size).returns<Row[]>();
-            }),
-          ),
-        ),
-      );
-      return parts.flat();
-    };
+    // Activities likewise: every measure that uses calls or emails starts at
+    // the call-data date (earlier periods show N/A), so older ones are never
+    // used. Two years of emails is ~200,000 rows and made every page slow.
+    // The margin keeps conversations logged shortly before that date.
+    const activitiesFrom = laterIso(recent, startOfDayInTz(addDaysToKey(rules.callDataAvailableFrom, -ACTIVITY_MARGIN_DAYS), rules.timezone).toISOString());
+    const salesFrom = addDaysToKey(since.toISOString().slice(0, 10), -365);
+
     // The 3-D builder flag came with a later database update; read without
     // it (every record "not 3-D") until that update has been run.
-    const [leads3d, opps3d] = await Promise.all([this.hasColumn("sf_leads", "is_3d"), this.hasColumn("sf_opportunities", "is_3d")]);
-    const [leadRows, oppRows, quoteRows, actRows] = await Promise.all([
-      readAll("sf_leads", leads3d ? `${LEAD_COLUMNS}, is_3d` : LEAD_COLUMNS, "created_at", wide, `created_at.gte."${leadsFrom}",is_converted.eq.true`),
-      readAll("sf_opportunities", opps3d ? `${OPPORTUNITY_COLUMNS}, is_3d` : OPPORTUNITY_COLUMNS, "created_at", wide),
-      readAll("sf_quotes", QUOTE_COLUMNS, "created_at", wide),
-      readAll("activities", ACTIVITY_COLUMNS, "occurred_at", recent),
+    const [leads3d, opps3d, useQb] = await Promise.all([
+      this.hasColumn("sf_leads", "is_3d"),
+      this.hasColumn("sf_opportunities", "is_3d"),
+      this.useQuickBooksForSales(),
     ]);
+
+    // What each table contributes, as a database filter (full read) and as
+    // the same test on one row (applying changes). Keep the two in step.
+    const specs: Record<TableName, TableSpec | null> = {
+      leads: {
+        table: "sf_leads",
+        columns: leads3d ? `${LEAD_COLUMNS}, is_3d` : LEAD_COLUMNS,
+        timeColumn: "created_at",
+        from: wide,
+        extra: `created_at.gte."${leadsFrom}",is_converted.eq.true`,
+        keep: (r) => !isDeletedRow(r) && onOrAfter(r, "created_at", wide) && (onOrAfter(r, "created_at", leadsFrom) || r.is_converted === true),
+      },
+      opportunities: {
+        table: "sf_opportunities",
+        columns: opps3d ? `${OPPORTUNITY_COLUMNS}, is_3d` : OPPORTUNITY_COLUMNS,
+        timeColumn: "created_at",
+        from: wide,
+        keep: (r) => !isDeletedRow(r) && onOrAfter(r, "created_at", wide),
+      },
+      quotes: {
+        table: "sf_quotes",
+        columns: QUOTE_COLUMNS,
+        timeColumn: "created_at",
+        from: wide,
+        keep: (r) => !isDeletedRow(r) && onOrAfter(r, "created_at", wide),
+      },
+      activities: {
+        table: "activities",
+        columns: ACTIVITY_COLUMNS,
+        timeColumn: "occurred_at",
+        from: activitiesFrom,
+        keep: (r) => !isDeletedRow(r) && onOrAfter(r, "occurred_at", activitiesFrom),
+      },
+      // QuickBooks dates have no time, so this one is read whole (it is small).
+      sales: useQb
+        ? {
+            table: "sales_transactions",
+            columns: SALES_COLUMNS,
+            timeColumn: null,
+            from: salesFrom,
+            keep: (r) => !isDeletedRow(r) && r.rep_id !== null && r.rep_id !== undefined && String(r.txn_date) >= salesFrom,
+          }
+        : null,
+    };
+    const key = [wide, leadsFrom, activitiesFrom, salesFrom, leads3d, opps3d, useQb].join("|");
+
+    const started = Date.now();
+    const store = rawStore.get();
+    const plan = planRead(store, key, started);
+    let tables: RawTables;
+    if (plan.kind === "full" || !store) {
+      tables = emptyTables();
+      await Promise.all(
+        TABLES.map(async (t) => {
+          const spec = specs[t];
+          if (!spec) return;
+          for (const r of await this.readWindow(db, spec)) tables[t].set(String(r.id), r);
+        }),
+      );
+      rawStore.set({ key, readAt: started, fullAt: started, tables });
+    } else {
+      tables = store.tables;
+      await Promise.all(
+        TABLES.map(async (t) => {
+          const spec = specs[t];
+          if (!spec) return;
+          mergeChanged(tables[t], await this.readChanged(db, spec, plan.since), spec.keep);
+        }),
+      );
+      store.readAt = started;
+    }
+
+    const leadRows = [...tables.leads.values()];
+    const oppRows = [...tables.opportunities.values()];
+    const quoteRows = [...tables.quotes.values()];
+    const actRows = [...tables.activities.values()];
+    const salesRows = useQb ? [...tables.sales.values()] : null;
 
     const leads: Lead[] = leadRows.map((r) => ({
       id: String(r.id),
@@ -229,12 +313,8 @@ export class SupabaseRepository implements DataRepository {
 
     let sales: SaleTransaction[];
     let salesSource: Dataset["salesSource"];
-    if (await this.useQuickBooksForSales()) {
-      const sinceKey = addDaysToKey(since.toISOString().slice(0, 10), -365);
-      const rows = await fetchAll<Row>((a, b) =>
-        db.from("sales_transactions").select("*").eq("is_deleted", false).not("rep_id", "is", null).gte("txn_date", sinceKey).order("id").range(a, b),
-      );
-      sales = rows.map((r) => ({
+    if (salesRows) {
+      sales = salesRows.map((r) => ({
         id: String(r.id),
         repId: String(r.rep_id),
         dealKey: String(r.deal_key),
@@ -264,6 +344,44 @@ export class SupabaseRepository implements DataRepository {
     }
 
     return { leads, opportunities, quotes, activities, sales, salesSource, isDemo: false };
+  }
+
+  /** Every row of a table inside its window (a full read), several three-month pieces at a time. */
+  private async readWindow(db: ReturnType<typeof supabaseAdmin>, spec: TableSpec): Promise<Row[]> {
+    if (!spec.timeColumn) {
+      return fetchAllAfterId<Row>((after, size) => {
+        let q = db.from(spec.table).select(spec.columns).eq("is_deleted", false).not("rep_id", "is", null).gte("txn_date", spec.from);
+        if (after) q = q.gt("id", after);
+        return q.order("id").limit(size).returns<Row[]>();
+      });
+    }
+    const timeColumn = spec.timeColumn;
+    const parts = await Promise.all(
+      timeSlices(spec.from, 3).map((slice) =>
+        readLimiter(() =>
+          fetchAllAfterId<Row>((after, size) => {
+            let q = db.from(spec.table).select(spec.columns).eq("is_deleted", false).gte(timeColumn, slice.from);
+            if (slice.to) q = q.lt(timeColumn, slice.to);
+            if (spec.extra) q = q.or(spec.extra);
+            if (after) q = q.gt("id", after);
+            return q.order("id").limit(size).returns<Row[]>();
+          }),
+        ),
+      ),
+    );
+    return parts.flat();
+  }
+
+  /** Rows saved since `sinceIso`, deleted ones included (so they can be dropped). */
+  private async readChanged(db: ReturnType<typeof supabaseAdmin>, spec: TableSpec, sinceIso: string): Promise<Row[]> {
+    const columns = spec.columns === "*" ? "*" : `${spec.columns}, is_deleted`;
+    return readLimiter(() =>
+      fetchAllAfterId<Row>((after, size) => {
+        let q = db.from(spec.table).select(columns).gte("synced_at", sinceIso);
+        if (after) q = q.gt("id", after);
+        return q.order("id").limit(size).returns<Row[]>();
+      }),
+    );
   }
 
   async getSyncStatus(): Promise<SyncStatus> {

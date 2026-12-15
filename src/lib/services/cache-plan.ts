@@ -16,12 +16,19 @@ export function lastDataChange(sync: Pick<SyncStatus, "sources">): number | null
   return latest;
 }
 
-/** What to do with a cached copy: use it, use it and refresh it, or reload first. */
+/**
+ * What to do with a cached copy: use it, use it and refresh it, or reload
+ * first. A sync since the copy was loaded doesn't make anyone wait: syncs run
+ * every 15 minutes in the daytime and reloading takes several seconds, so the
+ * copy is shown while a fresh one loads in the background (and each sync
+ * pre-loads one when it finishes). Only a copy over 30 minutes old is
+ * reloaded first.
+ */
 export function cachePlan(entryAt: number, now: number, lastChange: number | null): "use" | "use_and_refresh" | "reload" {
-  if (lastChange !== null && lastChange >= entryAt) return "reload";
   const age = now - entryAt;
+  if (age >= MAX_AGE_MS) return "reload";
+  if (lastChange !== null && lastChange >= entryAt) return "use_and_refresh";
   if (age < FRESH_MS) return "use";
-  if (age < MAX_AGE_MS) return "use_and_refresh";
-  return "reload";
+  return "use_and_refresh";
 }
 

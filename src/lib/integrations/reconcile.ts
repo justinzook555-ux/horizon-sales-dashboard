@@ -144,7 +144,8 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
     const missing = [...sfIds].filter((id) => !allDb.has(id));
     const removed = [...dbIds].filter((id) => !sfIds.has(id));
     for (let i = 0; i < removed.length; i += 200) {
-      await db.from(t.table).update({ is_deleted: true }).in("id", removed.slice(i, i + 200));
+      // synced_at tells the dashboard's copy to drop it (see dataset-store.ts).
+      await db.from(t.table).update({ is_deleted: true, synced_at: new Date().toISOString() }).in("id", removed.slice(i, i + 200));
     }
     if (missing.length) {
       const rewind = rewoundWatermark(await getWatermark("salesforce", t.obj), since);

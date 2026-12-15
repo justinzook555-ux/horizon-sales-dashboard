@@ -60,7 +60,8 @@ const runSalesforceSync = vi.fn(async (_opts?: unknown) => ({ status: "success",
 const runQuickBooksSync = vi.fn(async (_opts?: unknown) => ({ status: "success", message: "Up to date.", read: 0, written: 0 }));
 vi.mock("@/lib/integrations/salesforce/sync", () => ({ runSalesforceSync: (o: unknown) => runSalesforceSync(o) }));
 vi.mock("@/lib/integrations/quickbooks/sync", () => ({ runQuickBooksSync: (o: unknown) => runQuickBooksSync(o) }));
-vi.mock("@/lib/services/world", () => ({ clearDatasetCache: () => {} }));
+const warmDatasetCache = vi.fn(async () => {});
+vi.mock("@/lib/services/world", () => ({ warmDatasetCache: () => warmDatasetCache() }));
 const pending: Promise<unknown>[] = [];
 vi.mock("next/server", async (original) => ({
   ...(await original<typeof import("next/server")>()),
@@ -79,6 +80,7 @@ beforeEach(() => {
   pending.length = 0;
   runSalesforceSync.mockClear();
   runQuickBooksSync.mockClear();
+  warmDatasetCache.mockClear();
 });
 
 describe("daytime refresh: when a sync may start", () => {
@@ -134,6 +136,8 @@ describe("daytime refresh address", () => {
     expect(runSalesforceSync).toHaveBeenCalledTimes(1);
     expect(runSalesforceSync.mock.calls[0][0]).toMatchObject({ job: "scheduled" });
     expect(runQuickBooksSync).not.toHaveBeenCalled();
+    // Then pre-loads the new figures so the next page view doesn't wait.
+    expect(warmDatasetCache).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing when called again straight away", async () => {

@@ -112,6 +112,14 @@ Notes:
   after 4 minutes and the next run carries on where it left off (progress is
   saved after every page of records), so a large first import simply takes
   several runs.
+- Pages don't wait for a sync. Each server keeps a copy of the records;
+  after a sync it shows that copy while it fetches only the rows saved since
+  (a few hundred, not every record), and each scheduled sync pre-loads them
+  when it finishes. A full read happens on a server's first load and every 6
+  hours. This keeps Supabase's free data-transfer allowance safe with syncs
+  every 15 minutes. Calls and emails are read from 90 days before the
+  call-data start date (Settings → Business rules), since no measure looks
+  further back.
 - Vercel may miss a nightly run now and then. The dashboard allows an hour
   of lateness before it shows **Behind schedule** (top right of every page).
 - Cost: none.

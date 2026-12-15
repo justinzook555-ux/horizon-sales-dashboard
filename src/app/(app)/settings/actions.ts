@@ -615,7 +615,7 @@ export async function saveQuickBooksMappingAction(form: FormData) {
   await saveQuickBooksMapping(next, actorOf(viewer), `QuickBooks mapping ${next.verified ? "verified" : "not verified"}${changed ? ", settings changed" : ""}`);
   if (changed) {
     const excluded = [...(next.includeSalesReceipts ? [] : ["SalesReceipt"]), ...(next.includeCredits ? [] : ["CreditMemo", "RefundReceipt"])];
-    if (excluded.length) await supabaseAdmin().from("sales_transactions").update({ is_deleted: true }).in("txn_type", excluded);
+    if (excluded.length) await supabaseAdmin().from("sales_transactions").update({ is_deleted: true, synced_at: new Date().toISOString() }).in("txn_type", excluded);
     await resetQuickBooksWatermarks();
   }
   // Using QuickBooks for sales requires a ready mapping: switch back if it no longer is.
@@ -642,11 +642,11 @@ export async function mapQuickBooksRepAction(form: FormData) {
     if (!rep) done("integrations", "error", "Choose a rep from the roster.");
     const { error } = await db.from("rep_external_ids").upsert({ source: "quickbooks", external_key: lower, rep_id: repId });
     if (error) done("integrations", "error", error.message);
-    await db.from("sales_transactions").update({ rep_id: repId }).ilike("rep_key", pattern);
+    await db.from("sales_transactions").update({ rep_id: repId, synced_at: new Date().toISOString() }).ilike("rep_key", pattern);
     await db.from("audit_log").insert({ actor: actorOf(viewer), action: "quickbooks.rep_match", detail: `"${key}" → ${rep.name}` });
   } else {
     await db.from("rep_external_ids").delete().eq("source", "quickbooks").eq("external_key", lower);
-    await db.from("sales_transactions").update({ rep_id: null }).ilike("rep_key", pattern);
+    await db.from("sales_transactions").update({ rep_id: null, synced_at: new Date().toISOString() }).ilike("rep_key", pattern);
     await db.from("audit_log").insert({ actor: actorOf(viewer), action: "quickbooks.rep_match", detail: `"${key}" unmatched` });
   }
   refresh();
@@ -676,7 +676,8 @@ export async function syncRoundAction(source: string): Promise<{ ok: boolean; me
   else if (source === "quickbooks") result = await runQuickBooksSync({ job: "manual" });
   else if (source === "reconcile") result = await runReconcile();
   else return { ok: false, message: "Unknown source.", read: 0, written: 0, more: false, busy: false };
-  clearDatasetCache();
+  // The cache is cleared once, when all rounds are done (syncFinishedAction):
+  // clearing it after every round would make everyone else's pages wait.
   const ok = result.status === "success" || result.status === "partial" || (result.status === "skipped" && result.busy === true);
   return { ok, message: result.message, read: result.read, written: result.written, more: result.more === true, busy: result.busy === true };
 }

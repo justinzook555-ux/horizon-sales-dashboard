@@ -23,13 +23,15 @@ export interface World {
 }
 
 // Per-server cache of the records, so every page view doesn't re-read them
-// all from the database.
-// - Up to 5 minutes old: used as is.
-// - 5 to 30 minutes old: used for this view while a fresh copy loads in the
-//   background, so the next view is up to date without anyone waiting.
-// - Older, or a sync has started since it was loaded: reloaded before the
-//   page is shown, so figures never lag behind a sync.
-// Cleared by a manual refresh.
+// all from the database (rules in cache-plan.ts).
+// - Up to 5 minutes old, and no sync since: used as is.
+// - Up to 30 minutes old: used for this view while a fresh copy loads in the
+//   background, so the next view is up to date without anyone waiting. This
+//   includes a copy loaded before the latest sync.
+// - Older: reloaded before the page is shown.
+// Each scheduled sync pre-loads a fresh copy when it finishes
+// (warmDatasetCache). Cleared when an administrator's Sync now finishes or on
+// a manual refresh, so they see the new figures straight away.
 interface CacheEntry {
   /** When the load began: the records are at least this fresh. */
   at: number;
@@ -80,14 +82,33 @@ async function dataset(repo: DataRepository, since: Date, sync: SyncStatus): Pro
   return (await loadDataset(repo, since, key)).data;
 }
 
+/** Enough history for year-over-year comparisons and 12-month charts: from 1 January last year. */
+function datasetSince(rules: BusinessRules, asOf: Date): Date {
+  const { y } = parseKey(dateKeyInTz(asOf, rules.timezone));
+  return startOfDayInTz(makeKey(y - 1, 1, 1), rules.timezone);
+}
+
+/**
+ * Load a fresh copy of the records into this server's cache, after a sync,
+ * so the next page view doesn't wait for it. Never throws.
+ */
+export async function warmDatasetCache(): Promise<void> {
+  try {
+    const repo = getRepository();
+    if (repo.mode !== "live") return;
+    const since = datasetSince(await repo.getRules(), new Date());
+    await loadDataset(repo, since, since.toISOString());
+  } catch (e) {
+    console.error("Could not pre-load dashboard data:", e);
+  }
+}
+
 /** Load everything needed to compute metrics, once per request. */
 export const loadWorld = cache(async (): Promise<World> => {
   const repo = getRepository();
   const asOf = new Date();
   const [rules, allReps, targets, sync] = await Promise.all([repo.getRules(), repo.getReps(), repo.getTargets(), repo.getSyncStatus()]);
-  // Enough history for year-over-year comparisons and 12-month charts.
-  const { y } = parseKey(dateKeyInTz(asOf, rules.timezone));
-  const since = startOfDayInTz(makeKey(y - 1, 1, 1), rules.timezone);
+  const since = datasetSince(rules, asOf);
   const data = await dataset(repo, since, sync);
   const ctx = buildContext(data, allReps, rules, asOf);
   return { repo, asOf, rules, allReps, targets, sync, ctx, isDemo: data.isDemo };

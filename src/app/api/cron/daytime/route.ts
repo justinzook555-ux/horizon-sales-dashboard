@@ -3,7 +3,7 @@ import { env } from "@/lib/env";
 import { DAYTIME_SOURCES, claimDaytimeRun, type DaytimeSource } from "@/lib/integrations/daytime";
 import { runQuickBooksSync } from "@/lib/integrations/quickbooks/sync";
 import { runSalesforceSync } from "@/lib/integrations/salesforce/sync";
-import { clearDatasetCache } from "@/lib/services/world";
+import { warmDatasetCache } from "@/lib/services/world";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -33,9 +33,9 @@ export async function GET(req: Request) {
       else await runQuickBooksSync({ job: "scheduled" });
     } catch (e) {
       console.error(`Daytime ${source} sync failed to start:`, e);
-    } finally {
-      clearDatasetCache();
     }
+    // Pre-load the new figures so the next page view doesn't wait for them.
+    await warmDatasetCache();
   });
   return NextResponse.json({ status: "started" }, { status: 202 });
 }
