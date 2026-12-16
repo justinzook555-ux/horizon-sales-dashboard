@@ -160,6 +160,15 @@ export interface ScorecardOptions {
 // Measuring
 // ---------------------------------------------------------------------------
 
+/**
+ * The step from a total to the weekly figure that is scored, so the two
+ * numbers on the page visibly agree: ", which averages 5.0 a week".
+ */
+function weeklyAverage(perWeek: number | null, repCount: number, unit = ""): string {
+  if (perWeek === null) return "";
+  return `, which averages ${perWeek.toFixed(1)}${unit} a week${repCount > 1 ? " per rep" : ""}`;
+}
+
 /** Measure all eight categories for a group of reps (one rep, or the team combined). */
 export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange): Record<ScoreMetricKey, Measured> {
   const minSample = ctx.rules.minSampleSize;
@@ -252,7 +261,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       available: callsOk,
       cohortLabel: null,
       judgedLabel: null,
-      facts: callsOk ? [{ count: calls.outbound, text: `outbound calls in ${calls.businessDays} working days` }] : [],
+      facts: callsOk ? [{ count: calls.outbound, text: `outbound calls in ${calls.businessDays} working days${weeklyAverage(calls.perWeek.outbound, calls.repCount)}` }] : [],
     },
     talk_time: {
       value: talkOk ? calls.perWeek.talkMinutes : null,
@@ -261,7 +270,14 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       available: talkOk,
       cohortLabel: null,
       judgedLabel: null,
-      facts: talkOk ? [{ count: Math.round(calls.talkSeconds / 3600), text: `hours on connected calls in ${calls.businessDays} working days` }] : [],
+      facts: talkOk
+        ? [
+            {
+              count: Math.round(calls.talkSeconds / 360) / 10,
+              text: `hours on connected calls in ${calls.businessDays} working days${weeklyAverage(calls.perWeek.talkMinutes === null ? null : calls.perWeek.talkMinutes / 60, calls.repCount, " hours")}`,
+            },
+          ]
+        : [],
     },
   };
 }

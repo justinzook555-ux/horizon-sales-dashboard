@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { computeCalls } from "@/lib/metrics/calls";
 import { computeSales, salesSnapshot } from "@/lib/metrics/sales";
 import { ALL, MARK, ONLY_A, REP_A, REP_B, call, ctx, et, range, sale } from "./helpers";
+
+vi.mock("server-only", () => ({}));
 
 const asOf = et("2026-12-11", "12:00");
 
@@ -230,5 +232,20 @@ describe("calls and talk time", () => {
     ];
     const c = ctx({ activities: acts }, asOf);
     expect(computeCalls(c, { repIds: [REP_A, REP_B], productLine: null }, R).perWeek.outbound).toBe(20);
+  });
+});
+
+describe("calls on the scorecard", () => {
+  it("explains how a total becomes the weekly figure that is scored", async () => {
+    const { measureScope } = await import("@/lib/metrics/scorecard");
+    const { factLine } = await import("@/lib/services/scorecard");
+    const days = ["01", "02", "03", "04", "07", "08", "09", "10", "11", "14", "15", "16"];
+    const c = ctx({ activities: days.map((d) => call({ ownerId: REP_A, occurredAt: et(`2026-12-${d}`, "10:00"), direction: "outbound" })) }, et("2026-12-16", "18:00"));
+    const m = measureScope(c, ONLY_A, range("2026-12-01", "2026-12-16"));
+    // 12 calls in 12 working days = 1 a day = 5 a week: the same numbers the Actual column shows.
+    expect(m.outbound_calls.value).toBeCloseTo(5);
+    expect(factLine(m.outbound_calls.facts[0])).toBe("12 outbound calls in 12 working days, which averages 5.0 a week");
+    // 12 two-minute calls = 0.4 hours, shown in tenths rather than rounded away to 0.
+    expect(factLine(m.talk_time.facts[0])).toBe("0.4 hours on connected calls in 12 working days, which averages 0.2 hours a week");
   });
 });
