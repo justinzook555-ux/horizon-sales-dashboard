@@ -67,6 +67,45 @@ line's (primary line first), then the company's. A team sales target is the
 sum of each rep's own target; if any rep has none, the team target is
 unknown rather than understated.
 
+## The scoreboard (points)
+
+Every green circle earns one point. Each salesperson gets one circle per
+category that counts toward the score (the categories management has
+verified, in Settings → Scorecard & targets); the number under the circle
+is the figure it was judged on.
+
+- **Green** = target met, 1 point. **Red** = missed, 0 points. **Gray** =
+  not counted (too few records, no records, no approved target, or the
+  category isn't verified). Gray circles are left out of both the points
+  earned and the points possible; they are never a miss.
+- **Possible points** = salespeople × categories counting (for example
+  8 × 6 = 48). **Counted** = green + red. **Score** = earned ÷ counted.
+- **Team goal** (default 90%): points needed = earned rounded *up* to
+  90% of the counted points (e.g. 90% of 46 = 41.4 → 42). The goal is met
+  only when the earned points reach that number, never because a rounded
+  percentage shows 90%.
+- **The number always agrees with the color.** A circle is judged on the
+  number as shown: percentages and weekly figures to one decimal (talk time
+  to a tenth of an hour), counts whole. A percentage within 2 points of its
+  target shows its decimal (58.2%), so a red circle never shows a number
+  that looks met.
+- **Weekly averages.** Calls and talk time are per five-day week: total ÷
+  working days so far in the period (today included) × 5. Over anything but
+  one full week the heading says "avg.".
+- **What earns the point.** Hovering a red circle shows what would turn it
+  green, worked out with the same comparison: for weekly figures, how many
+  more calls (or minutes) today reach the pace, and what finishes the period
+  at target; for rates, how many of the open records must succeed, then how
+  many new ones in a row (assuming no other misses). Once a period, or the
+  quotes a category judges, can no longer change, it says so instead.
+- **Big score color:** green 80% and up, yellow 70–79%, red below 70%.
+- **Could earn a point** (Action Center): the salesperson's circle in that
+  category is red but can still turn green, and the item is still within
+  its deadline (a returned call always adds to outbound calls).
+
+The team page, rep pages, TV mode, leaderboard and exports all read the
+same scores.
+
 ## 1. Quote win rate
 
 - **Cohort:** every opportunity whose **first quote was sent** in the date
@@ -250,8 +289,80 @@ renamed it and set the call length (the scorecard key is still
 
 ## Leaderboards
 
-Ten separate rankings, one measure each; there is no combined score.
+The default board ranks salespeople on the scoreboard (points earned ÷
+points counted; ties share a rank; change in percentage points from the
+previous period). A board per scoring category ranks on that category's
+figure. The older one-measure boards below are kept for measures the score
+doesn't use.
+
+Ten separate rankings, one measure each.
 Percentages need *10* records and averages *3* deals to be ranked; others
 are listed as "not enough data". Reps see only the leaderboards management
 allows (*dollars sold, outbound calls, connected calls, talk time* by
 default).
+
+## Action Center checklist
+
+The Action Center is a daily checklist. It **never changes a score**:
+scores come only from the activity in Salesforce and RingCentral, so
+checking a box, writing an explanation, a management approval and Follow
+Up Later all leave every score exactly as it was. A missed deadline stays
+missed.
+
+- **One item per customer, action and milestone.** Contact a new lead
+  (due by close of business the day it arrives); return a missed call;
+  follow up on a quote, one item per window (within 2 business days, around
+  day 7, around day 14), each appearing when its window opens; talk to the
+  customer after a quote (when that category is scored); check in on a
+  high-value quote gone quiet. Each item has a permanent key (for example
+  `opp:<id>:follow_up:day7`), so it never appears twice, and one call or
+  email can complete only one window (the same rule as the score). With
+  one window enough to pass follow-up (the scoring rule), the checklist
+  still lists each window: the score is unchanged.
+- **Starts on 9 December 2026** (Settings → Rules, "Daily checklist starts
+  from"; the maintainer's decision on 16 December 2026). Older work isn't
+  loaded onto anyone's list.
+- **Look-backs:** leads 30 days, quotes 60 days, missed calls 7 days (as
+  before). An item already on someone's list stays until it is done, even
+  after it passes the look-back.
+- **Verified Complete.** The checkbox asks the data, using the same rules
+  as the score: a first contact needs a logged outbound call, a personal
+  email or a sequence; a follow-up needs qualifying follow-up dated inside
+  that window (or after it, before the next window opens), phone only on a
+  3-D quote or after a phone conversation; a returned call needs an
+  outbound or connected call to the same customer or number. Unrelated
+  activity (another customer, an earlier date, the wrong kind) doesn't
+  count. When it counts, the item is marked Verified Complete with the
+  date, the salesperson and the evidence, and a link to the record. When
+  the activity arrives with a sync, the item completes by itself, without a
+  check-off ("Dashboard (automatic)").
+- **Explained.** When the data can't prove it, the salesperson picks a
+  reason and writes what happened (blank and one-word answers like
+  "Done" are refused). The item leaves their list as **Manually Completed —
+  Pending Review**, or **Pending Verification** for "Activity has not
+  synchronized yet", and goes to the administrator's **Needs My Review**.
+  If qualifying activity later arrives, it becomes **Verified Complete
+  (after explanation)** and leaves the review list; the explanation stays
+  in the history. An explanation can be undone for 10 minutes by the
+  person who wrote it.
+- **Review** (administrator only): Approve; Reopen (back on the
+  salesperson's list, with an optional note); Request clarification (the
+  question shows in the salesperson's Action Center; their answer returns
+  it for review). Filters: salesperson, dates, action type, reason, status.
+  The per-salesperson summary counts completions, how many were verified
+  automatically or explained, pending, approved, reopened and postponed;
+  explanations are normal and aren't treated as misconduct.
+- **Follow Up Later**: tomorrow, 3 days, 1 week, 2 weeks, 30 days or a
+  chosen date (up to 90 days), with a reason. The item moves to Scheduled
+  and returns by itself on that day; the original due date is kept. The
+  **third** postponement of the same item flags it for management (the
+  maintainer's decision, 16 December 2026).
+- **Who can do what.** Each salesperson signs in with a personal passcode
+  and can check off and postpone only their own items. The administrator
+  can act on anyone's and is the only one who can review. The shared team
+  passcode can view but not change anything. Every change is stored in
+  the dashboard's own database with who did it and when; the history can't
+  be edited or deleted. Salesforce is never changed.
+- **Resting on unverified data:** items in a category management hasn't
+  verified in Settings are kept off salespeople's lists (shown to the
+  administrator in a collapsed section), as before.

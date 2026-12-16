@@ -23,7 +23,7 @@ export type Timing = "overdue" | "today" | "upcoming" | "expired";
 export const TIMING_LABELS: Record<Timing, string> = {
   overdue: "Overdue",
   today: "Due today",
-  upcoming: "Open, due later",
+  upcoming: "Upcoming",
   expired: "Already missed",
 };
 
@@ -62,6 +62,28 @@ export const REASON_DEPENDS_ON: Record<ActionReasonCode, ScoreMetricKey> = {
   high_value_stale: "follow_up",
 };
 
+/** What to do about each reason, in a few words. */
+export const ACTION_TEXT: Record<ActionReasonCode, string> = {
+  lead_not_contacted: "Call or email this new lead",
+  lead_overdue: "Contact this lead",
+  follow_up_due: "Follow up on this quote",
+  follow_up_missed: "Follow up on this quote",
+  no_engagement: "Talk with this customer about the quote",
+  missed_inbound_call: "Return this missed call",
+  high_value_stale: "Check in on this high-value quote",
+};
+
+/** The scoreboard category the work counts toward (none for a stale high-value quote, which isn't scored). */
+export const REASON_CATEGORY: Record<ActionReasonCode, ScoreMetricKey | null> = {
+  lead_not_contacted: "first_contact",
+  lead_overdue: "first_contact",
+  follow_up_due: "follow_up",
+  follow_up_missed: "follow_up",
+  no_engagement: "engagement",
+  missed_inbound_call: "outbound_calls",
+  high_value_stale: null,
+};
+
 export interface ActionReason {
   code: ActionReasonCode;
   label: string;
@@ -82,6 +104,8 @@ export interface ActionItem {
   productLine: string | null;
   quoteValue: number | null;
   daysSinceLastActivity: number | null;
+  /** No contact with the customer is on record (a lead: days are counted from when it arrived). */
+  noRecordedContact?: boolean;
   reasons: ActionReason[];
   /** The highest priority among verified reasons (or among all, when none is verified). */
   priority: Priority;
@@ -98,7 +122,7 @@ const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
 export const TIMING_RANK: Record<Timing, number> = { overdue: 0, today: 1, upcoming: 2, expired: 3 };
 
 /** Overdue / today / upcoming from a deadline (null deadline = needs doing now). */
-function timingFor(due: Date | null, flaggedAt: Date, ctx: MetricContext): Timing {
+export function timingFor(due: Date | null, flaggedAt: Date, ctx: MetricContext): Timing {
   const now = ctx.asOf.getTime();
   const today = dateKeyInTz(ctx.asOf, ctx.rules.timezone);
   if (due === null) return dateKeyInTz(flaggedAt, ctx.rules.timezone) === today ? "today" : "overdue";
@@ -176,6 +200,7 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
       productLine: leadProductLine(ctx, lead),
       quoteValue: null,
       daysSinceLastActivity: daysSince(last?.occurredAt ?? lead.createdAt, ctx.asOf),
+      noRecordedContact: !last,
       reasons: [{ code, label: ACTION_REASON_LABELS[code], priority: overdue ? "high" : "medium", verified: true, due: deadline, timing }],
       priority: overdue ? "high" : "medium",
       verified: true,

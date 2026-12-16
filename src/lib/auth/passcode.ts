@@ -1,12 +1,15 @@
 /**
- * Passcode access (live mode). There are no individual logins.
+ * Passcode access (live mode). There are no accounts or passwords.
  *
- * Two passcodes, set in Vercel → Project → Settings → Environment Variables:
+ * Two shared passcodes, set in Vercel → Project → Settings → Environment Variables:
  *
  *   TEAM_PASSCODE   the sales team: every page and every rep's figures,
  *                   reports and exports. Settings can be viewed, not changed.
  *   ADMIN_PASSCODE  the administrator: everything, including changing
  *                   settings, connecting QuickBooks and running syncs.
+ *
+ * Each salesperson can also have a personal passcode (created in Settings,
+ * see below), so the Action Center knows who checked an item off.
  *
  * Typing one stores a cookie on that device, so each device asks once. The
  * cookie is renewed on every visit and lasts 400 days (the most browsers
@@ -88,10 +91,90 @@ export async function accessCookieValue(level: AccessLevel, s: PasscodeSettings)
 }
 
 /** The access level a cookie grants under the current passcodes, or null. */
-export async function verifyAccessCookie(value: string | null | undefined, s: PasscodeSettings): Promise<AccessLevel | null> {
+export async function verifyAccessCookie(value: string | null | undefined, s: PasscodeSettings): Promise<AccessLevel | "rep" | null> {
   if (!value || passcodeProblem(s)) return null;
   const level = value.slice(0, value.indexOf("."));
+  if (level === "rep") return (await readRepCookie(value, s)) ? "rep" : null;
   if (level !== "team" && level !== "admin") return null;
   const expected = await accessCookieValue(level, s);
   return expected !== null && sameText(value, expected) ? level : null;
+}
+
+// ---------------------------------------------------------------------------
+// Personal passcodes (one per salesperson)
+//
+// The administrator creates each salesperson's passcode in Settings. The
+// database keeps only a salted hash of it. Typing it stores a cookie naming
+// that salesperson, signed with the administrator passcode, so it can't be
+// forged or altered; the server also checks it against the passcode's
+// current version, so resetting or removing a passcode signs that person's
+// devices out. Changing ADMIN_PASSCODE signs out every salesperson too.
+// ---------------------------------------------------------------------------
+
+const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+const HASH_ITERATIONS = 120_000;
+
+function b64url(bytes: Uint8Array): string {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** A new personal passcode, e.g. "k7m-q4x-9tp": easy to type, hard to guess. */
+export function generateRepPasscode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  const chars = [...bytes].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]);
+  return `${chars.slice(0, 3).join("")}-${chars.slice(3, 6).join("")}-${chars.slice(6).join("")}`;
+}
+
+/** Personal passcodes ignore capitals, spaces and dashes. */
+export function normalizeRepPasscode(typed: string): string {
+  return typed.toLowerCase().replace(/[\s-]+/g, "");
+}
+
+export function newSalt(): string {
+  return b64url(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+export async function hashRepPasscode(typed: string, salt: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(normalizeRepPasscode(typed)), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode(salt), iterations: HASH_ITERATIONS }, key, 256);
+  return b64url(new Uint8Array(bits));
+}
+
+/** Which salesperson a typed passcode belongs to, or null. Checks every entry so the answer takes the same time either way. */
+export async function matchRepPasscode(typed: string, entries: { repId: string; salt: string; hash: string }[]): Promise<string | null> {
+  if (normalizeRepPasscode(typed).length < 6) return null;
+  let found: string | null = null;
+  for (const e of entries) {
+    const h = await hashRepPasscode(typed, e.salt);
+    if (sameText(h, e.hash) && found === null) found = e.repId;
+  }
+  return found;
+}
+
+const REP_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+async function repSignature(repId: string, version: number, s: PasscodeSettings): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(s.admin!), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`horizon-sales-dashboard:access:rep:${repId}:${version}:v1`)));
+  return b64url(mac);
+}
+
+/** The cookie value for a salesperson's personal passcode, or null if passcodes aren't ready. */
+export async function repCookieValue(repId: string, version: number, s: PasscodeSettings): Promise<string | null> {
+  if (passcodeProblem(s) || !REP_ID.test(repId)) return null;
+  return `rep.${repId}.${version}.${await repSignature(repId, version, s)}`;
+}
+
+/** The salesperson and passcode version a cookie names, when its signature is genuine; null otherwise. */
+export async function readRepCookie(value: string | null | undefined, s: PasscodeSettings): Promise<{ repId: string; version: number } | null> {
+  if (!value || passcodeProblem(s)) return null;
+  const [kind, repId, v, sig, ...rest] = value.split(".");
+  const version = Number(v);
+  if (kind !== "rep" || rest.length || !REP_ID.test(repId ?? "") || !Number.isInteger(version) || version < 1 || !sig) return null;
+  const expected = await repSignature(repId, version, s);
+  return sameText(sig, expected) ? { repId, version } : null;
 }

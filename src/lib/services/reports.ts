@@ -3,7 +3,7 @@ import { KPI_LABELS, KPI_ORDER, MEASURES, type KpiKey } from "@/lib/config/metri
 import { PRODUCT_LINES } from "@/lib/config/roster";
 import { ForbiddenError, canExport, canViewRep, type Viewer } from "@/lib/auth/permissions";
 import { dateTime, formatDelta, formatMeasure } from "@/lib/format";
-import { TIMING_LABELS, applyVerification, buildActionItems } from "@/lib/metrics/action-center";
+import { TIMING_LABELS, buildActionItems } from "@/lib/metrics/action-center";
 import { computeCalls } from "@/lib/metrics/calls";
 import { cohortRange, rangeForMetric } from "@/lib/metrics/cohort";
 import type { Scope } from "@/lib/metrics/common";
@@ -18,6 +18,7 @@ import { percentWhole, scoreGap, scoreValue } from "@/lib/scorecard-format";
 import { salesforceRecordUrl } from "@/lib/env";
 import { formatKeySpan, type RangePreset } from "@/lib/time/ranges";
 import { parseFilterState, resolveFilters, type Filters, type SearchParams } from "./filters";
+import { decorateActions } from "./dashboard";
 import { getMetricDetail, isKpiKey, phoneOnlyText } from "./metric-detail";
 import { getScoreLeaderboard, factLine, isScoreBoardKey, scorecardsFor } from "./scorecard";
 import { loadWorld, type World } from "./world";
@@ -204,14 +205,13 @@ function teamScoreSection(cur: Scorecard, prev: Scorecard): ReportSection {
       { label: "Team score (%)", unit: "percent" },
       { label: "Points earned", unit: "count" },
       { label: "Points counted", unit: "count" },
-      { label: "Points possible (reps × 8)", unit: "count" },
-      { label: "Rating", unit: "text" },
+      { label: "Points possible (reps × categories counting)", unit: "count" },
       { label: "Team score goal (%)", unit: "percent" },
       { label: "Points needed to reach goal", unit: "count" },
       { label: "Previous period (%)", unit: "percent" },
       { label: "Change (percentage points)", unit: "decimal" },
     ],
-    rows: [[t.percent, t.points, t.eligible, t.possible, t.band ?? "Not scored", t.target, t.needed, prev.team.percent, t.percent !== null && prev.team.percent !== null ? t.percent - prev.team.percent : null]],
+    rows: [[t.percent, t.points, t.eligible, t.possible, t.target, t.needed, prev.team.percent, t.percent !== null && prev.team.percent !== null ? t.percent - prev.team.percent : null]],
   };
 }
 
@@ -261,7 +261,6 @@ function repScoresSection(cur: Scorecard, prev: Scorecard, repIds?: string[]): R
       { label: "Points", unit: "count" },
       { label: "Categories counted", unit: "count" },
       { label: "Score (%)", unit: "percent" },
-      { label: "Rating", unit: "text" },
       { label: "Previous score (%)", unit: "percent" },
       ...SCORE_METRICS.flatMap((k) => {
         const d = SCORE_METRIC_DEFS[k];
@@ -281,7 +280,6 @@ function repScoresSection(cur: Scorecard, prev: Scorecard, repIds?: string[]): R
         r.points,
         r.eligible,
         r.percent,
-        r.band ?? "Not scored",
         prevById.get(r.repId)?.percent ?? null,
         ...SCORE_METRICS.flatMap((k) => [scoreNumber(k, r.metrics[k].value), scoreNumber(k, r.metrics[k].target), resultText(r.metrics[k])]),
       ]),
@@ -293,7 +291,7 @@ function oneRepSection(cur: Scorecard, prev: Scorecard, repId: string): ReportSe
   if (!r) return null;
   const p = prev.reps.find((x) => x.repId === repId);
   return {
-    title: `Scorecard: ${r.eligible ? `${r.points} of ${r.eligible} (${percentWhole(r.percent)}, ${r.band})` : "not scored"}${p && p.eligible ? `; previous period ${p.points} of ${p.eligible}` : ""}`,
+    title: `Scorecard: ${r.eligible ? `${r.points} of ${r.eligible} (${percentWhole(r.percent)})` : "not scored"}${p && p.eligible ? `; previous period ${p.points} of ${p.eligible}` : ""}`,
     note: SCORING_NOTE,
     columns: [
       { label: "Category", unit: "text" },
@@ -584,7 +582,7 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
             { label: "Rank", unit: "count" },
             { label: "Rep", unit: "text" },
             { label: d.board === "overall" ? "Score (points)" : "Actual", unit: "text" },
-            { label: d.board === "overall" ? "Score and rating" : "Target", unit: "text" },
+            { label: d.board === "overall" ? "Score (%)" : "Target", unit: "text" },
             { label: "Previous period", unit: "text" },
             { label: "Records (n)", unit: "count" },
             { label: "Not ranked because", unit: "text" },
@@ -617,7 +615,8 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
     }
 
     case key === "action_center": {
-      const items = applyVerification(buildActionItems(w.ctx, scope), w.rules.scorecard.scoredMetrics);
+      // Same main action, group and deadline per row as the Action Center page.
+      const items = decorateActions(buildActionItems(w.ctx, scope), w);
       return base("Action Center", "action-center", [
         {
           title: "Items needing attention",

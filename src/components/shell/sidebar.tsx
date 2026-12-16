@@ -41,8 +41,33 @@ export function Sidebar({
   }
   const q = carried.toString();
 
+  const isActive = (item: NavItem) => (item.href === "/" ? pathname === "/" || pathname.startsWith("/metrics") || pathname.startsWith("/scoring") : pathname.startsWith(item.href));
+  const hrefOf = (item: NavItem) => (item.icon === "settings" || !q ? item.href : `${item.href}?${q}`);
+
   return (
-    <aside className="no-print fixed inset-y-0 left-0 z-30 flex w-60 flex-col bg-navy text-white">
+    <>
+    {/* Phones and small tablets: a compact bar across the top instead of the side menu. */}
+    <header className="no-print sticky top-0 z-30 bg-navy text-white md:hidden">
+      <div className="flex items-center gap-2 px-4 pt-3 pb-2">
+        <div className="flex size-7 items-center justify-center rounded-md bg-brand">
+          <BarChart3 className="size-4" aria-hidden />
+        </div>
+        <div className="text-[14px] font-semibold tracking-tight">Horizon Structures</div>
+      </div>
+      <nav className="flex gap-1 overflow-x-auto px-3 pb-2.5" aria-label="Main">
+        {items.map((item) => (
+          <Link
+            key={item.href}
+            href={hrefOf(item)}
+            aria-current={isActive(item) ? "page" : undefined}
+            className={cn("shrink-0 rounded-md px-2.5 py-1.5 text-[13px] whitespace-nowrap text-white/75", isActive(item) && "bg-white/15 font-medium text-white")}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </nav>
+    </header>
+    <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-60 flex-col bg-navy text-white md:flex">
       <div className="flex items-center gap-2.5 px-5 pt-5 pb-6">
         <div className="flex size-9 items-center justify-center rounded-md bg-brand">
           <BarChart3 className="size-5" aria-hidden />
@@ -55,8 +80,8 @@ export function Sidebar({
       <nav className="flex-1 space-y-0.5 px-3" aria-label="Main">
         {items.map((item) => {
           const Icon = ICONS[item.icon];
-          const active = item.href === "/" ? pathname === "/" || pathname.startsWith("/metrics") : pathname.startsWith(item.href);
-          const href = item.icon === "settings" || !q ? item.href : `${item.href}?${q}`;
+          const active = isActive(item);
+          const href = hrefOf(item);
           return (
             <Link
               key={item.href}
@@ -85,5 +110,6 @@ export function Sidebar({
         )}
       </div>
     </aside>
+    </>
   );
 }

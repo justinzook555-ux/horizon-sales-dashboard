@@ -3,9 +3,8 @@ import { DEFAULT_BUSINESS_RULES, type BusinessRules } from "@/lib/config/busines
 import type { Dataset, SalesRep } from "@/lib/domain/types";
 import type { TargetRecord } from "@/lib/metrics/targets";
 import { addDaysToKey, dateKeyInTz } from "@/lib/time/calendar";
-import { SCORE_METRICS } from "@/lib/config/scorecard";
 import { referenceTargetInputs } from "../reference-targets";
-import { withDemoScorecardTargets } from "./demo-scorecard";
+import { DEMO_SCORED, withDemoScorecardTargets } from "./demo-scorecard";
 import type {
   AppUser,
   AuditEntry,
@@ -17,6 +16,7 @@ import type {
   SyncStatus,
 } from "../repository";
 import { demoReps, generateDemoWorld } from "./generator";
+import { isActiveStored, type EventQuery, type NewTaskEvent, type RepPasscode, type StoredTask, type TaskEvent, type TaskQuery } from "../checklist-types";
 
 /**
  * In-memory store for demonstration mode. Settings changes last until the
@@ -33,6 +33,9 @@ interface DemoState {
   audit: AuditEntry[];
   settings: Record<string, boolean>;
   bootedAt: string;
+  tasks: Map<string, StoredTask>;
+  events: TaskEvent[];
+  passcodes: Map<string, RepPasscode>;
 }
 
 const g = globalThis as unknown as { __horizonDemo?: DemoState };
@@ -59,7 +62,7 @@ function state(now: Date): DemoState {
       dataset: generateDemoWorld(now).dataset,
       reps,
       // Sample data: every scorecard category is marked verified so the demo shows scores.
-      rules: { ...DEFAULT_BUSINESS_RULES, scorecard: { ...DEFAULT_BUSINESS_RULES.scorecard, scoredMetrics: [...SCORE_METRICS] } },
+      rules: { ...DEFAULT_BUSINESS_RULES, scorecard: { ...DEFAULT_BUSINESS_RULES.scorecard, scoredMetrics: [...DEMO_SCORED] } },
       targets: inputs.map((i) => toRecord(i, "seed")),
       users: [
         { id: "demo-admin", email: "admin@example.com", name: "Demo Administrator", role: "admin", repId: null, active: true },
@@ -71,6 +74,9 @@ function state(now: Date): DemoState {
       audit: [],
       settings: {},
       bootedAt: now.toISOString(),
+      tasks: new Map(),
+      events: [],
+      passcodes: new Map(),
     };
   } else if (g.__horizonDemo.dayKey !== dayKey) {
     // New day: extend the generated history; settings are kept.
@@ -79,6 +85,9 @@ function state(now: Date): DemoState {
   }
   // State kept from an older version of the app may lack newer fields.
   g.__horizonDemo.settings ??= {};
+  g.__horizonDemo.tasks ??= new Map();
+  g.__horizonDemo.events ??= [];
+  g.__horizonDemo.passcodes ??= new Map();
   return g.__horizonDemo;
 }
 
@@ -189,6 +198,47 @@ export class DemoRepository implements DataRepository {
   async setIntegrationSetting(key: IntegrationSettingKey, value: boolean, actor: string) {
     this.s.settings[key] = value;
     audit(this.s, actor, "integration_setting", `${key} = ${value}`);
+  }
+
+  // --- Action Center checklist (kept in memory; preview only) ---
+  async getChecklistTasks(q: TaskQuery): Promise<StoredTask[]> {
+    const keys = q.keys ? new Set(q.keys) : null;
+    return [...this.s.tasks.values()]
+      .filter((t) => (!keys || keys.has(t.key)) && (!q.repId || t.repId === q.repId))
+      .filter((t) => !q.active || isActiveStored(t))
+      .filter((t) => !q.completedFrom || (t.completedAt !== null && t.completedAt >= q.completedFrom))
+      .filter((t) => !q.completedTo || (t.completedAt !== null && t.completedAt <= q.completedTo))
+      .map((t) => structuredClone(t));
+  }
+  async insertChecklistTasks(rows: StoredTask[]) {
+    for (const r of rows) if (!this.s.tasks.has(r.key)) this.s.tasks.set(r.key, structuredClone(r));
+  }
+  async updateChecklistTask(row: StoredTask, expectedVersion: number) {
+    const cur = this.s.tasks.get(row.key);
+    if (!cur || cur.version !== expectedVersion) return false;
+    this.s.tasks.set(row.key, { ...structuredClone(row), version: expectedVersion + 1, updatedAt: new Date().toISOString() });
+    return true;
+  }
+  async addChecklistEvents(events: NewTaskEvent[]) {
+    for (const e of events) this.s.events.push({ ...structuredClone(e), id: String(this.s.events.length + 1), at: e.at ?? new Date().toISOString() });
+  }
+  async getChecklistEvents(q: EventQuery): Promise<TaskEvent[]> {
+    return this.s.events
+      .filter((e) => (!q.from || e.at >= q.from) && (!q.to || e.at <= q.to) && (!q.repId || e.repId === q.repId) && (!q.taskKey || e.taskKey === q.taskKey))
+      .sort((a, b) => b.at.localeCompare(a.at) || Number(b.id) - Number(a.id))
+      .slice(0, q.limit)
+      .map((e) => structuredClone(e));
+  }
+  async getRepPasscodes() {
+    return [...this.s.passcodes.values()].map((p) => ({ ...p }));
+  }
+  async setRepPasscode(p: RepPasscode, actor: string) {
+    this.s.passcodes.set(p.repId, { ...p });
+    audit(this.s, actor, "set_rep_passcode", this.s.reps.find((r) => r.id === p.repId)?.name ?? p.repId);
+  }
+  async removeRepPasscode(repId: string, actor: string) {
+    this.s.passcodes.delete(repId);
+    audit(this.s, actor, "remove_rep_passcode", this.s.reps.find((r) => r.id === repId)?.name ?? repId);
   }
 }
 

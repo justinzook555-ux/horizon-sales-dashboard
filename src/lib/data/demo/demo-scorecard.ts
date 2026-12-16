@@ -1,9 +1,9 @@
-import { SCORE_METRICS, SCORE_METRIC_DEFS } from "@/lib/config/scorecard";
+import { SCORE_METRICS, SCORE_METRIC_DEFS, type ScoreMetricKey } from "@/lib/config/scorecard";
 import type { SalesRep } from "@/lib/domain/types";
 import type { NewTargetInput } from "../repository";
 
 /**
- * Sample-data mode only: approved targets for all eight scorecard categories
+ * Sample-data mode only: approved targets for the scorecard categories
  * (plus sales goals for the reports) so the demo shows real scores. These are
  * invented for the demo and never used with live data.
  */
@@ -28,13 +28,28 @@ const LINE_TARGETS: Record<string, { winRate: number; avgDeal: number }> = {
   Coops: { winRate: 15, avgDeal: 3000 },
 };
 
+/**
+ * The categories the demo counts toward the score, and their company targets:
+ * the same six as the live dashboard (December 2026) so the demo looks like
+ * the real thing. Quotes created and talk after quote are shown but not scored.
+ */
+export const DEMO_SCORED: ScoreMetricKey[] = ["outbound_calls", "first_contact", "talk_time", "follow_up", "talk_before_quote", "win_rate"];
+
+const COMPANY_TARGETS: Partial<Record<ScoreMetricKey, number>> = {
+  outbound_calls: 20,
+  first_contact: 60,
+  talk_time: 120,
+  follow_up: 90,
+  talk_before_quote: 40,
+  engagement: 75,
+};
+
 export function demoScorecardTargets(reps: SalesRep[], effectiveFrom: string): NewTargetInput[] {
   const base = { kind: "target" as const, status: "approved" as const, effectiveFrom, source: SOURCE, notes: null };
   const out: NewTargetInput[] = [];
-  // Company-wide recommended starting targets, as offered in Settings.
   for (const k of SCORE_METRICS) {
-    const rec = SCORE_METRIC_DEFS[k].recommendation;
-    if (rec.scope === "company" && rec.value !== null) out.push({ ...base, measure: SCORE_METRIC_DEFS[k].measure, scope: "company", scopeId: null, value: rec.value });
+    const value = COMPANY_TARGETS[k];
+    if (value !== undefined) out.push({ ...base, measure: SCORE_METRIC_DEFS[k].measure, scope: "company", scopeId: null, value });
   }
   for (const [line, t] of Object.entries(LINE_TARGETS)) {
     out.push({ ...base, measure: SCORE_METRIC_DEFS.win_rate.measure, scope: "product_line", scopeId: line, value: t.winRate });

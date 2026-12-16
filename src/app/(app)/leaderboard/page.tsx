@@ -9,8 +9,9 @@ import { requireViewer } from "@/lib/auth/session";
 import { NA, hours, minutes, money, num, pct } from "@/lib/format";
 import { PAGE_EXTRA_BOARDS, type LeaderboardUnit } from "@/lib/metrics/leaderboard";
 import { BoardPicker } from "@/components/scorecard/board-picker";
-import { ScoreLegend, ScoreMark, SCORE_STYLE } from "@/components/scorecard/score-style";
-import { HOW_WE_SCORE } from "@/components/scorecard/team-overview";
+import { Circle, CircleLegend, SCORE_INK } from "@/components/scoreboard/circle";
+import type { CircleColor } from "@/lib/metrics/board";
+import type { ScoreColor } from "@/lib/metrics/scorecard";
 import { SCORE_METRICS, SCORE_METRIC_DEFS } from "@/lib/config/scorecard";
 import { getLeaderboard, leaderboardChoices } from "@/lib/services/dashboard";
 import { getScoreLeaderboard } from "@/lib/services/scorecard";
@@ -53,12 +54,13 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
 
   const d = await getScoreLeaderboard(viewer, sp);
   const { frame } = d;
-  const max = Math.max(...d.ranked.map((e) => e.value ?? 0), 1);
+  const overall = d.board === "overall";
+  const circleOf = (c: ScoreColor): CircleColor => (c === "green" ? "green" : c === "red" ? "red" : "gray");
   return (
     <>
       <PageHeader
         title="Leaderboard"
-        description="Ranked on the same scores and targets as the scorecard."
+        description="Ranked on the same points and targets as the scoreboard."
         actions={<Toolbar frame={frame} exportReport={canExport(viewer) ? `leaderboard_${d.board}` : null} />}
       >
         <div className="flex flex-wrap items-end gap-2.5">
@@ -66,17 +68,17 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
           <Filters frame={frame} />
         </div>
       </PageHeader>
-      <Card>
-        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-5 py-3">
-          <h2 className="text-[16px] font-semibold">{d.label}</h2>
-          <div className="text-[13px] text-ink-2">
-            Team: <span className="font-medium text-ink tabular">{d.team.text}</span>
-            <span className="ml-2 text-ink-3">· target {d.team.target}</span>
-            {(d.judgedLabel ?? d.cohortLabel) && <span className="ml-2 text-ink-3">· Judged on {(d.judgedLabel ?? d.cohortLabel)!.replace(/^Q/, "q")}</span>}
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-6 py-4">
+          <h2 className="text-[18px] font-bold text-ink">{d.label}</h2>
+          <div className="text-[14px] text-ink-2">
+            Team <span className="font-bold text-ink tabular-nums">{d.team.text}</span>
+            <span className="ml-2 text-ink-3">· {overall ? "goal" : "target"} {d.team.target}</span>
+            {(d.judgedLabel ?? d.cohortLabel) && <span className="ml-2 text-ink-3">· Judges {(d.judgedLabel ?? d.cohortLabel)!.replace(/^Q/, "q")}</span>}
           </div>
         </div>
         {d.notCounted && (
-          <p className="border-b border-line bg-[#f6f7f9] px-5 py-2.5 text-[13px] text-ink-2">
+          <p className="border-b border-line bg-[#f6f7f9] px-6 py-2.5 text-[13px] text-ink-2">
             {d.notCounted}{" "}
             {isAdmin(viewer) && (
               <Link href="/settings?tab=scorecard" className="font-medium text-brand-ink hover:underline">
@@ -85,58 +87,115 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
             )}
           </p>
         )}
-        <ol className="divide-y divide-line">
-          {d.ranked.map((e) => {
-            const mine = viewer.repId === e.repId;
-            const w = d.board === "overall" ? Math.max(2, e.value ?? 0) : Math.max(2, ((e.value ?? 0) / max) * 100);
-            return (
-              <li key={e.repId} className={cn("grid grid-cols-[40px_200px_1fr_150px_90px] items-center gap-3 px-5 py-2.5", mine && "bg-brand-wash/60")}>
-                <span className="text-[15px] font-semibold text-ink-2 tabular">{e.rank}</span>
-                <div className="min-w-0">
-                  <div className="truncate text-[14px] font-medium">
-                    {d.canCompare ? (
-                      <Link href={`/reps/${e.repId}${frameQuery(frame, {}, false)}`} className="hover:underline">
-                        {e.name}
-                      </Link>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead>
+              <tr className="text-[11px] font-semibold tracking-wide text-ink-3 uppercase">
+                <th scope="col" className="w-16 px-6 py-2.5">
+                  Rank
+                </th>
+                <th scope="col" className="px-3 py-2.5">
+                  Salesperson
+                </th>
+                {overall ? (
+                  <>
+                    <th scope="col" className="px-3 py-2.5 text-center">
+                      Points
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 text-center">
+                      Counted
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 text-center">
+                      Score
+                    </th>
+                    <th scope="col" className="px-6 py-2.5 text-right">
+                      Change
+                    </th>
+                  </>
+                ) : (
+                  <>
+                    <th scope="col" className="px-3 py-2.5 text-center">
+                      Result
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 text-center">
+                      Target
+                    </th>
+                    <th scope="col" className="px-6 py-2.5 text-right">
+                      Previous period
+                    </th>
+                  </>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {d.ranked.map((e) => {
+                const mine = viewer.repId === e.repId;
+                return (
+                  <tr key={e.repId} className={cn("border-t border-line", mine && "bg-brand-wash/50")}>
+                    <td className="px-6 py-3 text-[22px] font-bold text-ink-2 tabular-nums">{e.rank}</td>
+                    <th scope="row" className="px-3 py-3 text-[16px] font-semibold text-ink">
+                      {d.canCompare ? (
+                        <Link href={`/reps/${e.repId}${frameQuery(frame, {}, false)}`} className="hover:underline">
+                          {e.name}
+                        </Link>
+                      ) : (
+                        e.name
+                      )}
+                      {mine && <span className="ml-1.5 text-[11px] font-medium text-brand-ink">(you)</span>}
+                    </th>
+                    {overall ? (
+                      <>
+                        <td className="px-3 py-3 text-center font-bold text-ink tabular-nums">
+                          <span className="text-[24px]">{e.points ?? "—"}</span>
+                          {e.eligible !== null && <span className="text-[16px] text-ink-3">/{e.eligible}</span>}
+                        </td>
+                        <td className="px-3 py-3 text-center text-[15px] text-ink-2 tabular-nums">{e.eligible ?? "—"}</td>
+                        <td className={cn("px-3 py-3 text-center text-[20px] font-bold tabular-nums", SCORE_INK[e.color])}>{e.detail}</td>
+                        <td className="px-6 py-3 text-right text-[13px] tabular-nums">
+                          {e.change === null ? (
+                            <span className="text-ink-3">—</span>
+                          ) : e.change === 0 ? (
+                            <span className="text-ink-3">No change</span>
+                          ) : (
+                            <span className={cn("font-semibold", e.change > 0 ? "text-good-ink" : "text-bad-ink")} title={`Previous period: ${e.previous}`}>
+                              {e.change > 0 ? "▲" : "▼"} {Math.abs(e.change)} pts
+                            </span>
+                          )}
+                        </td>
+                      </>
                     ) : (
-                      e.name
+                      <>
+                        <td className="px-3 py-3">
+                          <span className="flex flex-col items-center gap-1">
+                            <Circle color={circleOf(e.color)} size="md" />
+                            <span className="text-[15px] leading-none font-semibold text-ink tabular-nums">{e.display}</span>
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 text-center text-[14px] text-ink-2 tabular-nums">{e.detail.replace(/^Target /, "")}</td>
+                        <td className="px-6 py-3 text-right text-[14px] text-ink-3 tabular-nums">{e.previous}</td>
+                      </>
                     )}
-                    {mine && <span className="ml-1.5 text-[11px] font-medium text-brand-ink">(you)</span>}
-                  </div>
-                  <div className="truncate text-[11px] text-ink-3">{e.productLines.join(" · ")}</div>
-                </div>
-                <div className="relative h-4 rounded-full bg-[#eceef2]" aria-hidden>
-                  <div className={cn("absolute inset-y-0 left-0 rounded-full", SCORE_STYLE[e.color].bar)} style={{ width: `${Math.min(100, w)}%` }} />
-                </div>
-                <div className="text-right">
-                  <div className={cn("inline-flex items-center gap-1 text-[15px] font-semibold tabular", SCORE_STYLE[e.color].ink)}>
-                    {e.display}
-                    <ScoreMark color={e.color} />
-                  </div>
-                  <div className="text-[11px] text-ink-3 tabular">{e.detail}</div>
-                </div>
-                <div className="text-right text-[11px] text-ink-3 tabular">
-                  Before: {e.previous}
-                  {e.change !== null && e.change !== 0 && (
-                    <div className={e.change > 0 ? "text-good-ink" : "text-bad-ink"} title="Change in percentage points from the previous period">
-                      {e.change > 0 ? "▲" : "▼"} {Math.abs(e.change)} pct. pts
-                    </div>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-          {d.ranked.length === 0 && (
-            <li className="px-5 py-8 text-center text-[13px] text-ink-3">{d.board === "overall" && d.notCounted ? "No one is ranked yet." : "No one can be ranked for these filters."}</li>
-          )}
-        </ol>
-        <div className="border-t border-line px-5 py-2">
-          {d.board === "overall" ? <p className="text-[12px] text-ink-3">{HOW_WE_SCORE} Ties share a rank.</p> : <ScoreLegend />}
+                  </tr>
+                );
+              })}
+              {d.ranked.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-6 py-8 text-center text-[13px] text-ink-3">
+                    {overall && d.notCounted ? "No one is ranked yet." : "No one can be ranked for these filters."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
-      </Card>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-6 py-3">
+          <CircleLegend />
+          <span className="text-[12px] text-ink-3">{overall ? "Score = points earned ÷ points counted. Change is in percentage points from the previous period. Ties share a rank." : "Ties share a rank."}</span>
+        </div>
+      </div>
       {/* When nobody can be ranked the reason is already said once above; a list of identical rows adds nothing. */}
       {d.unranked.length > 0 && !(d.ranked.length === 0 && d.notCounted) && (
-        <div className="mt-4 rounded-lg border border-line bg-surface px-5 py-3">
+        <div className="mt-4 rounded-2xl border border-line bg-surface px-6 py-3">
           <h3 className="text-[13px] font-semibold text-ink-2">Not ranked</h3>
           <ul className="mt-1.5 space-y-1 text-[13px]">
             {d.unranked.map((e) => (

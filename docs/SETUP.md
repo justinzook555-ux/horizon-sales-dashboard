@@ -43,6 +43,8 @@ publishable) key, or Supabase's own sign-in.
    3. `20261211000003_seed_reference.sql`
    4. `20261215000001_three_d_builder.sql`
    5. `20261216000001_phone_matching.sql`
+   6. `20261217000001_action_checklist.sql` (the Action Center checklist
+      and personal passcodes)
 
    If Supabase warns about a "potential issue" or Row Level Security on the
    first file, run it anyway: the second file turns those protections on.
@@ -72,6 +74,17 @@ All of these go in Vercel → Project → **Settings → Environment Variables**
   To cut someone off, change the passcode in Vercel and redeploy: every
   device that used it has to enter the new one. The change log shows
   "Administrator" for admin changes, since there are no personal logins.
+- **Personal passcodes** (no setting in Vercel): so the Action Center
+  knows which salesperson checked an item off, the administrator creates
+  one passcode per salesperson in **Settings → Representatives → Personal
+  passcodes**. It is shown once, on that screen; give it to the
+  salesperson in person. They type it instead of the team passcode, once
+  per device. It opens exactly what the team passcode opens; the only
+  difference is that their Action Center checklist works. **Reset** signs
+  out every device that used the old one; **Turn off** removes it.
+  Changing `ADMIN_PASSCODE` also signs every salesperson out (they type
+  their own passcode again; it doesn't change). The team passcode stays
+  view-only in the Action Center, for the TV and shared screens.
 - `CRON_SECRET`: a long random value that the scheduled sync jobs must
   present; anyone without it is refused. Make one on a Mac: open
   **Terminal** (Applications → Utilities), type the command below, press

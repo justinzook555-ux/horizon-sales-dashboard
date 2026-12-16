@@ -1,10 +1,11 @@
 import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, scoreBand, type ScoreBand, type ScoreMetricDef, type ScoreMetricKey } from "@/lib/config/scorecard";
-import { businessDaysInKeys, dateKeyInTz, firstOfMonthKey, lastOfMonthKey } from "@/lib/time/calendar";
+import { businessDaysInKeys, dateKeyInTz, firstOfMonthKey, isBusinessDay, lastOfMonthKey, nextBusinessDayKey } from "@/lib/time/calendar";
 import { maxKey, minKey, monthsBetween, type DateRange } from "@/lib/time/ranges";
 import { computeCalls } from "./calls";
 import { cohortRange, judgedSpan } from "./cohort";
 import type { Scope } from "./common";
 import type { MetricContext } from "./context";
+import { clipToCallCoverage } from "./coverage";
 import { computeEngagement } from "./engagement";
 import { computeFollowUp } from "./follow-up";
 import { computeSpeedToContact } from "./speed-to-contact";
@@ -83,7 +84,37 @@ export interface Measured {
    */
   judgedLabel: string | null;
   facts: Fact[];
+  /** The counts behind the value, for explaining it and what would change it (lib/metrics/score-advice.ts). */
+  detail: MeasureDetail | null;
 }
+
+/**
+ * The counts behind a measured value.
+ * - weekly: total (calls, or talk minutes) over working days elapsed; the
+ *   weekly figure is total ÷ (workDays ÷ 5).
+ * - rate: num of den judged. Pending records are in the period but not
+ *   judged yet: some are already sure to pass (won) or fail (lost), the rest
+ *   (open) can still go either way. `open` is whether new records can still
+ *   join the judged set (the period, or the judged quotes, reach today).
+ * - wins: quotes won of the mature quotes judged; stillOpen can still be won.
+ * - volume: a count against a goal prorated to today.
+ */
+export type MeasureDetail =
+  | {
+      kind: "weekly";
+      total: number;
+      workDays: number;
+      /** Working days in the whole selected period (with call data). */
+      periodWorkDays: number;
+      open: boolean;
+      periodEndKey: string;
+      todayIsWorkDay: boolean;
+      /** The next working day inside the period, when today isn't one. */
+      nextWorkDayKey: string | null;
+    }
+  | { kind: "rate"; num: number; den: number; pending: { won: number; lost: number; open: number }; open: boolean }
+  | { kind: "wins"; won: number; den: number; stillOpen: number }
+  | { kind: "volume"; total: number; open: boolean; periodEndKey: string };
 
 export interface MetricScore extends Measured {
   key: ScoreMetricKey;
@@ -91,6 +122,8 @@ export interface MetricScore extends Measured {
   target: number | null;
   /** Where the target came from. */
   targetScope: TargetScope | null;
+  /** Monthly volumes: the goal for the whole selected period (not prorated to today). */
+  periodTarget: number | null;
   /** actual ÷ target. */
   attainment: number | null;
   color: ScoreColor;
@@ -134,12 +167,14 @@ export interface CategoryScore {
 
 export interface Scorecard {
   range: DateRange;
+  /** Categories counting toward the score (management verified their data), in scorecard order. */
+  active: ScoreMetricKey[];
   reps: RepScore[];
   categories: Record<ScoreMetricKey, CategoryScore>;
   team: {
     points: number;
     eligible: number;
-    /** Reps × 8: every point that could exist if everything were scored. */
+    /** Reps × active categories: every point that could be counted. */
     possible: number;
     percent: number | null;
     band: ScoreBand | null;
@@ -186,6 +221,44 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
   const judged = (rows: { firstQuoteAt: Date }[]) => judgedSpan(rows, ctx.rules.timezone);
   const callsOk = !calls.coverage.unavailable && calls.businessDays > 0;
   const talkOk = callsOk && !calls.resultMappingMissing;
+  const tz = ctx.cal.timezone;
+  const todayKey = dateKeyInTz(ctx.asOf, tz);
+  const reaches = (r: DateRange) => r.endKey >= todayKey;
+
+  // Weekly figures: the working days behind them, and the whole period's.
+  const { effective } = clipToCallCoverage(ctx, range);
+  const callStartKey = effective ? dateKeyInTz(effective.start, tz) : range.startKey;
+  const periodWorkDays = effective && callStartKey <= range.endKey ? businessDaysInKeys(callStartKey, range.endKey, ctx.cal) : 0;
+  const todayIsWorkDay = isBusinessDay(todayKey, ctx.cal);
+  const next = nextBusinessDayKey(todayKey, ctx.cal);
+  const weekly = (total: number): MeasureDetail => ({
+    kind: "weekly",
+    total,
+    workDays: calls.businessDays,
+    periodWorkDays,
+    open: reaches(range),
+    periodEndKey: range.endKey,
+    todayIsWorkDay,
+    nextWorkDayKey: !todayIsWorkDay && next <= range.endKey ? next : null,
+  });
+
+  // Follow-up quotes not judged yet: sure to pass, sure to fail, or still open.
+  const fuPending = { won: 0, lost: 0, open: 0 };
+  for (const r of fu.rows) {
+    // Judged already, or every window closed without applying: not pending.
+    if (r.passed !== null || r.milestones.every((m) => m.final)) continue;
+    if (ctx.rules.followUpAnyWindowPasses) {
+      if (r.milestones.some((m) => m.status === "completed")) fuPending.won++;
+      else fuPending.open++;
+    } else if (r.milestones.some((m) => m.status === "missed")) fuPending.lost++;
+    else fuPending.open++;
+  }
+  const engPending = { won: 0, lost: 0, open: 0 };
+  for (const r of eng.rows) {
+    if (r.windowClosed) continue;
+    if (r.engaged) engPending.won++;
+    else engPending.open++;
+  }
 
   // What lost the follow-up points: with "one window is enough", the quotes
   // that had no follow-up in any window; otherwise each window missed.
@@ -202,6 +275,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       cohortLabel: null,
       judgedLabel: null,
       facts: [{ count: created.all.quoted, text: "quotes created" }],
+      detail: { kind: "volume", total: created.all.quoted, open: reaches(range), periodEndKey: range.endKey },
     },
     win_rate: {
       value: win.countRate.value,
@@ -214,6 +288,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
         { count: win.mature.lost, text: "quotes lost" },
         { count: win.mature.open, text: "mature quotes still open" },
       ].filter((f) => f.count > 0),
+      detail: { kind: "wins", won: win.mature.won, den: win.countRate.den, stillOpen: win.mature.open },
     },
     first_contact: {
       value: speed.sameDayRate.value,
@@ -226,6 +301,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
         { count: speed.overdue, text: "leads with no recorded contact" },
         { count: speed.nextDay + speed.late, text: "leads contacted later than the same business day" },
       ].filter((f) => f.count > 0),
+      detail: { kind: "rate", num: speed.sameDayRate.num, den: speed.sameDayRate.den, pending: { won: 0, lost: 0, open: speed.pending }, open: reaches(range) },
     },
     follow_up: {
       value: fu.passed.value,
@@ -235,6 +311,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       cohortLabel: lag(fuRange),
       judgedLabel: judged(fu.rows.filter((r) => r.passed !== null)),
       facts: missedFacts,
+      detail: { kind: "rate", num: fu.passed.num, den: fu.passed.den, pending: fuPending, open: reaches(fuRange.range) },
     },
     engagement: {
       value: eng.rate.value,
@@ -244,6 +321,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       cohortLabel: lag(engRange),
       judgedLabel: judged(eng.rows.filter((r) => r.windowClosed)),
       facts: eng.unengaged > 0 ? [{ count: eng.unengaged, text: `quotes with no conversation (call over ${ctx.rules.talkAfterQuoteMinSeconds}s or email reply) within ${ctx.rules.engagementWindowDays} days` }] : [],
+      detail: { kind: "rate", num: eng.rate.num, den: eng.rate.den, pending: engPending, open: reaches(engRange.range) },
     },
     talk_before_quote: {
       value: talk.rate.value,
@@ -253,6 +331,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       cohortLabel: null,
       judgedLabel: null,
       facts: talk.withoutConversation > 0 ? [{ count: talk.withoutConversation, text: ctx.rules.talkBeforeQuoteOncePerCustomer ? "customers quoted without a conversation first" : "quotes sent without a conversation first" }] : [],
+      detail: { kind: "rate", num: talk.rate.num, den: talk.rate.den, pending: { won: 0, lost: 0, open: 0 }, open: reaches(range) },
     },
     outbound_calls: {
       value: callsOk ? calls.perWeek.outbound : null,
@@ -262,6 +341,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       cohortLabel: null,
       judgedLabel: null,
       facts: callsOk ? [{ count: calls.outbound, text: `outbound calls in ${calls.businessDays} working days${weeklyAverage(calls.perWeek.outbound, calls.repCount)}` }] : [],
+      detail: callsOk && calls.repCount === 1 ? weekly(calls.outbound) : null,
     },
     talk_time: {
       value: talkOk ? calls.perWeek.talkMinutes : null,
@@ -278,6 +358,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
             },
           ]
         : [],
+      detail: talkOk && calls.repCount === 1 ? weekly(calls.talkSeconds / 60) : null,
     },
   };
 }
@@ -313,9 +394,10 @@ export function targetForPeriod(
   def: ScoreMetricDef,
   subject: Subject,
   range: DateRange,
+  /** Last day counted (default: today). The period's end gives the goal for the whole period. */
+  throughKey: string = dateKeyInTz(ctx.asOf, ctx.cal.timezone),
 ): PeriodTarget {
-  const todayKey = dateKeyInTz(ctx.asOf, ctx.cal.timezone);
-  const endKey = minKey(range.endKey, todayKey);
+  const endKey = minKey(range.endKey, throughKey);
   if (endKey < range.startKey) return NO_TARGET;
 
   if (def.basis !== "monthly_volume") {
@@ -400,7 +482,7 @@ export function unscoredReason(m: Measured, target: PeriodTarget, verified: bool
   return null;
 }
 
-export function judge(def: ScoreMetricDef, m: Measured, target: PeriodTarget, verified: boolean): MetricScore {
+export function judge(def: ScoreMetricDef, m: Measured, target: PeriodTarget, verified: boolean, periodTarget: number | null = null): MetricScore {
   const attainment = attainmentOf(def, m.value, target.value);
   const reason = unscoredReason(m, target, verified);
   const point = reason ? null : (attainment ?? 0) >= 1 ? 1 : 0;
@@ -409,6 +491,7 @@ export function judge(def: ScoreMetricDef, m: Measured, target: PeriodTarget, ve
     key: def.key,
     target: target.value,
     targetScope: target.scope,
+    periodTarget: def.basis === "monthly_volume" ? periodTarget : null,
     attainment,
     color: reason ? "gray" : colorFor(attainment),
     point,
@@ -436,7 +519,8 @@ export function computeScorecard(ctx: MetricContext, targets: TargetRecord[], op
     const metrics = Object.fromEntries(
       SCORE_METRICS.map((k) => {
         const def = SCORE_METRIC_DEFS[k];
-        return [k, judge(def, measured[k], targetForPeriod(ctx, targets, def, subject, range), enabled.has(k))];
+        const whole = def.basis === "monthly_volume" ? targetForPeriod(ctx, targets, def, subject, range, range.endKey).value : null;
+        return [k, judge(def, measured[k], targetForPeriod(ctx, targets, def, subject, range), enabled.has(k), whole)];
       }),
     ) as Record<ScoreMetricKey, MetricScore>;
     const scored = SCORE_METRICS.map((k) => metrics[k]).filter((m) => m.point !== null);
@@ -485,14 +569,16 @@ export function computeScorecard(ctx: MetricContext, targets: TargetRecord[], op
   const points = repScores.reduce((a, r) => a + r.points, 0);
   const eligible = repScores.reduce((a, r) => a + r.eligible, 0);
   const percent = percentOf(points, eligible);
+  const active = SCORE_METRICS.filter((k) => enabled.has(k));
   return {
     range,
+    active,
     reps: repScores,
     categories,
     team: {
       points,
       eligible,
-      possible: repScores.length * SCORE_METRICS.length,
+      possible: repScores.length * active.length,
       percent,
       band: scoreBand(percent),
       target: sc.teamScoreTarget,

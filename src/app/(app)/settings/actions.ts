@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { canConfigureIntegrations, canManageGoals, canManageReps, type Viewer } from "@/lib/auth/permissions";
-import { requireViewer } from "@/lib/auth/session";
+import { forgetPersonalPasscodes, requireViewer } from "@/lib/auth/session";
+import { generateRepPasscode, hashRepPasscode, newSalt } from "@/lib/auth/passcode";
 import { RULE_GROUPS, businessRulesSchema, type BusinessRules, type FollowUpMilestone } from "@/lib/config/business-rules";
 import { MEASURES, type MeasureKey } from "@/lib/config/metrics";
 import { PRODUCT_LINES, isPermanentlyExcludedName } from "@/lib/config/roster";
@@ -119,6 +120,60 @@ export async function removeRepAction(form: FormData) {
   await repo.deleteRep(rep.id, actorOf(viewer));
   refresh();
   done("reps", "ok", `Removed ${rep.name} from the roster. Their Salesforce records are unchanged.`);
+}
+
+// ---------------------------------------------------------------------------
+// Personal passcodes (so the Action Center knows which salesperson is signed in)
+// ---------------------------------------------------------------------------
+
+export type PasscodeResult = { ok: true; code: string; name: string } | { ok: false; message: string };
+
+/**
+ * Creates or resets a salesperson's personal passcode. The passcode is shown
+ * once, to the administrator, and stored only as a salted hash. Resetting
+ * signs out every device that used the old one.
+ */
+export async function createRepPasscodeAction(repId: string): Promise<PasscodeResult> {
+  const viewer = await requireViewer();
+  if (!canManageReps(viewer)) return { ok: false, message: "Only administrators can create personal passcodes." };
+  if (env.dataMode === "live" && !process.env.ADMIN_PASSCODE?.trim()) return { ok: false, message: "ADMIN_PASSCODE isn't set in Vercel." };
+  const repo = getRepository();
+  const rep = (await repo.getReps()).find((r) => r.id === repId);
+  if (!rep || rep.excluded) return { ok: false, message: "Rep not found." };
+  if (!rep.active) return { ok: false, message: `${rep.name} is inactive. Activate them first.` };
+  const existing = (await repo.getRepPasscodes()).find((c) => c.repId === repId);
+  const code = generateRepPasscode();
+  const salt = newSalt();
+  try {
+    await repo.setRepPasscode(
+      {
+        repId,
+        salt,
+        hash: await hashRepPasscode(code, salt),
+        // Always higher than any earlier version, even after "Turn off", so old devices stay signed out.
+        version: Math.max((existing?.version ?? 0) + 1, Math.floor(Date.now() / 1000)),
+        setAt: new Date().toISOString(),
+        setBy: actorOf(viewer),
+      },
+      actorOf(viewer),
+    );
+  } catch (e) {
+    return { ok: false, message: (e as Error).message };
+  }
+  forgetPersonalPasscodes();
+  revalidatePath("/settings");
+  return { ok: true, code, name: rep.name };
+}
+
+export async function removeRepPasscodeAction(form: FormData) {
+  const viewer = await guard("reps", canManageReps);
+  const repo = getRepository();
+  const rep = (await repo.getReps()).find((r) => r.id === str(form, "id"));
+  if (!rep) done("reps", "error", "Rep not found.");
+  await repo.removeRepPasscode(rep.id, actorOf(viewer));
+  forgetPersonalPasscodes();
+  revalidatePath("/settings");
+  done("reps", "ok", `${rep.name}'s personal passcode is turned off. Devices that used it are signed out.`);
 }
 
 // ---------------------------------------------------------------------------

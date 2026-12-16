@@ -103,6 +103,7 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
   staleActivityDays: { label: "High-value quote is stale after (days without activity)", type: "int" },
   missedCallLookbackDays: { label: "Check missed inbound calls from the last (days)", type: "int" },
   actionIgnoreLeadStatuses: { label: "Lead statuses to ignore", type: "strings", help: "One per line. Must match Salesforce Lead Status values exactly." },
+  actionChecklistStart: { label: "Daily checklist starts from", type: "date", help: "Only work due on or after this date appears on salespeople's checklists." },
 };
 
 export const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];

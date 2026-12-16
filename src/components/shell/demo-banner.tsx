@@ -8,7 +8,7 @@ export function DemoBanner({ users, current }: { users: { id: string; label: str
   const router = useRouter();
   const [pending, start] = useTransition();
   return (
-    <div className="no-print flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[#f1d9cd] bg-brand-wash px-8 py-2 text-[13px] text-brand-ink">
+    <div className="no-print flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[#f1d9cd] bg-brand-wash px-4 py-2 text-[13px] sm:px-8 text-brand-ink">
       <div className="flex items-center gap-2 font-medium">
         <FlaskConical className="size-4" aria-hidden />
         Demonstration data. These are generated sample figures, not real Horizon Structures results.

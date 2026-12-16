@@ -32,7 +32,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <form action={enterPasscodeAction} className="mt-5 space-y-3">
           <input type="hidden" name="next" value={sp.next ?? ""} />
           <label className="block space-y-1">
-            <span className="text-[13px] font-medium text-ink-2">Team passcode</span>
+            <span className="text-[13px] font-medium text-ink-2">Passcode</span>
             <Input type="password" name="passcode" required autoComplete="current-password" autoFocus />
           </label>
           <Button type="submit" className="w-full">
@@ -43,7 +43,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
               That passcode isn&apos;t right. Check it and try again.
             </p>
           )}
-          <p className="text-[12px] text-ink-3">You only need to enter it once on this device.</p>
+          <p className="text-[12px] text-ink-3">
+            Use the team passcode, or your personal passcode so the Action Center knows it&apos;s you. You only need to enter it once on this device.
+          </p>
         </form>
       </div>
     </main>

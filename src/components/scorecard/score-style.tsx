@@ -1,6 +1,7 @@
 import { AlertTriangle, CheckCircle2, MinusCircle, XCircle } from "lucide-react";
 import type { ScoreColor } from "@/lib/metrics/scorecard";
 import { cn } from "@/lib/utils";
+import { Circle, CircleLegend } from "@/components/scoreboard/circle";
 
 /**
  * One look for scorecard status everywhere. A category is pass or fail:
@@ -15,13 +16,21 @@ export const SCORE_STYLE: Record<ScoreColor, { cell: string; bar: string; ink: s
   gray: { cell: "bg-none-wash text-none-ink", bar: "bg-none", ink: "text-none-ink", icon: MinusCircle, iconCls: "text-none", label: "Not counted" },
 };
 
+/** The scoreboard circle at icon size (yellow, used only for an overall score band, keeps its warning icon). */
 export function ScoreMark({ color, label, className }: { color: ScoreColor; label?: string; className?: string }) {
   const s = SCORE_STYLE[color];
-  const Icon = s.icon;
   const text = label ?? s.label;
+  if (color === "yellow") {
+    const Icon = s.icon;
+    return (
+      <span title={text} aria-label={text} role="img" className={cn("inline-flex shrink-0", className)}>
+        <Icon className={cn("size-3.5", s.iconCls)} aria-hidden />
+      </span>
+    );
+  }
   return (
-    <span title={text} aria-label={text} role="img" className={cn("inline-flex shrink-0", className)}>
-      <Icon className={cn("size-3.5", s.iconCls)} aria-hidden />
+    <span title={text} className={cn("inline-flex shrink-0", className)}>
+      <Circle color={color} size="sm" label={text} />
     </span>
   );
 }
@@ -47,21 +56,7 @@ export function TargetBar({ attainment, color, className }: { attainment: number
   );
 }
 
-/** Legend shown once per page. */
+/** Legend shown once per page: the same one as the scoreboard. */
 export function ScoreLegend() {
-  const items: { color: ScoreColor; text: string }[] = [
-    { color: "green", text: "Met target: 1 point" },
-    { color: "red", text: "Missed: 0 points" },
-    { color: "gray", text: "Not counted (not verified, no approved target or missing data)" },
-  ];
-  return (
-    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-3">
-      {items.map((i) => (
-        <li key={i.color} className="inline-flex items-center gap-1">
-          <ScoreMark color={i.color} label={i.text} />
-          {i.text}
-        </li>
-      ))}
-    </ul>
-  );
+  return <CircleLegend className="text-[12px]" />;
 }

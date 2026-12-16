@@ -177,8 +177,10 @@ describe("computeScorecard", () => {
 
   it("never includes excluded people", () => {
     expect(card.reps.map((r) => r.repId).sort()).toEqual([REP_A, REP_B].sort());
-    // 2 reps × 8 categories.
-    expect(card.team.possible).toBe(16);
+    // 2 reps × the 3 categories counting toward the score (16 December 2026: possible points are
+    // salespeople × active targets, so the header reads "2 salespeople × 3 targets = 6 possible points").
+    expect(card.active).toEqual(["quotes_created", "win_rate", "talk_before_quote"]);
+    expect(card.team.possible).toBe(6);
   });
 
   it("gives a point only for meeting or beating target", () => {

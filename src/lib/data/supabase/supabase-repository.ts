@@ -22,6 +22,100 @@ import type {
   SyncSource,
   SyncStatus,
 } from "../repository";
+import type { EventQuery, NewTaskEvent, RepPasscode, StoredTask, TaskEvent, TaskQuery } from "../checklist-types";
+
+// --- Action Center checklist rows ---
+
+function taskToRow(t: StoredTask) {
+  return {
+    key: t.key,
+    rep_id: t.repId,
+    action: t.action,
+    milestone: t.milestone,
+    record_type: t.recordType,
+    record_id: t.recordId,
+    customer_name: t.customerName,
+    title: t.title,
+    detail: t.detail,
+    due_at: t.dueAt,
+    first_seen_at: t.firstSeenAt,
+    state: t.state,
+    verification: t.verification,
+    auto_detected: t.autoDetected,
+    review: t.review,
+    evidence: t.evidence,
+    completed_at: t.completedAt,
+    completed_by: t.completedBy,
+    completed_by_name: t.completedByName,
+    reason: t.reason,
+    explanation: t.explanation,
+    snooze_until: t.snoozeUntil,
+    snooze_count: t.snoozeCount,
+    snooze_reason: t.snoozeReason,
+    verify_note: t.verifyNote,
+    snooze_acknowledged: t.snoozeAcknowledged,
+    manager_note: t.managerNote,
+    closed_reason: t.closedReason,
+  };
+}
+
+function rowToTask(r: Row): StoredTask {
+  return {
+    key: String(r.key),
+    repId: String(r.rep_id),
+    action: String(r.action) as StoredTask["action"],
+    milestone: s(r.milestone),
+    recordType: String(r.record_type),
+    recordId: String(r.record_id),
+    customerName: String(r.customer_name),
+    title: String(r.title),
+    detail: String(r.detail ?? ""),
+    dueAt: s(r.due_at),
+    firstSeenAt: String(r.first_seen_at),
+    state: String(r.state) as StoredTask["state"],
+    verification: (s(r.verification) as StoredTask["verification"]) ?? null,
+    autoDetected: Boolean(r.auto_detected),
+    review: (s(r.review) as StoredTask["review"]) ?? null,
+    evidence: (r.evidence as StoredTask["evidence"]) ?? null,
+    completedAt: s(r.completed_at),
+    completedBy: s(r.completed_by),
+    completedByName: s(r.completed_by_name),
+    reason: s(r.reason),
+    explanation: s(r.explanation),
+    snoozeUntil: s(r.snooze_until),
+    snoozeCount: Number(r.snooze_count ?? 0),
+    snoozeReason: s(r.snooze_reason),
+    verifyNote: s(r.verify_note),
+    snoozeAcknowledged: Number(r.snooze_acknowledged ?? 0),
+    managerNote: s(r.manager_note),
+    closedReason: s(r.closed_reason),
+    version: Number(r.version ?? 1),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+function rowToEvent(r: Row): TaskEvent {
+  return {
+    id: String(r.id),
+    taskKey: String(r.task_key),
+    repId: String(r.rep_id),
+    at: String(r.at),
+    actorId: String(r.actor_id),
+    actorName: String(r.actor_name),
+    actorRole: String(r.actor_role),
+    type: String(r.type) as TaskEvent["type"],
+    reason: s(r.reason),
+    body: s(r.body),
+    snoozeUntil: s(r.snooze_until),
+    evidence: (r.evidence as TaskEvent["evidence"]) ?? null,
+  };
+}
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
 
 /**
  * Live data store backed by Supabase. Uses the service role: callers MUST
@@ -559,5 +653,106 @@ export class SupabaseRepository implements DataRepository {
     const { error } = await this.db.from("integration_settings").upsert({ key, value, updated_at: new Date().toISOString(), updated_by: actor });
     if (error) throw new Error(error.message);
     await this.audit(actor, "integration_setting", `${key} = ${value}`);
+  }
+
+  // --- Action Center checklist ---
+  async getChecklistTasks(q: TaskQuery): Promise<StoredTask[]> {
+    const build = () => {
+      let query = this.db.from("action_tasks").select("*");
+      if (q.repId) query = query.eq("rep_id", q.repId);
+      if (q.active) query = query.or("state.in.(open,snoozed,reopened,clarification),review.in.(pending,pending_sync,clarified)");
+      if (q.completedFrom) query = query.gte("completed_at", q.completedFrom);
+      if (q.completedTo) query = query.lte("completed_at", q.completedTo);
+      return query;
+    };
+    if (q.keys) {
+      const out: StoredTask[] = [];
+      for (const part of chunks(q.keys, 100)) {
+        const { data, error } = await build().in("key", part);
+        if (error) throw new Error(error.message);
+        out.push(...(data ?? []).map(rowToTask));
+      }
+      return out;
+    }
+    const rows = await fetchAll<Row>((a, b) => build().order("key").range(a, b));
+    return rows.map(rowToTask);
+  }
+
+  async insertChecklistTasks(rows: StoredTask[]) {
+    for (const part of chunks(rows, 500)) {
+      const { error } = await this.db.from("action_tasks").upsert(part.map(taskToRow), { onConflict: "key", ignoreDuplicates: true });
+      if (error) throw new Error(error.message);
+    }
+  }
+
+  async updateChecklistTask(row: StoredTask, expectedVersion: number) {
+    const { data, error } = await this.db
+      .from("action_tasks")
+      .update({ ...taskToRow(row), version: expectedVersion + 1, updated_at: new Date().toISOString() })
+      .eq("key", row.key)
+      .eq("version", expectedVersion)
+      .select("key");
+    if (error) throw new Error(error.message);
+    return (data ?? []).length === 1;
+  }
+
+  async addChecklistEvents(events: NewTaskEvent[]) {
+    for (const part of chunks(events, 500)) {
+      const { error } = await this.db.from("action_task_events").insert(
+        part.map((e) => ({
+          task_key: e.taskKey,
+          rep_id: e.repId,
+          ...(e.at ? { at: e.at } : {}),
+          actor_id: e.actorId,
+          actor_name: e.actorName,
+          actor_role: e.actorRole,
+          type: e.type,
+          reason: e.reason,
+          body: e.body,
+          snooze_until: e.snoozeUntil,
+          evidence: e.evidence,
+        })),
+      );
+      if (error) throw new Error(error.message);
+    }
+  }
+
+  async getChecklistEvents(q: EventQuery): Promise<TaskEvent[]> {
+    let query = this.db.from("action_task_events").select("*");
+    if (q.from) query = query.gte("at", q.from);
+    if (q.to) query = query.lte("at", q.to);
+    if (q.repId) query = query.eq("rep_id", q.repId);
+    if (q.taskKey) query = query.eq("task_key", q.taskKey);
+    const { data, error } = await query.order("at", { ascending: false }).order("id", { ascending: false }).limit(q.limit);
+    if (error) throw new Error(error.message);
+    return (data ?? []).map(rowToEvent);
+  }
+
+  // --- Personal passcodes ---
+  async getRepPasscodes(): Promise<RepPasscode[]> {
+    const { data, error } = await this.db.from("rep_passcodes").select("*");
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((r: Row) => ({
+      repId: String(r.rep_id),
+      salt: String(r.salt),
+      hash: String(r.hash),
+      version: Number(r.version),
+      setAt: String(r.set_at),
+      setBy: String(r.set_by),
+    }));
+  }
+
+  async setRepPasscode(p: RepPasscode, actor: string) {
+    const { error } = await this.db
+      .from("rep_passcodes")
+      .upsert({ rep_id: p.repId, salt: p.salt, hash: p.hash, version: p.version, set_at: p.setAt, set_by: p.setBy });
+    if (error) throw new Error(error.message);
+    await this.audit(actor, "set_rep_passcode", p.repId);
+  }
+
+  async removeRepPasscode(repId: string, actor: string) {
+    const { error } = await this.db.from("rep_passcodes").delete().eq("rep_id", repId);
+    if (error) throw new Error(error.message);
+    await this.audit(actor, "remove_rep_passcode", repId);
   }
 }

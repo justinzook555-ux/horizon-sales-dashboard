@@ -11,8 +11,23 @@ import {
   type Viewer,
 } from "@/lib/auth/permissions";
 import { salesforceRecordUrl } from "@/lib/env";
-import { ACTION_REASON_LABELS, TIMING_LABELS, applyVerification, buildActionItems, type ActionItem, type ActionReasonCode, type Priority, type Timing } from "@/lib/metrics/action-center";
-import { isScoreMetricKey } from "@/lib/config/scorecard";
+import {
+  ACTION_REASON_LABELS,
+  ACTION_TEXT,
+  REASON_CATEGORY,
+  TIMING_LABELS,
+  TIMING_RANK,
+  applyVerification,
+  buildActionItems,
+  type ActionItem,
+  type ActionReasonCode,
+  type Priority,
+  type Timing,
+} from "@/lib/metrics/action-center";
+import { isScoreMetricKey, type ScoreMetricKey } from "@/lib/config/scorecard";
+import { adviseCircle } from "@/lib/metrics/score-advice";
+import { computeScorecard, type Scorecard } from "@/lib/metrics/scorecard";
+import { BOARD_LABEL } from "@/lib/scoreboard";
 import { computeBaseline, type Baseline } from "@/lib/metrics/baseline";
 import { computeCalls } from "@/lib/metrics/calls";
 import type { Scope } from "@/lib/metrics/common";
@@ -44,7 +59,7 @@ export interface PageFrame {
   figuresBehind: boolean;
 }
 
-function frame(w: World, viewer: Viewer, filters: Filters): PageFrame {
+export function frame(w: World, viewer: Viewer, filters: Filters): PageFrame {
   const reps = w.ctx.reps
     .filter((r) => canViewRep(viewer, r.id))
     .map((r) => ({ id: r.id, name: r.name, productLines: r.productLines }));
@@ -227,18 +242,89 @@ export async function getLeaderboard(viewer: Viewer, sp: SearchParams) {
 // Action Center
 // ---------------------------------------------------------------------------
 
+/**
+ * An action item as the pages show it. `timing` and `due` here are those of
+ * the main action (the one in `action`), not the most urgent of all reasons.
+ */
 export interface DecoratedAction extends ActionItem {
   repName: string;
   url: string | null;
+  /** What to do, in a few words ("Follow up on this quote"). */
+  action: string;
+  /** The scoreboard category the work counts toward, when it is one that counts. */
+  category: string | null;
+  /** Whole days past the deadline (overdue items only). */
+  daysOverdue: number | null;
+  /** The salesperson's circle in that category is red and doing this on time counts toward turning it green. */
+  couldEarn: boolean;
 }
 
-export function decorateActions(items: ActionItem[], w: World): DecoratedAction[] {
+/**
+ * Per salesperson, the categories whose circle is red but can still turn
+ * green in the selected period (the same judgement as the scoreboard).
+ */
+export function recoverableCircles(w: World, repIds: string[], productLine: string | null, range: DateRange, scored?: Scorecard): Map<string, Set<ScoreMetricKey>> {
+  const card = scored ?? computeScorecard(w.ctx, w.targets, { repIds: w.ctx.reps.map((r) => r.id), productLine, range });
+  const ctx = { todayKey: dateKeyInTz(w.asOf, w.rules.timezone), engagementWindowDays: w.rules.engagementWindowDays };
+  const out = new Map<string, Set<ScoreMetricKey>>();
+  for (const r of card.reps) {
+    if (!repIds.includes(r.repId)) continue;
+    const keys = new Set<ScoreMetricKey>();
+    for (const k of card.active) {
+      const m = r.metrics[k];
+      if (m.point !== 0) continue;
+      const a = adviseCircle(m, ctx);
+      if (a.action && !a.final) keys.add(k);
+    }
+    out.set(r.repId, keys);
+  }
+  return out;
+}
+
+const DAY_MS = 86_400_000;
+
+export function decorateActions(items: ActionItem[], w: World, red?: Map<string, Set<ScoreMetricKey>>): DecoratedAction[] {
+  const active = new Set(w.rules.scorecard.scoredMetrics);
+  const now = w.asOf.getTime();
   // Same "data verified" switches as the scorecard.
-  return applyVerification(items, w.rules.scorecard.scoredMetrics).map((i) => ({
-    ...i,
-    repName: w.ctx.repById.get(i.repId)?.name ?? i.repId,
-    url: salesforceRecordUrl(i.recordType, i.recordId),
-  }));
+  return applyVerification(items, w.rules.scorecard.scoredMetrics).map((i) => {
+    // The main reason: verified first, then work that can still be done, then
+    // one that counts toward the score, then the most urgent.
+    const scores = (c: ActionReasonCode) => {
+      const k = REASON_CATEGORY[c];
+      return k !== null && active.has(k);
+    };
+    const lead = [...i.reasons].sort(
+      (a, b) =>
+        Number(b.verified) - Number(a.verified) ||
+        Number(b.timing !== "expired") - Number(a.timing !== "expired") ||
+        Number(scores(b.code)) - Number(scores(a.code)) ||
+        TIMING_RANK[a.timing] - TIMING_RANK[b.timing],
+    )[0];
+    // The row is about its main action, so its group and deadline come from that
+    // action. (A quiet high-value quote has no deadline but always reads
+    // "overdue"; it must not pull a quote whose follow-up is still open into
+    // the Overdue group.)
+    const timing = lead?.timing ?? i.timing;
+    const due = lead ? lead.due : i.due;
+    const key = lead ? REASON_CATEGORY[lead.code] : null;
+    const counted = key !== null && active.has(key);
+    // Only work still inside its deadline can change a circle; any returned call adds to outbound calls.
+    const inTime = timing === "today" || timing === "upcoming" || (key === "outbound_calls" && timing !== "expired");
+    // Days past a real deadline (a quiet quote or a missed call has none).
+    const late = timing === "overdue" && due && due.getTime() < now ? now - due.getTime() : null;
+    return {
+      ...i,
+      timing,
+      due,
+      repName: w.ctx.repById.get(i.repId)?.name ?? i.repId,
+      url: salesforceRecordUrl(i.recordType, i.recordId),
+      action: lead ? ACTION_TEXT[lead.code] : "Review this record",
+      category: counted ? BOARD_LABEL[key] : null,
+      daysOverdue: late === null ? null : Math.max(0, Math.floor(late / DAY_MS)),
+      couldEarn: Boolean(counted && inTime && i.verified && red?.get(i.repId)?.has(key)),
+    };
+  });
 }
 
 export async function getActionCenter(viewer: Viewer, sp: SearchParams) {
@@ -256,7 +342,7 @@ export async function getActionCenter(viewer: Viewer, sp: SearchParams) {
   const when = (one("when") && one("when")! in TIMING_LABELS ? one("when") : null) as Timing | null;
   // Items resting on unverified data are for management to check; reps never see them.
   const showUnverified = one("show") === "unverified" && isManager(viewer);
-  const all = decorateActions(buildActionItems(w.ctx, { repIds, productLine: filters.productLine }), w);
+  const all = decorateActions(buildActionItems(w.ctx, { repIds, productLine: filters.productLine }), w, recoverableCircles(w, repIds, filters.productLine, filters.range));
   const verified = all.filter((i) => i.verified);
   const unverified = isManager(viewer) ? all.filter((i) => !i.verified) : [];
   let items = showUnverified ? unverified : verified;
@@ -284,6 +370,8 @@ export async function getActionCenter(viewer: Viewer, sp: SearchParams) {
     reason,
     when,
     showUnverified,
+    unverifiedItems: showUnverified ? [] : unverified.slice(0, 200),
+    couldEarn: verified.filter((i) => i.couldEarn).length,
     /** Categories whose data is verified, for explaining what counts. */
     verifiedCategories: w.rules.scorecard.scoredMetrics.filter(isScoreMetricKey),
     salesforceLinked: items.some((i) => i.url !== null) || items.length === 0,

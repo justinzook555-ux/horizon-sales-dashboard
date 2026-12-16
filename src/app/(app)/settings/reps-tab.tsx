@@ -1,5 +1,6 @@
 import { Ban } from "lucide-react";
 import { ConfirmButton } from "@/components/settings/confirm-button";
+import { PasscodeButton } from "@/components/settings/passcode-button";
 import { Notice, Section } from "@/components/shell/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,8 @@ import { canManageReps, type Viewer } from "@/lib/auth/permissions";
 import { PERMANENTLY_EXCLUDED_NAMES, PRODUCT_LINES, isPermanentlyExcludedName } from "@/lib/config/roster";
 import type { SalesRep } from "@/lib/domain/types";
 import { settingsBase } from "@/lib/services/settings";
-import { removeRepAction, saveRepAction, setRepActiveAction } from "./actions";
+import { dateTime } from "@/lib/format";
+import { createRepPasscodeAction, removeRepAction, removeRepPasscodeAction, saveRepAction, setRepActiveAction } from "./actions";
 
 function ProductLineFields({ rep }: { rep?: SalesRep }) {
   const chosen = rep?.productLines ?? [];
@@ -46,6 +48,7 @@ export async function RepsTab({ viewer }: { viewer: Viewer }) {
   const excludedNames = [...new Set([...PERMANENTLY_EXCLUDED_NAMES, ...w.allReps.filter((r) => r.excluded).map((r) => r.name)])];
   const sfUsers = admin ? await w.repo.listSalesforceUsers() : [];
   const inRoster = new Set(w.allReps.map((r) => r.id));
+  const passcodes = admin ? new Map((await w.repo.getRepPasscodes().catch(() => [])).map((c) => [c.repId, c])) : new Map();
   const candidates = sfUsers.filter((u) => u.active && !inRoster.has(u.id) && !isPermanentlyExcludedName(u.name)).sort((a, b) => a.name.localeCompare(b.name));
 
   return (
@@ -114,6 +117,49 @@ export async function RepsTab({ viewer }: { viewer: Viewer }) {
           ))}
         </div>
       </Section>
+
+      {admin && (
+        <Section
+          title="Personal passcodes"
+          description="Each salesperson can sign in with their own passcode, so the Action Center knows who checked an item off. They see the same dashboard as the team passcode. The team passcode keeps working for the TV and shared screens, but it can't check items off."
+        >
+          <Card>
+            <CardContent className="divide-y divide-line pt-1">
+              {roster
+                .filter((r) => r.active)
+                .map((r) => {
+                  const code = passcodes.get(r.id);
+                  return (
+                    <div key={r.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
+                      <div>
+                        <p className="text-[14px] font-medium text-ink">{r.name}</p>
+                        <p className="text-[12px] text-ink-3">
+                          {code ? `Personal passcode set ${dateTime(code.setAt, w.rules.timezone)}` : "No personal passcode yet"}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-start gap-2">
+                        <PasscodeButton
+                          repId={r.id}
+                          create={createRepPasscodeAction}
+                          label={code ? "Reset passcode" : "Create passcode"}
+                          confirm={code ? `Reset ${r.name}'s passcode? Devices using the old one are signed out.` : undefined}
+                        />
+                        {code && (
+                          <form action={removeRepPasscodeAction}>
+                            <input type="hidden" name="id" value={r.id} />
+                            <ConfirmButton size="xs" variant="ghost" message={`Turn off ${r.name}'s personal passcode? Devices using it are signed out.`}>
+                              Turn off
+                            </ConfirmButton>
+                          </form>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </CardContent>
+          </Card>
+        </Section>
+      )}
 
       <Section title="Permanently excluded" description="Never included in any metric, leaderboard, team total or export, even if their records exist in Salesforce.">
         <div className="flex flex-wrap gap-2">

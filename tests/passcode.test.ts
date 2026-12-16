@@ -75,3 +75,49 @@ describe("the remembered-device cookie", () => {
     expect(await accessCookieValue("team", passcodeSettings({}))).toBeNull();
   });
 });
+
+describe("personal passcodes", () => {
+  it("are easy to type and different every time", async () => {
+    const { generateRepPasscode } = await import("@/lib/auth/passcode");
+    const codes = new Set(Array.from({ length: 200 }, () => generateRepPasscode()));
+    expect(codes.size).toBe(200);
+    for (const c of codes) expect(c).toMatch(/^[a-z2-9]{3}-[a-z2-9]{3}-[a-z2-9]{3}$/);
+  });
+
+  it("are stored only as a salted hash and match the right salesperson, ignoring capitals, spaces and dashes", async () => {
+    const { hashRepPasscode, matchRepPasscode, newSalt } = await import("@/lib/auth/passcode");
+    const a = { repId: "005A00000000001AAA", salt: newSalt(), code: "k7m-q4x-9tp" };
+    const b = { repId: "005A00000000002AAA", salt: newSalt(), code: "h3n-w8r-2cd" };
+    const entries = await Promise.all([a, b].map(async (x) => ({ repId: x.repId, salt: x.salt, hash: await hashRepPasscode(x.code, x.salt) })));
+    expect(entries[0].hash).not.toContain("k7m");
+    expect(await hashRepPasscode(a.code, newSalt())).not.toBe(entries[0].hash);
+    expect(await matchRepPasscode("k7m-q4x-9tp", entries)).toBe(a.repId);
+    expect(await matchRepPasscode(" K7M Q4X 9TP ", entries)).toBe(a.repId);
+    expect(await matchRepPasscode("h3nw8r2cd", entries)).toBe(b.repId);
+    expect(await matchRepPasscode("k7m-q4x-9tq", entries)).toBeNull();
+    expect(await matchRepPasscode("", entries)).toBeNull();
+    expect(await matchRepPasscode("k7m", entries)).toBeNull();
+  });
+
+  it("give a cookie that names the salesperson and can't be edited to name someone else", async () => {
+    const { readRepCookie, repCookieValue } = await import("@/lib/auth/passcode");
+    const v = (await repCookieValue("005A00000000001AAA", 3, settings))!;
+    expect(await verifyAccessCookie(v, settings)).toBe("rep");
+    expect(await readRepCookie(v, settings)).toEqual({ repId: "005A00000000001AAA", version: 3 });
+    const forged = v.replace("005A00000000001AAA", "005A00000000002AAA");
+    expect(await readRepCookie(forged, settings)).toBeNull();
+    expect(await verifyAccessCookie(forged, settings)).toBeNull();
+    const bumped = v.replace(".3.", ".4.");
+    expect(await readRepCookie(bumped, settings)).toBeNull();
+    // A salesperson's cookie never opens admin or team access.
+    expect(await verifyAccessCookie(v.replace(/^rep\./, "admin."), settings)).toBeNull();
+  });
+
+  it("stop working when the admin passcode changes", async () => {
+    const { readRepCookie, repCookieValue } = await import("@/lib/auth/passcode");
+    const v = (await repCookieValue("005A00000000001AAA", 1, settings))!;
+    const changed = passcodeSettings({ TEAM_PASSCODE: "blue barn sunrise", ADMIN_PASSCODE: "new admin words" });
+    expect(await readRepCookie(v, changed)).toBeNull();
+    expect(await verifyAccessCookie(v, changed)).toBeNull();
+  });
+});

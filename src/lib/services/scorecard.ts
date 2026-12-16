@@ -6,7 +6,6 @@ import {
   UNSCORED_HELP,
   UNSCORED_LABEL,
   biggestGaps,
-  categoriesWorstFirst,
   computeScorecard,
   measureScope,
   type CategoryScore,
@@ -20,12 +19,14 @@ import {
 import { buildActionItems, type ActionReasonCode, type Timing } from "@/lib/metrics/action-center";
 import { computeCalls } from "@/lib/metrics/calls";
 import { buildNextActions, type WeeklyGoal } from "@/lib/metrics/next-actions";
+import { buildBoard, type Board, type BoardLinks } from "@/lib/metrics/board";
 import { summarizeScore, type ScoreSummary } from "@/lib/score-summary";
+import { BOARD_LABEL, BOARD_ORDER, cellTargetText, circleNumber, targetText } from "@/lib/scoreboard";
 import { percentWhole, scoreTarget, scoreValue } from "@/lib/scorecard-format";
 import { addDaysToKey, closeOfBusinessDay, dateKeyInTz, isBusinessDay } from "@/lib/time/calendar";
 import { formatKeySpan, resolveRange, startOfWeekKey, trendBuckets, type DateRange } from "@/lib/time/ranges";
-import { decorateActions, type PageFrame } from "./dashboard";
-import { parseFilterState, resolveFilters, type Filters, type SearchParams } from "./filters";
+import { decorateActions, recoverableCircles, type PageFrame } from "./dashboard";
+import { filterQuery, parseFilterState, resolveFilters, type Filters, type SearchParams } from "./filters";
 import { loadWorld, type World } from "./world";
 
 /**
@@ -168,22 +169,6 @@ export function opportunitiesFor(r: RepScore, count = 3): Opportunity[] {
     });
 }
 
-function rowOf(r: RepScore, prev: RepScore | undefined): ScoreRow {
-  return {
-    repId: r.repId,
-    name: r.name,
-    productLines: r.productLines,
-    points: r.points,
-    eligible: r.eligible,
-    percent: r.percent,
-    band: r.band,
-    color: r.color,
-    previous: prev ? { points: prev.points, eligible: prev.eligible, percent: prev.percent } : null,
-    cells: Object.fromEntries(SCORE_METRICS.map((k) => [k, cellOf(r.metrics[k])])) as Record<ScoreMetricKey, CellData>,
-    opportunities: opportunitiesFor(r),
-  };
-}
-
 /**
  * A category's target in a word or two: the shared target when every rep has
  * the same one, otherwise where the targets come from ("By rep").
@@ -225,20 +210,6 @@ function categoryView(card: Scorecard, c: CategoryScore, prev: CategoryScore): C
   };
 }
 
-/** "Target" row of the rep table: the shared target, or the range when reps have different ones. */
-function targetRow(card: Scorecard): Record<ScoreMetricKey, string> {
-  return Object.fromEntries(
-    SCORE_METRICS.map((k) => {
-      const values = card.reps.map((r) => r.metrics[k].target).filter((v): v is number => v !== null);
-      if (!values.length) return [k, "—"];
-      const lo = Math.min(...values);
-      const hi = Math.max(...values);
-      const same = scoreTarget(k, lo, true) === scoreTarget(k, hi, true);
-      return [k, same ? scoreTarget(k, lo, true) : `${scoreTarget(k, lo, true)}–${scoreTarget(k, hi, true)}`];
-    }),
-  ) as Record<ScoreMetricKey, string>;
-}
-
 const SINGULAR: [RegExp, string][] = [
   [/^leads\b/, "lead"],
   [/^quotes\b/, "quote"],
@@ -261,21 +232,6 @@ function factText(facts: Fact[]): string {
     .slice(0, 3)
     .map(factLine)
     .join("; ");
-}
-
-function teamView(current: Scorecard, previous: Scorecard): TeamScoreView {
-  const cats = SCORE_METRICS.map((k) => current.categories[k]);
-  return {
-    ...current.team,
-    previousPercent: previous.team.percent,
-    verifiedCount: cats.filter((c) => c.enabled).length,
-    scoredCategories: cats.filter((c) => c.repsScored > 0).length,
-    categoriesTotal: SCORE_METRICS.length,
-    reps: current.reps.length,
-    leftOut: cats.filter((c) => c.repsScored === 0).map((c) => ({ key: c.key, label: SCORE_METRIC_DEFS[c.key].label, note: c.reason ? UNSCORED_LABEL[c.reason] : "Not scored" })),
-    partialPointsLeftOut: cats.filter((c) => c.repsScored > 0).reduce((a, c) => a + (current.reps.length - c.repsScored), 0),
-    previousLabel: formatKeySpan(previous.range.startKey, previous.range.endKey),
-  };
 }
 
 /** The team score panel's wording (lib/score-summary.ts). */
@@ -313,40 +269,64 @@ function scopeFor(w: World, viewer: Viewer, filters: Filters) {
 // Team scorecard (the home page)
 // ---------------------------------------------------------------------------
 
+/** Categories whose drill-down can list just the misses. */
+const MISS_LIST = new Set<ScoreMetricKey>(["first_contact", "follow_up", "engagement", "talk_before_quote"]);
+
+/** Links from the scoreboard into the detail pages, keeping the selected filters. */
+export function boardLinks(filters: Filters): BoardLinks {
+  const q = (extra: Record<string, string | null> = {}) => filterQuery({ preset: filters.preset, from: filters.from, to: filters.to, productLine: filters.productLine }, extra);
+  return {
+    rep: (repId) => `/reps/${encodeURIComponent(repId)}${q()}`,
+    category: (key) => `/metrics/${key}${q()}`,
+    cell: (key, repId, missed) => `/metrics/${key}${q({ rep: repId, missed: missed && MISS_LIST.has(key) ? "1" : null })}#records`,
+  };
+}
+
+/** Categories not counting toward the score (e.g. Quotes created): figures only, kept out of the way. */
+export interface OtherMetric {
+  key: ScoreMetricKey;
+  label: string;
+  target: string;
+  team: string;
+  values: { repId: string; value: string }[];
+}
+
+function otherMetrics(card: Scorecard): OtherMetric[] {
+  const active = new Set(card.active);
+  return BOARD_ORDER.filter((k) => !active.has(k)).map((k) => {
+    const targets = new Set(card.reps.map((r) => r.metrics[k].target).filter((v): v is number => v !== null).map((v) => targetText(k, v)));
+    return {
+      key: k,
+      label: BOARD_LABEL[k],
+      target: targets.size === 1 ? [...targets][0] : targets.size ? "By rep" : "No target",
+      team: SCORE_METRIC_DEFS[k].basis === "monthly_volume" ? circleNumber(k, card.categories[k].team.value, null) : circleNumber(k, card.categories[k].team.value, card.categories[k].teamTarget),
+      values: card.reps.map((r) => ({ repId: r.repId, value: circleNumber(k, r.metrics[k].value, r.metrics[k].target) })),
+    };
+  });
+}
+
+function adviceContext(w: World) {
+  return { todayKey: dateKeyInTz(w.asOf, w.rules.timezone), engagementWindowDays: w.rules.engagementWindowDays };
+}
+
 export async function getTeamScorecard(viewer: Viewer, sp: SearchParams) {
   const w = await loadWorld();
   const filters = resolveFilters(parseFilterState(sp), w.rules, w.asOf);
   filters.repId = null;
   const { all, visible } = scopeFor(w, viewer, filters);
-  const opts = { repIds: all, productLine: filters.productLine };
-  const current = computeScorecard(w.ctx, w.targets, { ...opts, range: filters.range });
-  const previous = computeScorecard(w.ctx, w.targets, { ...opts, range: filters.previous });
-  const prevById = new Map(previous.reps.map((r) => [r.repId, r]));
-  const rows = current.reps.filter((r) => visible.includes(r.repId)).map((r) => rowOf(r, prevById.get(r.repId)));
-  const totals = Object.fromEntries(SCORE_METRICS.map((k) => [k, { value: current.categories[k].team.value }])) as Record<ScoreMetricKey, { value: number | null }>;
-  const columnNotes = Object.fromEntries(
-    SCORE_METRICS.map((k) => {
-      const r = current.categories[k].reason;
-      return [k, r ? UNSCORED_LABEL[r] : null];
-    }),
-  ) as Record<ScoreMetricKey, string | null>;
-
-  const team = teamView(current, previous);
-  const categories = categoriesWorstFirst(current).map((k) => categoryView(current, current.categories[k], previous.categories[k]));
+  const card = computeScorecard(w.ctx, w.targets, { repIds: all, productLine: filters.productLine, range: filters.range });
+  const board: Board = buildBoard(card, adviceContext(w), boardLinks(filters), new Set(visible));
   return {
     frame: frameOf(w, viewer, filters),
-    team,
-    summary: teamSummary(team, categories, isManager(viewer)),
-    /** Worst first. */
-    categories,
-    rows,
-    targets: targetRow(current),
-    columnNotes,
-    totals,
-    canCompare: canCompareReps(viewer),
+    board,
+    other: otherMetrics(card),
     /** Delayed quote categories: the quotes actually judged ("Quotes sent Nov 14 – Nov 28, 2026"). */
-    judged: SCORE_METRICS.filter((k) => current.categories[k].team.judgedLabel).map((k) => ({ key: k, label: current.categories[k].team.judgedLabel as string })),
+    judged: card.active.filter((k) => card.categories[k].team.judgedLabel).map((k) => ({ key: k, label: card.categories[k].team.judgedLabel as string })),
     inactive: w.allReps.filter((r) => !r.active && !r.excluded).map((r) => r.name),
+    canCompare: canCompareReps(viewer),
+    canSetUp: isManager(viewer),
+    subject: filters.productLine ? `${filters.productLine} salespeople` : "Whole sales team",
+    period: formatKeySpan(filters.range.startKey, filters.range.endKey),
   };
 }
 
@@ -404,8 +384,21 @@ export async function getRepScorecard(viewer: Viewer, repId: string, sp: SearchP
 
   const opportunities = me ? opportunitiesFor(me) : [];
 
+  // The scoreboard row for this salesperson: the same circles, numbers and advice as the team page.
+  const board = buildBoard(current, adviceContext(w), boardLinks(filters), new Set([repId]));
+  const row = board.rows[0] ?? null;
+  const cells = row ? board.columns.map((c) => ({ column: c, cell: row.cells[c.key]! })).filter((x) => x.cell) : [];
+  /** Red circles that can still turn green, closest to target first (at most three). */
+  const nextPoints = cells
+    .filter(({ cell }) => cell.color === "red" && cell.advice.action && !cell.advice.final)
+    .sort((a, b) => (b.cell.attainment ?? 0) - (a.cell.attainment ?? 0))
+    .slice(0, 3)
+    .map(({ column, cell }) => ({ key: column.key, label: column.label, action: cell.advice.action as string, more: cell.advice.more, note: cell.advice.note, when: cell.advice.when, href: cell.href }));
+  /** Red circles that can't change any more this period. */
+  const settled = cells.filter(({ cell }) => cell.color === "red" && (cell.advice.final || !cell.advice.action)).map(({ column, cell }) => ({ key: column.key, label: column.label, number: cell.number, why: cell.advice.final ?? cell.advice.note, href: cell.href }));
+
   // What the rep can still do: their Action Center items plus this week's call goals.
-  const actions = decorateActions(buildActionItems(w.ctx, { repIds: [repId], productLine: filters.productLine }), w);
+  const actions = decorateActions(buildActionItems(w.ctx, { repIds: [repId], productLine: filters.productLine }), w, recoverableCircles(w, [repId], filters.productLine, filters.range, current));
   const actionHref = (reason: ActionReasonCode, when: Timing) => `/action-center?rep=${encodeURIComponent(repId)}&reason=${reason}&when=${when}`;
   const next = buildNextActions({
     items: actions,
@@ -438,6 +431,9 @@ export async function getRepScorecard(viewer: Viewer, repId: string, sp: SearchP
   return {
     frame: frameOf(w, viewer, filters),
     rep: { id: rep.id, name: rep.name, productLines: rep.productLines },
+    board: { columns: board.columns, row },
+    nextPoints,
+    settled,
     score: me ? { points: me.points, eligible: me.eligible, percent: me.percent, band: me.band, color: me.color } : null,
     summary,
     teamTarget: current.team.target,
@@ -553,6 +549,9 @@ export interface ScoreBoardEntry {
   previous: string;
   /** Overall board: change in score points (percentage points). */
   change: number | null;
+  /** Overall board: points earned and points counted. */
+  points: number | null;
+  eligible: number | null;
   sample: number;
   reason: string | null;
 }
@@ -580,7 +579,9 @@ export async function getScoreLeaderboard(viewer: Viewer, sp: SearchParams) {
         productLines: r.productLines,
         value: r.percent,
         display: r.eligible ? `${r.points}/${r.eligible}` : "—",
-        detail: r.eligible ? `${percentWhole(r.percent)} · ${r.band}` : "Not scored",
+        detail: r.eligible ? percentWhole(r.percent) : "Not scored",
+        points: r.eligible ? r.points : null,
+        eligible: r.eligible || null,
         color: r.color,
         previous: p && p.eligible ? `${p.points}/${p.eligible}` : "—",
         change: r.percent !== null && p?.percent != null ? Math.round(r.percent) - Math.round(p.percent) : null,
@@ -595,11 +596,13 @@ export async function getScoreLeaderboard(viewer: Viewer, sp: SearchParams) {
       name: r.name,
       productLines: r.productLines,
       value: m.value,
-      display: scoreValue(board, m.value),
-      detail: m.target !== null ? `Target ${scoreTarget(board, m.target)}` : "No target",
+      display: circleNumber(board, m.value, m.target),
+      detail: m.target !== null ? `Target ${cellTargetText(board, m.target)}` : "No target",
       color: m.color,
-      previous: scoreValue(board, p?.metrics[board].value ?? null),
+      previous: circleNumber(board, p?.metrics[board].value ?? null, p?.metrics[board].target ?? null),
       change: null,
+      points: m.point,
+      eligible: m.point === null ? null : 1,
       sample: m.sample,
       reason: !m.available || m.value === null ? UNSCORED_LABEL.no_data : m.sample < m.minimum ? UNSCORED_LABEL.too_few : null,
     };

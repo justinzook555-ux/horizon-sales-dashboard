@@ -18,16 +18,16 @@ describe("one set of scores everywhere", () => {
   const sp = { range: "last_month" };
 
   it("team page, rep pages, leaderboard and export agree", async () => {
-    const team = await getTeamScorecard(admin, sp);
-    expect(team.rows.length).toBe(8);
-    expect(team.rows.map((r) => r.name)).not.toContain("Mark Zook");
-    expect(team.rows.map((r) => r.name)).not.toContain("Nicole Bucala");
-    // 8 reps × 8 categories.
-    expect(team.team.possible).toBe(64);
+    const { board } = await getTeamScorecard(admin, sp);
+    expect(board.rows.length).toBe(8);
+    expect(board.rows.map((r) => r.fullName)).not.toContain("Mark Zook");
+    expect(board.rows.map((r) => r.fullName)).not.toContain("Nicole Bucala");
+    // 8 reps × the categories counting toward the score.
+    expect(board.team.possible).toBe(8 * board.columns.length);
 
-    const board = await getScoreLeaderboard(admin, { ...sp, board: "overall" });
-    const byRep = new Map([...board.ranked, ...board.unranked].map((e) => [e.repId, e]));
-    for (const r of team.rows) {
+    const lb = await getScoreLeaderboard(admin, { ...sp, board: "overall" });
+    const byRep = new Map([...lb.ranked, ...lb.unranked].map((e) => [e.repId, e]));
+    for (const r of board.rows) {
       expect(byRep.get(r.repId)?.display).toBe(r.eligible ? `${r.points}/${r.eligible}` : "—");
       const rep = await getRepScorecard(admin, r.repId, sp);
       expect(rep.score?.points).toBe(r.points);
@@ -36,24 +36,24 @@ describe("one set of scores everywhere", () => {
 
     const report = await buildReport(admin, "scorecard", sp);
     const [teamRow] = report.sections.find((s) => s.title === "Team score")!.rows;
-    expect(teamRow[0]).toBeCloseTo(team.team.percent ?? Number.NaN);
-    expect(teamRow[1]).toBe(team.team.points);
-    expect(teamRow[2]).toBe(team.team.eligible);
+    expect(teamRow[0]).toBeCloseTo(board.team.percent ?? Number.NaN);
+    expect(teamRow[1]).toBe(board.team.earned);
+    expect(teamRow[2]).toBe(board.team.eligible);
     const repRows = report.sections.find((s) => s.title === "Rep scorecard")!.rows;
-    for (const r of team.rows) {
-      const row = repRows.find((x) => x[0] === r.name)!;
+    for (const r of board.rows) {
+      const row = repRows.find((x) => x[0] === r.fullName)!;
       expect([row[2], row[3]]).toEqual([r.points, r.eligible]);
     }
     expect(reportToCsv(report)).toContain("DEMONSTRATION DATA");
   });
 
-  it("a metric's drill-down matches the rep table cells", async () => {
-    const team = await getTeamScorecard(admin, sp);
+  it("a metric's drill-down matches the scoreboard circles", async () => {
+    const { board } = await getTeamScorecard(admin, sp);
     const fu = await getMetricScores(admin, "follow_up", sp);
     for (const r of fu.reps) {
-      const row = team.rows.find((x) => x.repId === r.repId)!;
-      expect(r.cell).toEqual(row.cells.follow_up);
+      const cell = board.rows.find((x) => x.repId === r.repId)!.cells.follow_up!;
+      expect(r.cell.color === "green" ? "green" : r.cell.color === "red" ? "red" : "gray").toBe(cell.color);
     }
-    expect(fu.category.repsMet).toBe(team.categories.find((c) => c.key === "follow_up")!.repsMet);
+    expect(fu.category.repsMet).toBe(board.columns.find((c) => c.key === "follow_up")!.met);
   });
 });

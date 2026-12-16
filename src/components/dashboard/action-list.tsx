@@ -1,17 +1,10 @@
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
-import { Badge } from "@/components/ui/badge";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { money } from "@/lib/format";
 import { TIMING_LABELS, type Timing } from "@/lib/metrics/action-center";
 import type { DecoratedAction } from "@/lib/services/dashboard";
 import { cn } from "@/lib/utils";
-
-const PRIORITY = {
-  high: { label: "High", variant: "critical" as const },
-  medium: { label: "Medium", variant: "warning" as const },
-  low: { label: "Low", variant: "neutral" as const },
-};
 
 const RECORD_LABEL = { Lead: "Lead", Opportunity: "Quote", Task: "Call" };
 
@@ -52,31 +45,22 @@ export function ActionList({
   const tz = timezone;
   const shown = limit ? items.slice(0, limit) : items;
   return (
-    <div className="rounded-lg border border-line bg-surface">
+    <div className="overflow-x-auto rounded-xl border border-line bg-surface">
       <Table>
         <THead>
           <tr>
-            <TH>Priority</TH>
             <TH>Customer</TH>
-            {showRep && <TH>Rep</TH>}
-            <TH>Why it&apos;s flagged</TH>
-            <TH>When</TH>
-            <TH className="text-right">Quote value</TH>
-            <TH className="text-right">Days since activity</TH>
+            {showRep && <TH>Salesperson</TH>}
+            <TH>Action needed</TH>
+            <TH>Due</TH>
+            <TH className="text-right">Days overdue</TH>
+            <TH>Scoring category</TH>
+            <TH className="text-right">Last activity</TH>
           </tr>
         </THead>
         <TBody>
           {shown.map((i) => (
             <TR key={i.id}>
-              <TD>
-                {i.verified ? (
-                  <Badge variant={PRIORITY[i.priority].variant}>{PRIORITY[i.priority].label}</Badge>
-                ) : (
-                  <span title="Rests on data that hasn't been verified yet: the work may already have been done.">
-                    <Badge variant="neutral">Unverified</Badge>
-                  </span>
-                )}
-              </TD>
               <TD>
                 {i.url ? (
                   <a href={i.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-ink hover:text-series-1 hover:underline">
@@ -89,22 +73,40 @@ export function ActionList({
                 <div className="text-[11px] text-ink-3">
                   {RECORD_LABEL[i.recordType]}
                   {i.productLine ? ` · ${i.productLine}` : ""}
+                  {i.quoteValue !== null ? ` · ${money(i.quoteValue)}` : ""}
                 </div>
               </TD>
               {showRep && <TD className="whitespace-nowrap">{i.repName}</TD>}
               <TD>
-                <ul className="space-y-0.5">
+                <div className="text-[13px] font-semibold text-ink">{i.action}</div>
+                <ul className="mt-0.5 space-y-0.5">
                   {i.reasons.map((r) => (
-                    <li key={r.code} className={r.verified ? "text-[13px]" : "text-[13px] text-ink-3"}>
+                    <li key={r.code} className="text-[11.5px] text-ink-3">
                       {r.label}
-                      {!r.verified && <span className="ml-1 text-[11px]">(unverified)</span>}
+                      {!r.verified && <span className="ml-1">(unverified)</span>}
                     </li>
                   ))}
                 </ul>
               </TD>
               <TD className={cn("text-[12px] font-medium whitespace-nowrap", i.verified ? TIMING_INK[i.timing] : "text-ink-3")}>{dueLabel(i, tz)}</TD>
-              <TD className="text-right tabular">{i.quoteValue !== null ? money(i.quoteValue) : <span className="text-ink-3">—</span>}</TD>
-              <TD className="text-right tabular">{i.daysSinceLastActivity ?? <span className="text-ink-3">none yet</span>}</TD>
+              <TD className={cn("text-right tabular-nums", i.daysOverdue ? "font-semibold text-bad-ink" : "text-ink-3")}>
+                {i.daysOverdue === null ? "—" : i.daysOverdue === 0 ? "Under 1" : i.daysOverdue}
+              </TD>
+              <TD>
+                {i.category ? <div className="text-[13px] whitespace-nowrap text-ink-2">{i.category}</div> : <span className="text-[12px] text-ink-3">Not scored</span>}
+                {i.couldEarn && (
+                  <span
+                    className="mt-1 inline-flex items-center gap-1 rounded-full bg-good-wash px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-good-ink"
+                    title={`${i.repName.split(" ")[0]}'s ${i.category} circle is red and can still turn green; doing this on time counts toward it.`}
+                  >
+                    <span className="size-1.5 rounded-full bg-good" aria-hidden />
+                    Could earn a point
+                  </span>
+                )}
+              </TD>
+              <TD className="text-right text-[12px] whitespace-nowrap tabular-nums">
+                {i.daysSinceLastActivity === null || i.noRecordedContact ? <span className="text-ink-3">No recorded contact</span> : i.daysSinceLastActivity === 0 ? "Today" : `${i.daysSinceLastActivity} ${i.daysSinceLastActivity === 1 ? "day" : "days"} ago`}
+              </TD>
             </TR>
           ))}
           {shown.length === 0 && (

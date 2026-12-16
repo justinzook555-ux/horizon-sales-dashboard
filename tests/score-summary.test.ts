@@ -175,12 +175,13 @@ describe("score summary agrees with the scorecard engine", () => {
   it("partial coverage: the same percentage, points and points needed as the engine and leaderboard", () => {
     const { sc, s } = fromCard(["quotes_created"]);
     // Dec 1–15 is 11 of 22 working days, so each rep's goal is 10 quotes: A (12) meets it, B (4) misses.
-    expect([sc.team.points, sc.team.eligible, sc.team.possible]).toEqual([1, 2, 16]);
+    // Possible points: 2 reps × 1 active category.
+    expect([sc.team.points, sc.team.eligible, sc.team.possible]).toEqual([1, 2, 2]);
     expect(s.state).toBe("scored");
     if (s.state !== "scored") return;
     expect(s.percentText).toBe(percentWhole(sc.team.percent));
     expect(s.needed).toBe(sc.team.needed);
     expect(s.pointsText).toBe("1 point earned of 2 counted");
-    expect(s.coverage).toMatch(/^Coverage: 2 of 16 possible points counted · 1 of 8 categories verified\./);
+    expect(s.coverage).toBe("Coverage: all 2 possible points counted.");
   });
 });

@@ -57,6 +57,13 @@ a minute). Always show a plain-English summary of the change and get a clear
    knowing reps would then see each other's numbers). Don't reintroduce
    per-person logins or rep-only views unless they ask. Never weaken the
    passcode check or let the team passcode change settings.
+   On December 16, 2026 the maintainer chose **personal passcodes** for the
+   Action Center checklist: the admin creates one per salesperson in
+   Settings → Representatives (stored only as a salted hash in
+   `rep_passcodes`). It opens the same pages as the team passcode; it only
+   lets the Action Center record who checked an item off. Still no
+   accounts or passwords. The team passcode stays view-only (TV, shared
+   screens) and can't check items off.
 6. **Don't publish demo mode.** It has no passcode. The live site must run
    with `DATA_MODE=live`.
 7. **Excluded people** (Mark Zook, Nicole Bucala) never appear anywhere.

@@ -2,15 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BarTrendChart, EmptyChart, PairedBarChart, TrendChart } from "@/components/charts/charts";
 import { GroupedActionList } from "@/components/dashboard/action-list";
-import { NextActions, RepMetricTable, RepScoreHero } from "@/components/scorecard/rep-scorecard";
-import { ScoreLegend } from "@/components/scorecard/score-style";
+import { RepMetricTable } from "@/components/scorecard/rep-scorecard";
+import { NextPoints, RepHeader } from "@/components/scoreboard/rep-board";
 import { NoAccess } from "@/components/shell/no-access";
-import { PageHeader, Section } from "@/components/shell/page-header";
+import { Section } from "@/components/shell/page-header";
 import { Filters, Toolbar, frameQuery } from "@/components/shell/toolbar";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
-import { ForbiddenError, canCompareReps, canExport, canViewRep, isManager } from "@/lib/auth/permissions";
+import { ForbiddenError, canCompareReps, canExport, canViewRep } from "@/lib/auth/permissions";
 import { requireViewer } from "@/lib/auth/session";
 import { NA, formatDelta, formatMeasure } from "@/lib/format";
 import { getRepDashboard, type Comparison } from "@/lib/services/dashboard";
@@ -21,9 +20,6 @@ import { cn } from "@/lib/utils";
 
 // Reading every record can take a while on a cold start; same allowance as Settings.
 export const maxDuration = 300;
-
-/** Categories whose drill-down can list just the misses. */
-const MISS_LIST = new Set(["first_contact", "follow_up", "engagement", "talk_before_quote"]);
 
 export async function generateMetadata({ params }: { params: Promise<{ repId: string }> }): Promise<Metadata> {
   const { repId } = await params;
@@ -62,83 +58,70 @@ export default async function RepPage({ params, searchParams }: { params: Promis
     throw e;
   }
   const { frame } = d;
-  const q = frameQuery(frame);
   const manager = canCompareReps(viewer);
   const metricHref = (key: string, extra: Record<string, string> = {}) => `/metrics/${key}${frameQuery(frame, { rep: d.rep.id, ...extra })}`;
   const workHref = (when: string) => `/action-center${frameQuery(frame, { rep: d.rep.id, when })}`;
-  const setupLinks = isManager(viewer) ? { data: "/settings?tab=data", scorecard: "/settings?tab=scorecard" } : null;
+  const workCount = sc.work.overdue.length + sc.work.today.length + sc.work.upcoming.length;
 
   return (
     <>
-      {manager && (
-        <div className="no-print mb-2 text-[13px]">
-          <Link href={`/reps${frameQuery(frame, {}, false)}`} className="text-ink-3 hover:text-ink">
-            ← Sales Representatives
-          </Link>
+      <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {manager && (
+            <Link href={`/reps${frameQuery(frame, {}, false)}`} className="text-[13px] text-ink-3 hover:text-ink">
+              ← Sales Representatives
+            </Link>
+          )}
+          <Filters frame={frame} />
         </div>
-      )}
-      <PageHeader
-        title={d.rep.name}
-        description={
-          <span className="flex flex-wrap items-center gap-1.5">
-            {d.rep.productLines.map((pl) => (
-              <Badge key={pl} variant="outline">
-                {pl}
-              </Badge>
-            ))}
-            <span className="ml-1">{frame.filters.range.label}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Toolbar frame={frame} exportReport={canExport(viewer) ? "rep_summary" : null} printReport={canExport(viewer) ? "individual_rep" : null} />
+        </div>
+      </div>
+
+      <RepHeader name={d.rep.name} row={sc.board.row} columns={sc.board.columns} />
+      <div className="mt-5">
+        <NextPoints next={sc.nextPoints} settled={sc.settled} />
+      </div>
+
+      <details className="mt-5 rounded-2xl border border-line bg-surface px-5 py-3.5">
+        <summary className="cursor-pointer text-[14px] font-semibold text-ink">
+          Work list{" "}
+          <span className="font-normal text-ink-3">
+            · {sc.work.overdue.length} overdue · {sc.work.today.length} due today · {sc.work.upcoming.length} upcoming
           </span>
-        }
-        actions={<Toolbar frame={frame} exportReport={canExport(viewer) ? "rep_summary" : null} printReport={canExport(viewer) ? "individual_rep" : null} />}
-      >
-        <Filters frame={frame} />
-      </PageHeader>
+        </summary>
+        <p className="mt-2 mb-3 text-[12px] text-ink-3">Open leads, calls and quotes from verified data. Read-only: names open the record in Salesforce.</p>
+        <GroupedActionList
+          timezone={frame.timezone}
+          empty={sc.verifiedCount === 0 ? "The work list fills in once management has verified the data behind it." : workCount ? "" : "Nothing needs attention right now."}
+          groups={[
+            { key: "overdue", title: "Overdue", items: sc.work.overdue, moreHref: workHref("overdue") },
+            { key: "today", title: "Due today", items: sc.work.today, moreHref: workHref("today") },
+            { key: "upcoming", title: "Upcoming", items: sc.work.upcoming, moreHref: workHref("upcoming") },
+            { key: "expired", title: "Already missed", note: "The window that counts has closed; contacting the customer is still worthwhile but won't change the score.", items: sc.work.expired, moreHref: workHref("expired") },
+          ]}
+        />
+        {sc.work.unverified.length > 0 && (
+          <div className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-3">
+            <div className="text-[13px] font-semibold text-ink">
+              Needs management review: {sc.work.unverified.length} {sc.work.unverified.length === 1 ? "item rests" : "items rest"} on unverified data
+            </div>
+            <p className="mt-1 mb-2 text-[12px] text-ink-3">Not shown to the salesperson. Check before acting.</p>
+            <GroupedActionList timezone={frame.timezone} groups={[{ key: "unverified", title: "Unverified", items: sc.work.unverified, moreHref: `/action-center${frameQuery(frame, { rep: d.rep.id, show: "unverified" })}` }]} />
+          </div>
+        )}
+      </details>
 
-      <section aria-label="Score and next actions" className="grid gap-3 lg:grid-cols-[minmax(300px,400px)_1fr]">
-        <RepScoreHero d={sc} setupLinks={setupLinks} gapHref={(k) => `${metricHref(k, MISS_LIST.has(k) ? { missed: "1" } : {})}#records`} />
-        <NextActions d={sc} canSetUp={isManager(viewer)} />
-      </section>
-
-      <section aria-label="Actual versus target" className="mt-5">
-        <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
-          <h2 className="text-[15px] font-semibold text-ink">{sc.summary.state === "scored" ? "Actual vs target" : "Figures this period"}</h2>
-          {sc.summary.state === "scored" ? <ScoreLegend /> : <span className="text-[11px] text-ink-3">Figures only: not scored until categories are verified</span>}
+      <details className="mt-4 rounded-2xl border border-line bg-surface px-5 py-3.5">
+        <summary className="cursor-pointer text-[14px] font-semibold text-ink">Details by category</summary>
+        <div className="mt-3">
+          <RepMetricTable d={sc} hrefFor={metricHref} />
         </div>
-        <RepMetricTable d={sc} hrefFor={metricHref} />
-      </section>
+      </details>
 
-      <h2 className="mt-8 text-[15px] font-semibold text-ink">Work list</h2>
-      <p className="mb-3 text-[12px] text-ink-3">Open leads, calls and quotes from verified data, by when they are due. Read-only: names open the record in Salesforce.</p>
-      <GroupedActionList
-        timezone={frame.timezone}
-        empty={sc.verifiedCount === 0 ? "The work list fills in once management has verified the data behind it." : "Nothing needs attention right now."}
-        groups={[
-          { key: "overdue", title: "Overdue", note: "Past the deadline but still worth doing now.", items: sc.work.overdue, moreHref: workHref("overdue") },
-          { key: "today", title: "Due today", items: sc.work.today, moreHref: workHref("today") },
-          { key: "upcoming", title: "Open, due later", note: "Can be done now; the deadline is a later day.", items: sc.work.upcoming, moreHref: workHref("upcoming") },
-          {
-            key: "expired",
-            title: "Already missed",
-            note: "The window that counts has closed. These stay on record; contacting the customer is still worthwhile but won't change the score.",
-            items: sc.work.expired,
-            moreHref: workHref("expired"),
-          },
-        ]}
-      />
-      {sc.work.unverified.length > 0 && (
-        <details className="mt-4 rounded-lg border border-dashed border-line-strong bg-surface px-4 py-3">
-          <summary className="cursor-pointer text-[13px] font-semibold text-ink">
-            Management only: {sc.work.unverified.length} {sc.work.unverified.length === 1 ? "item rests" : "items rest"} on unverified data
-          </summary>
-          <p className="mt-1 mb-2 text-[12px] text-ink-3">
-            Not shown to the rep. The work may already have been done without reaching Salesforce (for example an email that wasn&apos;t imported or a call not linked to the record). Check before acting.
-          </p>
-          <GroupedActionList timezone={frame.timezone} groups={[{ key: "unverified", title: "Unverified", items: sc.work.unverified, moreHref: `/action-center${frameQuery(frame, { rep: d.rep.id, show: "unverified" })}` }]} />
-        </details>
-      )}
-
-      <details className="mt-8 rounded-lg border border-line bg-surface px-4 py-3">
-        <summary className="cursor-pointer text-[14px] font-semibold text-ink">More detail: score by month, trends and baseline comparison</summary>
+      <details className="mt-4 rounded-2xl border border-line bg-surface px-5 py-3.5">
+        <summary className="cursor-pointer text-[14px] font-semibold text-ink">Trends and peers</summary>
       <Section className="mt-4" title="Score by month" description="Points earned as a percent of points counted, using the targets in effect each month.">
         <Card>
           <CardContent className="pt-4">

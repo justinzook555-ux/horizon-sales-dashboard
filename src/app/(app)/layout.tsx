@@ -45,8 +45,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
   const viewer = await requireViewer();
   const isDemo = repoMode === "demo";
-  // Live: access is by passcode, not by person.
-  const roleLabel = isDemo ? ROLE_LABEL[viewer.role] : isAdmin(viewer) ? "Admin passcode" : "Team passcode";
+  // Live: access is by passcode; a personal passcode names the salesperson.
+  const roleLabel = isDemo
+    ? ROLE_LABEL[viewer.role]
+    : isAdmin(viewer)
+      ? "Admin passcode"
+      : viewer.repId
+        ? "Personal passcode"
+        : "Team passcode";
   const demoUsers = isDemo
     ? (await getRepository().listUsers())
         .filter((u) => u.active)
@@ -55,13 +61,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <TooltipProvider delayDuration={200}>
-      <Suspense fallback={<div className="fixed inset-y-0 left-0 w-60 bg-navy" />}>
+      <Suspense fallback={<div className="fixed inset-y-0 left-0 hidden w-60 bg-navy md:block" />}>
         <Sidebar items={navFor(viewer)} user={{ name: viewer.name, roleLabel }} canSignOut={!isDemo} />
       </Suspense>
-      <div className="min-h-screen pl-60 print:pl-0">
+      <div className="min-h-screen md:pl-60 print:pl-0">
         {isDemo && <DemoBanner users={demoUsers} current={viewer.userId} />}
-        <main className="print-full mx-auto max-w-[1480px] px-8 py-7">{children}</main>
-        <footer className="no-print mx-auto max-w-[1480px] px-8 pb-8 text-[11px] text-ink-3">
+        <main className="print-full mx-auto max-w-[1480px] px-4 py-5 sm:px-8 sm:py-7">{children}</main>
+        <footer className="no-print mx-auto max-w-[1480px] px-4 pb-8 text-[11px] text-ink-3 sm:px-8">
           Read-only reporting. This dashboard never changes Salesforce records or contacts customers.
           {isAdmin(viewer) ? " Opened with the administrator passcode." : ""}
         </footer>

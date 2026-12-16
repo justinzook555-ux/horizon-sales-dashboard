@@ -86,7 +86,7 @@ describe("scorecard settings", () => {
       status: "approved",
       effectiveFrom: "2026-12-01",
       source: "Test",
-      "t|same_day_contact_pct|company|": "95", // already 95 in the sample data: unchanged
+      "t|same_day_contact_pct|company|": "60", // already 60 in the sample data: unchanged
       "t|talk_minutes_per_week|company|": "4.5",
       ["t|monthly_quotes_created|rep|" + rep.id]: "40",
       "t|win_rate_count|product_line|Barns": "",
@@ -115,7 +115,10 @@ describe("scorecard settings", () => {
   it("applies the recommended company targets only where they differ", async () => {
     await run(saveScorecardTargetsAction, { status: "approved", "t|engagement_pct|company|": "60" });
     const r = await run(applyRecommendedTargetsAction, {});
-    expect(r.ok).toMatch(/Added 1 recommended company target/);
+    // The sample data uses the live targets (16 December 2026): calls, same-day, talk time and
+    // talk before quote differ from the recommendations, plus talk after quote changed above.
+    // Follow-up (90%) already matches, so it isn't added.
+    expect(r.ok).toMatch(/Added 5 recommended company targets/);
     expect((await open("engagement_pct", "company", null)).map((t) => [t.value, t.status])).toEqual([[75, "proposed"]]);
     expect((await run(applyRecommendedTargetsAction, {})).ok).toMatch(/already in effect/);
   });

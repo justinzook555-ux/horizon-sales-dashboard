@@ -2,6 +2,7 @@ import type { BusinessRules } from "@/lib/config/business-rules";
 import type { MeasureKey } from "@/lib/config/metrics";
 import type { Dataset, Role, SalesRep } from "@/lib/domain/types";
 import type { TargetKind, TargetRecord, TargetScope, TargetStatus } from "@/lib/metrics/targets";
+import type { EventQuery, NewTaskEvent, RepPasscode, StoredTask, TaskEvent, TaskQuery } from "./checklist-types";
 
 export type SyncSource = "salesforce" | "quickbooks" | "reconcile";
 export type SyncRunStatus = "running" | "success" | "partial" | "failed" | "blocked";
@@ -106,6 +107,21 @@ export interface DataRepository {
   endTarget(id: string, effectiveTo: string, actor: string): Promise<void>;
   getIntegrationSetting(key: IntegrationSettingKey): Promise<boolean>;
   setIntegrationSetting(key: IntegrationSettingKey, value: boolean, actor: string): Promise<void>;
+
+  // --- Action Center checklist (callers must check permissions first) ---
+  getChecklistTasks(q: TaskQuery): Promise<StoredTask[]>;
+  /** Adds tasks not stored yet; a key that is already stored is left as it is. */
+  insertChecklistTasks(rows: StoredTask[]): Promise<void>;
+  /** Saves a change only if the stored task is still at `expectedVersion`; false when someone changed it first. */
+  updateChecklistTask(row: StoredTask, expectedVersion: number): Promise<boolean>;
+  /** History is append-only: entries can never be changed or removed. */
+  addChecklistEvents(events: NewTaskEvent[]): Promise<void>;
+  getChecklistEvents(q: EventQuery): Promise<TaskEvent[]>;
+
+  // --- Personal passcodes (administrator only) ---
+  getRepPasscodes(): Promise<RepPasscode[]>;
+  setRepPasscode(p: RepPasscode, actor: string): Promise<void>;
+  removeRepPasscode(repId: string, actor: string): Promise<void>;
 }
 
 /** Switches an administrator can flip in Settings → Integrations. */
