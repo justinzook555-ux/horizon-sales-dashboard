@@ -68,7 +68,23 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
   },
   engagementWindowDays: { label: "Talk after quote window (days after quote)", type: "int" },
   talkAfterQuoteMinSeconds: { label: "Talk after quote: call must be longer than (seconds)", type: "int" },
-  talkBeforeQuoteMinSeconds: { label: "Talk before quote: call must be longer than (seconds)", type: "int" },
+  talkBeforeQuoteMinSeconds: {
+    label: "Phone conversation: connected call longer than (seconds)",
+    type: "int",
+    help: "Always counts as talk before quote. Also the phone conversation after which follow-up must be by phone.",
+  },
+  talkBeforeQuoteCountsOutboundCalls: { label: "Any outbound call before the quote counts (any length, voicemail included)", type: "bool" },
+  talkBeforeQuoteCountsAnsweredInboundCalls: { label: "An answered inbound call before the quote counts (any length)", type: "bool" },
+  talkBeforeQuoteCountsRepEmails: {
+    label: "A personal email from the rep before the quote counts",
+    type: "bool",
+    help: "Not on 3-D builder quotes, which need a call. Automated emails, sequences included, never count.",
+  },
+  talkBeforeQuoteOncePerCustomer: {
+    label: "Count each customer once",
+    type: "bool",
+    help: "Quotes for the same lead, contact or account count as one customer, judged by their first quote in the period.",
+  },
   meaningfulCallSeconds: { label: "\"Connected call\" benchmark: longer than (seconds)", type: "int" },
   ignoreAfterHoursMissedCalls: {
     label: "Leave out inbound calls missed outside office hours",

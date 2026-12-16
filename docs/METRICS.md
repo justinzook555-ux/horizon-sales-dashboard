@@ -178,9 +178,22 @@ renamed it and set the call length (the scorecard key is still
 
 ## 5. Talk before quote
 
-- Share of quoted opportunities where a **real conversation** happened
-  **before the first quote**: a connected call **longer than *60 seconds***,
-  or a verified, manually logged conversation.
+- Share of **customers quoted** whose rep talked to them **before the first
+  quote**. Management decision (16 December 2026), each part a setting under
+  Settings → Rules → Talk before quote:
+  - any logged **outbound call**, whatever its length (it may have reached
+    voicemail);
+  - an **answered inbound call**, whatever its length;
+  - a **personal email from the rep**, except on a **3-D builder** quote,
+    which needs a call;
+  - a connected call longer than *60 seconds* or a logged conversation
+    always counts. Automated emails, sequences included, never count.
+  (The specification asked for connected calls over 60 seconds only.)
+- **Each customer counts once**: quotes whose opportunities share a lead,
+  contact or account are one customer (a customer who asked twice and got
+  two quotes needs one conversation), judged by their first quote in the
+  period, with the activity of all of them. If any of them is a 3-D builder
+  quote, a call is needed.
 - Looks at the opportunity and the lead it came from (and that lead's
   contact/account).
 - Opportunities whose history starts before call data exists are

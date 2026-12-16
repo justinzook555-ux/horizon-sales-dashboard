@@ -128,7 +128,7 @@ export const SCORE_METRIC_DEFS: Record<ScoreMetricKey, ScoreMetricDef> = {
     basis: "rate",
     detail: "talk_before_quote",
     sample: "min_sample",
-    sampleNoun: "quotes",
+    sampleNoun: "customers",
     recommendation: { text: "75%", scope: "company", value: 75 },
   },
   outbound_calls: {

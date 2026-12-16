@@ -127,8 +127,18 @@ function definitionFor(key: KpiKey, w: World): string[] {
       ];
     case "talk_before_quote":
       return [
-        `A quote counts if there was a connected call longer than ${r.talkBeforeQuoteMinSeconds} seconds, or a verified manual conversation, before the first quote was sent.`,
-        "Conversations are matched to the opportunity, its originating lead, contact or account.",
+        `A customer counts if, before their first quote was sent, the rep ${[
+          r.talkBeforeQuoteCountsOutboundCalls ? "made any outbound call (any length, voicemail included)" : null,
+          r.talkBeforeQuoteCountsAnsweredInboundCalls ? "answered an inbound call" : null,
+          `had a connected call longer than ${r.talkBeforeQuoteMinSeconds} seconds or a logged conversation`,
+          r.talkBeforeQuoteCountsRepEmails ? "sent them a personal email (not on 3-D builder quotes, which need a call)" : null,
+        ]
+          .filter(Boolean)
+          .join(", or ")}. Automated emails don't count.`,
+        r.talkBeforeQuoteOncePerCustomer
+          ? "A customer with several quotes (the same lead, contact or account) counts once, judged by their first quote in the period."
+          : "Each quoted opportunity counts separately.",
+        "Activity is matched to the opportunity, its originating lead, contact or account.",
       ];
     case "sales":
       return [
@@ -477,7 +487,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "rate", label: "Talk-before-quote rate", numeric: true },
           { key: "yes", label: "With conversation", numeric: true },
           { key: "no", label: "Without", numeric: true },
-          { key: "quotes", label: "Quotes", numeric: true },
+          { key: "quotes", label: w.rules.talkBeforeQuoteOncePerCustomer ? "Customers quoted" : "Quotes", numeric: true },
         ],
         rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
         total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
@@ -485,29 +495,34 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       if (p.team.excludedBeforeCoverage) breakdownNote = `${num(p.team.excludedBeforeCoverage)} quotes whose lead began before call data existed are left out.`;
       trend = months.map((b) => ({ label: b.label, value: computeTalkBeforeQuote(w.ctx, teamOr(scope, teamScope), b).rate.value }));
       trendTitle = "Talk-before-quote rate by month quoted";
-      missLabel = "Only quotes sent without a conversation";
+      missLabel = "Only customers quoted without a conversation";
       const rr = computeTalkBeforeQuote(w.ctx, recordScope, filters.range)
         .rows.filter((x) => !onlyMissed || !x.talked)
         .sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
       recordCount = rr.length;
-      recordsTitle = "Quotes sent in this range";
+      recordsTitle = w.rules.talkBeforeQuoteOncePerCustomer ? "Customers quoted in this range" : "Quotes sent in this range";
+      const talkLabel: Record<string, string> = { outbound_call: "Outbound call", inbound_call: "Inbound call", email: "Email", conversation: "Logged conversation" };
       records = {
         columns: [
           { key: "name", label: "Opportunity" },
           { key: "rep", label: "Rep" },
-          { key: "sent", label: "Quote sent" },
+          { key: "sent", label: "First quote sent" },
+          { key: "quotes", label: "Quotes", numeric: true },
           { key: "amount", label: "Amount", numeric: true },
           { key: "talked", label: "Conversation first" },
-          { key: "when", label: "Conversation" },
+          { key: "how", label: "How" },
+          { key: "when", label: "When" },
         ],
         rows: rr.slice(0, MAX_RECORDS).map((x) => ({
           id: x.opportunityId,
           cells: {
-            name: c(x.name, { href: oppUrl(x.opportunityId) }),
+            name: c(`${x.name}${x.is3d ? " (3-D)" : ""}`, { href: oppUrl(x.opportunityId) }),
             rep: c(repName(x.ownerId)),
             sent: c(dateOnly(x.firstQuoteAt, tz)),
+            quotes: c(num(x.opportunityIds.length)),
             amount: c(money(x.amount)),
             talked: x.talked ? c("Yes", { tone: "good" }) : c("No", { tone: "bad" }),
+            how: c(x.conversationType ? talkLabel[x.conversationType] : "—"),
             when: c(x.conversationAt ? dateTime(x.conversationAt, tz) : "—"),
           },
         })),

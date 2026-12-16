@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { BusinessRules } from "@/lib/config/business-rules";
 import { computeEngagement } from "@/lib/metrics/engagement";
 import { computeTalkBeforeQuote } from "@/lib/metrics/talk-before-quote";
 import { ONLY_A, REP_A, activity, call, ctx, email, et, lead, opp, quote, range } from "./helpers";
@@ -87,15 +88,21 @@ describe("talk after quote", () => {
 });
 
 describe("talk before quote", () => {
-  function run(acts: (ids: { opp: string; lead: string }) => ReturnType<typeof call>[], originAt = et("2026-10-01")) {
+  function run(acts: (ids: { opp: string; lead: string }) => ReturnType<typeof call>[], originAt = et("2026-10-01"), rules: Partial<BusinessRules> = {}, is3d = false) {
     const l = lead({ ownerId: REP_A, createdAt: originAt, isConverted: true });
-    const o = opp({ ownerId: REP_A, leadId: l.id, createdAt: originAt });
+    const o = opp({ ownerId: REP_A, leadId: l.id, createdAt: originAt, is3d });
     return computeTalkBeforeQuote(
-      ctx({ leads: [l], opportunities: [o], quotes: [quote(o.id, Q)], activities: acts({ opp: o.id, lead: l.id }) }, asOf),
+      ctx({ leads: [l], opportunities: [o], quotes: [quote(o.id, Q)], activities: acts({ opp: o.id, lead: l.id }) }, asOf, rules),
       ONLY_A,
       R,
     );
   }
+  // The specification's rule: only connected calls over 60 seconds (and logged conversations).
+  const SPEC_ONLY: Partial<BusinessRules> = {
+    talkBeforeQuoteCountsOutboundCalls: false,
+    talkBeforeQuoteCountsAnsweredInboundCalls: false,
+    talkBeforeQuoteCountsRepEmails: false,
+  };
 
   it("a connected call longer than 60 seconds before the quote counts (even if logged on the lead)", () => {
     const r = run(({ lead: id }) => [call({ ownerId: REP_A, occurredAt: et("2026-10-02"), direction: "outbound", durationSeconds: 61, leadId: id })]);
@@ -103,18 +110,55 @@ describe("talk before quote", () => {
     expect(r.rate.value).toBe(100);
   });
 
-  it("exactly 60 seconds does not count (must be greater than)", () => {
-    expect(run(({ opp: id }) => [call({ ownerId: REP_A, occurredAt: et("2026-10-02"), direction: "inbound", durationSeconds: 60, opportunityId: id })]).withConversation).toBe(0);
+  it("with only the specification's rule, exactly 60 seconds does not count (must be greater than)", () => {
+    const call60 = ({ opp: id }: { opp: string }) => [call({ ownerId: REP_A, occurredAt: et("2026-10-02"), direction: "inbound", durationSeconds: 60, opportunityId: id })];
+    expect(run(call60, et("2026-10-01"), SPEC_ONLY).withConversation).toBe(0);
+    // Since 16 Dec 2026 an answered inbound call counts whatever its length.
+    expect(run(call60).rows[0]).toMatchObject({ talked: true, conversationType: "inbound_call" });
   });
 
   it("a call after the first quote does not count", () => {
     expect(run(({ opp: id }) => [call({ ownerId: REP_A, occurredAt: et("2026-10-07"), direction: "inbound", durationSeconds: 600, opportunityId: id })]).withConversation).toBe(0);
   });
 
-  it("voicemail or missed calls do not count regardless of length", () => {
-    expect(
-      run(({ opp: id }) => [call({ ownerId: REP_A, occurredAt: et("2026-10-02"), direction: "outbound", result: "voicemail", durationSeconds: 90, opportunityId: id })]).withConversation,
-    ).toBe(0);
+  it("any logged outbound call counts, voicemail and short calls included (16 Dec 2026)", () => {
+    const vm = ({ opp: id }: { opp: string }) => [call({ ownerId: REP_A, occurredAt: et("2026-10-02"), direction: "outbound", result: "voicemail", durationSeconds: 20, opportunityId: id })];
+    expect(run(vm).rows[0]).toMatchObject({ talked: true, conversationType: "outbound_call" });
+    expect(run(vm, et("2026-10-01"), SPEC_ONLY).withConversation).toBe(0);
+  });
+
+  it("a missed or voicemail inbound call does not count", () => {
+    for (const result of ["missed", "voicemail"] as const) {
+      expect(run(({ opp: id }) => [call({ ownerId: REP_A, occurredAt: et("2026-10-02"), direction: "inbound", result, durationSeconds: 90, opportunityId: id })]).withConversation).toBe(0);
+    }
+  });
+
+  it("a personal email from the rep counts, except on a 3-D builder quote", () => {
+    const mail = ({ lead: id }: { lead: string }) => [email({ ownerId: REP_A, occurredAt: et("2026-10-03"), kind: "email_outbound", leadId: id })];
+    expect(run(mail).rows[0]).toMatchObject({ talked: true, conversationType: "email", is3d: false });
+    expect(run(mail, et("2026-10-01"), {}, true).rows[0]).toMatchObject({ talked: false, is3d: true });
+    expect(run(mail, et("2026-10-01"), { talkBeforeQuoteCountsRepEmails: false }).withConversation).toBe(0);
+  });
+
+  it("a 3-D builder quote still passes with a call", () => {
+    const r = run(({ opp: id }) => [call({ ownerId: REP_A, occurredAt: et("2026-10-02"), direction: "outbound", result: "voicemail", durationSeconds: 15, opportunityId: id })], et("2026-10-01"), {}, true);
+    expect(r.withConversation).toBe(1);
+  });
+
+  it("automated emails and customer emails alone don't count", () => {
+    const r = run(({ lead: id }) => [
+      email({ ownerId: REP_A, occurredAt: et("2026-10-03"), kind: "email_outbound", isAutomated: true, leadId: id }),
+      email({ ownerId: REP_A, occurredAt: et("2026-10-04"), kind: "email_inbound", leadId: id }),
+    ]);
+    expect(r.withConversation).toBe(0);
+  });
+
+  it("names the earliest thing that counted", () => {
+    const r = run(({ opp: id, lead: lid }) => [
+      call({ ownerId: REP_A, occurredAt: et("2026-10-04"), direction: "outbound", opportunityId: id }),
+      email({ ownerId: REP_A, occurredAt: et("2026-10-02"), kind: "email_outbound", leadId: lid }),
+    ]);
+    expect(r.rows[0]).toMatchObject({ conversationType: "email", conversationAt: et("2026-10-02") });
   });
 
   it("a manually logged, verified conversation counts", () => {
@@ -127,5 +171,58 @@ describe("talk before quote", () => {
     expect(r.excludedBeforeCoverage).toBe(1);
     expect(r.rate.value).toBeNull();
     expect(r.coverage.unavailable).toBe(true);
+  });
+});
+
+describe("talk before quote: each customer counts once", () => {
+  const origin = et("2026-10-01");
+  // A customer who asked twice and got two quotes (two opportunities on one account).
+  function twoQuotes(acts: (o1: string, o2: string) => ReturnType<typeof call>[], rules: Partial<BusinessRules> = {}, link: "account" | "lead" = "account") {
+    const l = lead({ ownerId: REP_A, createdAt: origin, isConverted: true });
+    const o1 = opp({ ownerId: REP_A, createdAt: origin, accountId: "001X1", leadId: l.id });
+    const o2 = opp({ ownerId: REP_A, createdAt: origin, accountId: link === "account" ? "001X1" : null, leadId: link === "lead" ? l.id : null });
+    const quotes = [quote(o1.id, Q), quote(o2.id, et("2026-10-20", "10:00"))];
+    return computeTalkBeforeQuote(ctx({ leads: [l], opportunities: [o1, o2], quotes, activities: acts(o1.id, o2.id) }, asOf, rules), ONLY_A, R);
+  }
+  const callOn = (oppId: string, at: Date) => call({ ownerId: REP_A, occurredAt: at, direction: "outbound", opportunityId: oppId });
+
+  it("one conversation before the first quote covers both quotes", () => {
+    const r = twoQuotes((o1) => [callOn(o1, et("2026-10-02"))]);
+    expect(r.quotes).toBe(1);
+    expect(r.withConversation).toBe(1);
+    expect(r.rows[0].opportunityIds).toHaveLength(2);
+    expect(r.rate.value).toBe(100);
+  });
+
+  it("is judged by the first quote, with the activity of both opportunities", () => {
+    // Logged on the second opportunity, still before the first quote.
+    expect(twoQuotes((_o1, o2) => [callOn(o2, et("2026-10-03"))]).withConversation).toBe(1);
+    // Only between the two quotes: the customer was first quoted without a conversation.
+    expect(twoQuotes((_o1, o2) => [callOn(o2, et("2026-10-10"))]).withConversation).toBe(0);
+  });
+
+  it("quotes sharing the lead they came from are one customer too", () => {
+    expect(twoQuotes((o1) => [callOn(o1, et("2026-10-02"))], {}, "lead").quotes).toBe(1);
+  });
+
+  it("different customers stay separate", () => {
+    const l1 = lead({ ownerId: REP_A, createdAt: origin, isConverted: true });
+    const l2 = lead({ ownerId: REP_A, createdAt: origin, isConverted: true });
+    const o1 = opp({ ownerId: REP_A, createdAt: origin, leadId: l1.id, accountId: "001A" });
+    const o2 = opp({ ownerId: REP_A, createdAt: origin, leadId: l2.id, accountId: "001B" });
+    const r = computeTalkBeforeQuote(
+      ctx({ leads: [l1, l2], opportunities: [o1, o2], quotes: [quote(o1.id, Q), quote(o2.id, Q)], activities: [callOn(o1.id, et("2026-10-02"))] }, asOf),
+      ONLY_A,
+      R,
+    );
+    expect(r.quotes).toBe(2);
+    expect(r.withConversation).toBe(1);
+  });
+
+  it("can count each quote separately again", () => {
+    const r = twoQuotes((o1) => [callOn(o1, et("2026-10-02"))], { talkBeforeQuoteOncePerCustomer: false });
+    expect(r.quotes).toBe(2);
+    // The call was logged on the first opportunity only, so the second quote counts as a miss.
+    expect(r.withConversation).toBe(1);
   });
 });

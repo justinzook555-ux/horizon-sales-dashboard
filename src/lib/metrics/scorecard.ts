@@ -252,7 +252,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       available: !talk.coverage.unavailable,
       cohortLabel: null,
       judgedLabel: null,
-      facts: talk.withoutConversation > 0 ? [{ count: talk.withoutConversation, text: "quotes sent without a conversation first" }] : [],
+      facts: talk.withoutConversation > 0 ? [{ count: talk.withoutConversation, text: ctx.rules.talkBeforeQuoteOncePerCustomer ? "customers quoted without a conversation first" : "quotes sent without a conversation first" }] : [],
     },
     outbound_calls: {
       value: callsOk ? calls.perWeek.outbound : null,

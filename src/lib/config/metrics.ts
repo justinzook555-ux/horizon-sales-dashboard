@@ -106,7 +106,7 @@ export const MEASURES: Record<MeasureKey, MeasureDef> = {
     unit: "percent",
     direction: "higher_is_better",
     targetable: true,
-    description: "Quoted opportunities with a real conversation before the first quote was sent.",
+    description: "Customers quoted whose rep called, answered their call or emailed them (a call on 3-D builder quotes) before the first quote was sent; each customer counts once.",
   },
   monthly_quotes_created: {
     key: "monthly_quotes_created",

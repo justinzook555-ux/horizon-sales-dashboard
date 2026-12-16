@@ -92,7 +92,31 @@ export function engagementType(a: Activity, rules: BusinessRules): EngagementTyp
   return null;
 }
 
-/** Talk before quote: connected call LONGER than the threshold, or a verified logged conversation. */
+/**
+ * What counted as talk before a quote, or null. Management decision (16 Dec
+ * 2026), each part a rule: any logged outbound call (any length, voicemail
+ * included), an answered inbound call, or a personal email from the rep
+ * (not on a 3-D builder quote, which needs a call). A logged conversation
+ * and a connected call longer than talkBeforeQuoteMinSeconds always count.
+ * Automated emails never do.
+ */
+export type TalkType = "conversation" | "outbound_call" | "inbound_call" | "email";
+
+export function talkBeforeQuoteType(a: Activity, rules: BusinessRules, is3d: boolean): TalkType | null {
+  if (!isGenuine(a)) return null;
+  if (a.kind === "conversation") return "conversation";
+  if (a.kind === "call") {
+    const inbound = a.direction === "inbound";
+    if (isRealConversation(a, rules)) return inbound ? "inbound_call" : "outbound_call";
+    if (rules.talkBeforeQuoteCountsOutboundCalls && isOutboundCall(a)) return "outbound_call";
+    if (rules.talkBeforeQuoteCountsAnsweredInboundCalls && inbound && a.result === "connected") return "inbound_call";
+    return null;
+  }
+  if (rules.talkBeforeQuoteCountsRepEmails && !is3d && a.kind === "email_outbound") return "email";
+  return null;
+}
+
+/** A phone conversation: a connected call LONGER than the threshold, or a verified logged conversation. */
 export function isRealConversation(a: Activity, rules: BusinessRules): boolean {
   if (!isGenuine(a)) return false;
   if (a.kind === "conversation") return true;

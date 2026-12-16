@@ -74,8 +74,16 @@ export const businessRulesSchema = z.object({
   talkAfterQuoteMinSeconds: z.number().int().min(0),
 
   // --- Talk before quote ---
-  /** A connected call must be LONGER than this to count as a real conversation. */
+  /** A connected call must be LONGER than this to count as a real conversation (also the "phone conversation" that makes follow-up phone-only). */
   talkBeforeQuoteMinSeconds: z.number().int().min(0),
+  /** Any logged outbound call before the quote counts, whatever its length (voicemail included). */
+  talkBeforeQuoteCountsOutboundCalls: z.boolean(),
+  /** An answered inbound call before the quote counts, whatever its length. */
+  talkBeforeQuoteCountsAnsweredInboundCalls: z.boolean(),
+  /** A personal email from the rep before the quote counts, except on a 3-D builder quote (that needs a call). */
+  talkBeforeQuoteCountsRepEmails: z.boolean(),
+  /** A customer with several quotes counts once (quotes sharing a lead, contact or account). */
+  talkBeforeQuoteOncePerCustomer: z.boolean(),
 
   // --- Calls ---
   /** "Connected calls over N seconds" benchmark threshold. */
@@ -160,6 +168,10 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   engagementWindowDays: 14,
   talkAfterQuoteMinSeconds: 60,
   talkBeforeQuoteMinSeconds: 60,
+  talkBeforeQuoteCountsOutboundCalls: true,
+  talkBeforeQuoteCountsAnsweredInboundCalls: true,
+  talkBeforeQuoteCountsRepEmails: true,
+  talkBeforeQuoteOncePerCustomer: true,
   meaningfulCallSeconds: 60,
   ignoreAfterHoursMissedCalls: true,
   amberBandPercent: 10,
@@ -258,10 +270,17 @@ export const RULE_GROUPS: {
   },
   {
     key: "talk_before_quote",
-    label: "Talk-before-quote call length",
-    fields: ["talkBeforeQuoteMinSeconds", "meaningfulCallSeconds"],
-    origin: "specification",
-    note: "Calls longer than 60 seconds (specification).",
+    label: "Talk before quote",
+    fields: [
+      "talkBeforeQuoteCountsOutboundCalls",
+      "talkBeforeQuoteCountsAnsweredInboundCalls",
+      "talkBeforeQuoteCountsRepEmails",
+      "talkBeforeQuoteOncePerCustomer",
+      "talkBeforeQuoteMinSeconds",
+      "meaningfulCallSeconds",
+    ],
+    origin: "management",
+    note: "The specification asked for calls longer than 60 seconds. Management decision (16 December 2026): any logged outbound call before the quote counts, whatever its length (it may have reached voicemail), as does an answered inbound call; a personal email from the rep counts too, except on a 3-D builder quote, which needs a call. A customer with several quotes (the same lead, contact or account) counts once. A connected call longer than the length below always counts, and is the phone conversation after which follow-up must be by phone.",
   },
   {
     key: "status",
