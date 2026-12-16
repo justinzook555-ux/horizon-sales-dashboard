@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { DEFAULT_SALESFORCE_MAPPING, enabledSections, parseStoredMapping, type SalesforceMapping } from "@/lib/integrations/salesforce/mapping";
 import { leadFields, leadRow, opportunityFields, opportunityRow, taskFields, taskRow } from "@/lib/integrations/salesforce/normalize";
-import { isFieldError, phonePasses, withoutPhones } from "@/lib/integrations/salesforce/sync";
+import { fieldErrorReason, isFieldError, manualCallPass, phonePasses, withoutPhones } from "@/lib/integrations/salesforce/sync";
 import { computeDataChecks } from "@/lib/metrics/data-checks";
 import { computeEngagement } from "@/lib/metrics/engagement";
 import { computeFollowUp } from "@/lib/metrics/follow-up";
@@ -91,6 +91,28 @@ describe("reading phone numbers from Salesforce", () => {
     expect(soql).toContain("CallType != null");
     expect(soql).toContain("rcsfl__to_number__c");
     expect(after[1].soql(new Date("2025-01-01T00:00:00Z"))).toContain("IsConverted = true");
+  });
+
+  it("names the refused field in the note, not the repeated query", () => {
+    const err = new Error("Salesforce query failed (HTTP 400): INVALID_FIELD:\nc_quote_type__c, Account.Phone, Contact.Phone, Contact.MobilePhone\n ^\nERROR at Row:1:Column:180\nNo such column 'MobilePhone' on entity 'Contact'. If you are attempting to use a custom field, be sure to append the '__c'");
+    expect(fieldErrorReason(err)).toBe("No such column 'MobilePhone' on entity 'Contact'. If you are attempting to use a custom field, be sure to append the '__c'");
+    expect(fieldErrorReason(new Error("Salesforce query failed (HTTP 400): INVALID_FIELD:\nSELECT Id\nDidn't understand relationship 'Contact' in field path."))).toBe("Didn't understand relationship 'Contact' in field path.");
+    expect(fieldErrorReason(new Error("first\nlast line"))).toBe("last line");
+    expect(fieldErrorReason(new Error("x".repeat(500))).length).toBe(240);
+  });
+
+  it("reads calls logged by hand once, from 90 days before call data begins", () => {
+    const m = verifiedMapping();
+    const pass = manualCallPass(m, enabledSections(m), "2026-09-16", TZ);
+    expect(pass?.state).toBe("manual_calls");
+    const soql = pass!.soql(new Date("2025-01-01T00:00:00Z"));
+    expect(soql).toContain("TaskSubtype = 'Call' AND CallType = null");
+    expect(soql).toContain("CreatedDate >= 2026-06-18T04:00:00Z");
+    // Without readable call phone fields, it reads the calls without them.
+    expect(manualCallPass(withoutPhones(m), enabledSections(m), "2026-09-16", TZ)!.soql(new Date(0))).not.toMatch(/rcsfl__(to|from)_number__c/);
+    const off = verifiedMapping();
+    off.calls.verified = false;
+    expect(manualCallPass(off, enabledSections(off), "2026-09-16", TZ)).toBeNull();
   });
 
   it("can read everything again without phone fields if Salesforce refuses one", () => {

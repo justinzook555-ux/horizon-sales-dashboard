@@ -161,6 +161,27 @@ describe("talk before quote", () => {
     expect(r.rows[0]).toMatchObject({ conversationType: "email", conversationAt: et("2026-10-02") });
   });
 
+  it("a call logged by hand on the customer's account before the quote counts", () => {
+    const l = lead({ ownerId: REP_A, createdAt: et("2026-10-01"), isConverted: true });
+    const o = opp({ ownerId: REP_A, leadId: l.id, createdAt: et("2026-10-01"), accountId: "001X2" });
+    const logged = call({ ownerId: REP_A, occurredAt: et("2026-10-06", "09:30"), direction: "outbound", result: "unknown", durationSeconds: null, accountId: "001X2" });
+    const r = computeTalkBeforeQuote(ctx({ leads: [l], opportunities: [o], quotes: [quote(o.id, Q)], activities: [logged] }, asOf), ONLY_A, R);
+    expect(r.rows[0]).toMatchObject({ talked: true, conversationType: "outbound_call", miss: null });
+  });
+
+  it("says what was found when there was no conversation first", () => {
+    // Nothing at all.
+    expect(run(() => []).rows[0].miss).toEqual({ kind: "nothing" });
+    // Only something after the quote.
+    const late = run(({ opp: id }) => [call({ ownerId: REP_A, occurredAt: et("2026-10-07"), direction: "outbound", opportunityId: id })]);
+    expect(late.rows[0].miss).toEqual({ kind: "after", at: et("2026-10-07"), what: "Outbound call" });
+    // Something before it that doesn't count, and why.
+    const missed = run(({ opp: id }) => [call({ ownerId: REP_A, occurredAt: et("2026-10-02"), direction: "inbound", result: "missed", opportunityId: id })]);
+    expect(missed.rows[0].miss).toEqual({ kind: "not_counted", at: et("2026-10-02"), what: "Inbound call, missed" });
+    const on3d = run(({ lead: id }) => [email({ ownerId: REP_A, occurredAt: et("2026-10-03"), kind: "email_outbound", leadId: id })], et("2026-10-01"), {}, true);
+    expect(on3d.rows[0].miss).toMatchObject({ kind: "not_counted", what: "Email (a 3-D builder quote needs a call)" });
+  });
+
   it("a manually logged, verified conversation counts", () => {
     expect(run(({ opp: id }) => [activity({ ownerId: REP_A, occurredAt: et("2026-10-03"), kind: "conversation", opportunityId: id })]).withConversation).toBe(1);
   });

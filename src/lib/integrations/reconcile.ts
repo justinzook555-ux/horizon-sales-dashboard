@@ -113,7 +113,7 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
     },
   ];
   const kinds: string[] = [];
-  if (enabled.has("calls")) kinds.push(`${m.calls.directionField} != null`);
+  if (enabled.has("calls")) kinds.push(`${m.calls.directionField} != null`, `TaskSubtype = 'Call'`);
   if (enabled.has("emails")) kinds.push(`TaskSubtype = 'Email'`);
   if (enabled.has("tasks") && m.tasks.conversationTypeValues.length) kinds.push(`Type IN (${m.tasks.conversationTypeValues.map(soqlString).join(", ")})`);
   targets.push({

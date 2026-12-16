@@ -1,6 +1,8 @@
 import type { DateRange } from "@/lib/time/ranges";
 import { ratio, type Coverage, type Ratio, type Scope } from "./common";
-import { byAllowedUser, talkBeforeQuoteType, type TalkType } from "./classify";
+import type { BusinessRules } from "@/lib/config/business-rules";
+import type { Activity } from "@/lib/domain/types";
+import { byAllowedUser, isFromSequence, talkBeforeQuoteType, type TalkType } from "./classify";
 import type { MetricContext, QuotedOpportunity } from "./context";
 import { clipToCallCoverage } from "./coverage";
 import { quotedOppsInScope } from "./win-rate";
@@ -39,6 +41,52 @@ export interface TalkRow {
   talked: boolean;
   conversationAt: Date | null;
   conversationType: TalkType | null;
+  /** When nothing counted: what was found instead, so a "No" can be checked. */
+  miss: TalkMiss | null;
+}
+
+/**
+ * Why a customer has no talk before the quote: nothing linked to them at all,
+ * the first call or email came after the quote, or the nearest one before it
+ * didn't count (and why).
+ */
+export type TalkMiss = { kind: "nothing" } | { kind: "after"; at: Date; what: string } | { kind: "not_counted"; at: Date; what: string };
+
+const TALK_KINDS = new Set<Activity["kind"]>(["call", "email_outbound", "email_inbound", "conversation"]);
+
+function activityLabel(a: Activity): string {
+  if (a.kind === "call") return a.direction === "inbound" ? "Inbound call" : "Outbound call";
+  if (a.kind === "email_inbound") return "Customer email";
+  if (a.kind === "email_outbound") return a.isAutomated ? "Automated email" : "Email from the rep";
+  return "Logged conversation";
+}
+
+function notCounted(a: Activity, rules: BusinessRules, is3d: boolean, ownerId: string): string {
+  if (!byAllowedUser(a, ownerId, rules)) return `${activityLabel(a)} by someone other than the rep`;
+  if (a.isAdministrative) return `${activityLabel(a)}, marked administrative`;
+  if (a.isAutomated) return isFromSequence(a) ? "Sequence email (automated emails don't count)" : `${activityLabel(a)} (automated, doesn't count)`;
+  if (a.kind === "call" && a.direction === "inbound") {
+    if (a.result === "missed") return "Inbound call, missed";
+    if (a.result === "voicemail") return "Inbound call, went to voicemail";
+    if (a.result === "connected") return "Inbound call (answered calls don't count under the current rules)";
+    return "Inbound call with no answered/missed result recorded";
+  }
+  if (a.kind === "call") return "Outbound call (outbound calls don't count under the current rules)";
+  if (a.kind === "email_inbound") return "Customer email (only the rep's emails count)";
+  if (a.kind === "email_outbound") return is3d ? "Email (a 3-D builder quote needs a call)" : "Email (rep emails don't count under the current rules)";
+  return activityLabel(a);
+}
+
+/** What was found for a customer with no talk before the quote (see TalkMiss). `acts` oldest first. */
+export function talkMiss(acts: Activity[], t0: number, rules: BusinessRules, is3d: boolean, ownerId: string): TalkMiss {
+  const relevant = acts.filter((a) => TALK_KINDS.has(a.kind));
+  const before = relevant.filter((a) => a.occurredAt.getTime() < t0);
+  // The latest call before the quote, else the latest email.
+  const pick = [...before].reverse().find((a) => a.kind === "call") ?? before[before.length - 1];
+  if (pick) return { kind: "not_counted", at: pick.occurredAt, what: notCounted(pick, rules, is3d, ownerId) };
+  const after = relevant.find((a) => a.occurredAt.getTime() >= t0);
+  if (after) return { kind: "after", at: after.occurredAt, what: activityLabel(after) };
+  return { kind: "nothing" };
 }
 
 export interface TalkResult {
@@ -99,7 +147,8 @@ export function computeTalkBeforeQuote(ctx: MetricContext, scope: Scope, range: 
     const is3d = group.some((q) => q.is3d);
     const keys = [...new Set(group.flatMap((q) => q.relationKeys))];
     let convo: { at: Date; type: TalkType } | null = null;
-    for (const a of ctx.activitiesFor(keys)) {
+    const acts = ctx.activitiesFor(keys);
+    for (const a of acts) {
       if (a.occurredAt.getTime() >= t0 || !byAllowedUser(a, first.ownerId, rules)) continue;
       const type = talkBeforeQuoteType(a, rules, is3d);
       if (type && (!convo || a.occurredAt.getTime() < convo.at.getTime())) convo = { at: a.occurredAt, type };
@@ -116,6 +165,7 @@ export function computeTalkBeforeQuote(ctx: MetricContext, scope: Scope, range: 
       talked: convo !== null,
       conversationAt: convo?.at ?? null,
       conversationType: convo?.type ?? null,
+      miss: convo ? null : talkMiss(acts, t0, rules, is3d, first.ownerId),
     };
   });
 

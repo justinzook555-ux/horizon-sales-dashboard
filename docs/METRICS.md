@@ -36,6 +36,11 @@ management confirms them. The code for each metric is in
   system-generated emails, and administrative tasks, don't count, with one
   exception: automated emails such as sequences count as follow-up (see
   Follow-up compliance). Administrative tasks never count.
+- **Calls logged by hand.** A call a rep logs in Salesforce with "Log a
+  Call" (not through RingCentral) counts as an outbound call with unknown
+  result and no length. It is dated by the day the rep chose, no later than
+  when it was logged. Read from 16 December 2026, back to 90 days before
+  call data begins.
 - **Calls with nothing attached.** RingCentral logs some calls with no
   lead, contact, account or opportunity. Such a call is linked by its phone
   number (the number dialed, or the caller's number) to the lead or
@@ -182,7 +187,7 @@ renamed it and set the call length (the scorecard key is still
   quote**. Management decision (16 December 2026), each part a setting under
   Settings → Rules → Talk before quote:
   - any logged **outbound call**, whatever its length (it may have reached
-    voicemail);
+    voicemail), including a call logged by hand with "Log a Call";
   - an **answered inbound call**, whatever its length;
   - a **personal email from the rep**, except on a **3-D builder** quote,
     which needs a call;
@@ -199,6 +204,10 @@ renamed it and set the call length (the scorecard key is still
 - Opportunities whose history starts before call data exists are
   **excluded** (we can't know whether a call happened), not counted as
   "no conversation". The number excluded is shown.
+- Each customer without a conversation shows **what was found**: a call or
+  email before the quote that doesn't count and why (for example a missed
+  inbound call, or an email on a 3-D builder quote), the first call or
+  email after the quote, or nothing linked to the customer at all.
 
 ## 6. Dollars sold and average deal size
 
@@ -219,7 +228,8 @@ renamed it and set the call length (the scorecard key is still
 ## 7. Calls and talk time
 
 - Calls are RingCentral call logs in Salesforce, de-duplicated, for dates
-  from *September 16, 2026*.
+  from *September 16, 2026*, plus calls logged by hand (counted as
+  outbound; they have no length, so they add nothing to talk time).
 - **Per week** figures are per rep per five-day work week:
   total ÷ (reps × business days with call data ÷ 5).
 - Shown: outbound calls, connected calls longer than *60 seconds*, inbound

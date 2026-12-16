@@ -219,7 +219,8 @@ function soqlFor(obj: SalesforceObject, m: SalesforceMapping, since: Date, enabl
     case "tasks": {
       // Only fetch tasks the dashboard can use.
       const kinds: string[] = [];
-      if (enabled.has("calls")) kinds.push(`${m.calls.directionField} != null`);
+      // Calls from the phone system, and calls logged by hand (Log a Call).
+      if (enabled.has("calls")) kinds.push(`${m.calls.directionField} != null`, `TaskSubtype = 'Call'`);
       if (enabled.has("emails")) kinds.push(`TaskSubtype = 'Email'`);
       if (enabled.has("tasks") && m.tasks.conversationTypeValues.length) {
         kinds.push(`Type IN (${m.tasks.conversationTypeValues.map(soqlString).join(", ")})`);
@@ -295,13 +296,25 @@ async function syncObject(obj: SalesforceObject, ctx: SyncContext) {
     // read the object again without phone numbers, and say so.
     if (!PHONE_OBJECTS.includes(obj) || !isFieldError(e) || ctx.phonesOff.has(obj)) throw e;
     ctx.phonesOff.add(obj);
-    ctx.notes.push(`Phone numbers couldn't be read for ${obj === "tasks" ? "calls" : obj} (${e instanceof Error ? e.message.slice(0, 160) : String(e)}), so those can't be matched by number. Check the phone fields under Connections & data and the Salesforce user's field access.`);
+    ctx.notes.push(`Phone numbers couldn't be read for ${obj === "tasks" ? "calls" : obj} (${fieldErrorReason(e)}), so those can't be matched by number. Check the phone fields under Connections & data and the Salesforce user's field access.`);
     const retry = soqlFor(obj, withoutPhones(ctx.m), mark, ctx.enabled);
     if (retry) await readInto(obj, obj, retry, includeDeleted, ctx);
   }
 }
 
 const PHONE_OBJECTS: SalesforceObject[] = ["leads", "opportunities", "tasks"];
+
+/**
+ * The part of a Salesforce field error that names the field, e.g. "No such
+ * column 'Phone' on entity 'Contact'". Salesforce first repeats the query,
+ * which says nothing.
+ */
+export function fieldErrorReason(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  const named = /(No such column[^\n]*|Didn't understand relationship[^\n]*|[^\n]*is not supported[^\n]*)/i.exec(msg);
+  const line = named?.[1] ?? msg.split("\n").map((x) => x.trim()).filter(Boolean).pop() ?? msg;
+  return line.replace(/\s+/g, " ").trim().slice(0, 240);
+}
 
 /** Salesforce's answer when a query names a field that doesn't exist or can't be read. */
 export function isFieldError(e: unknown): boolean {
@@ -555,9 +568,26 @@ export function phonePasses(m: SalesforceMapping, enabled: Set<string>, phones: 
   return passes;
 }
 
+/**
+ * Calls logged by hand (Log a Call) weren't read before 16 Dec 2026: a
+ * one-off pass reads them from shortly before call data begins.
+ */
+export function manualCallPass(m: SalesforceMapping, enabled: Set<string>, callDataFrom: string, tz: string) {
+  if (!enabled.has("calls")) return null;
+  const callsFrom = soqlDateTime(startOfDayInTz(addDaysToKey(callDataFrom, -90), tz));
+  return {
+    obj: "tasks" as SalesforceObject,
+    state: "manual_calls",
+    soql: (since: Date) =>
+      `SELECT ${taskFields(m).join(", ")} FROM Task WHERE SystemModstamp >= ${soqlDateTime(since)} AND TaskSubtype = 'Call' AND ${m.calls.directionField} = null AND CreatedDate >= ${callsFrom} ORDER BY SystemModstamp ASC, Id ASC`,
+  };
+}
+
 async function backfillPhones(ctx: SyncContext, callDataFrom: string) {
-  for (const p of phonePasses(ctx.m, ctx.enabled, ctx.phones, callDataFrom, ctx.tz)) {
-    if (ctx.phonesOff.has(p.obj)) continue; // its phone fields can't be read: nothing to fill in
+  // If the call phone fields can't be read, the catch-up reads calls without them.
+  const manual = manualCallPass(ctx.phonesOff.has("tasks") ? withoutPhones(ctx.m) : ctx.m, ctx.enabled, callDataFrom, ctx.tz);
+  const phones = phonePasses(ctx.m, ctx.enabled, ctx.phones, callDataFrom, ctx.tz).filter((p) => !ctx.phonesOff.has(p.obj)); // phone fields refused: nothing to fill in
+  for (const p of manual ? [manual, ...phones] : phones) {
     const mark = await getWatermark("salesforce", p.state);
     if (mark && mark.getTime() >= PASS_DONE.getTime()) continue;
     await readInto(p.obj, p.state, p.soql(mark ?? initialWatermark()), false, ctx);

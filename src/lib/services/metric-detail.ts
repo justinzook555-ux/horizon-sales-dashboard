@@ -510,7 +510,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "quotes", label: "Quotes", numeric: true },
           { key: "amount", label: "Amount", numeric: true },
           { key: "talked", label: "Conversation first" },
-          { key: "how", label: "How" },
+          { key: "how", label: "What was found" },
           { key: "when", label: "When" },
         ],
         rows: rr.slice(0, MAX_RECORDS).map((x) => ({
@@ -522,8 +522,16 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
             quotes: c(num(x.opportunityIds.length)),
             amount: c(money(x.amount)),
             talked: x.talked ? c("Yes", { tone: "good" }) : c("No", { tone: "bad" }),
-            how: c(x.conversationType ? talkLabel[x.conversationType] : "—"),
-            when: c(x.conversationAt ? dateTime(x.conversationAt, tz) : "—"),
+            how: c(
+              x.conversationType
+                ? talkLabel[x.conversationType]
+                : x.miss?.kind === "after"
+                  ? `Nothing before the quote; first: ${x.miss.what.toLowerCase()} after it`
+                  : x.miss?.kind === "not_counted"
+                    ? x.miss.what
+                    : "No calls or emails linked to this customer in Salesforce",
+            ),
+            when: c(x.conversationAt ? dateTime(x.conversationAt, tz) : x.miss && x.miss.kind !== "nothing" ? dateTime(x.miss.at, tz) : "—"),
           },
         })),
       };

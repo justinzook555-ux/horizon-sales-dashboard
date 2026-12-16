@@ -1,6 +1,6 @@
 import { PRODUCT_LINES } from "@/lib/config/roster";
 import { normalizePhone, phonesFrom } from "@/lib/phone";
-import { dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
+import { addDaysToKey, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { readField, type SalesforceRecord } from "./soql";
 import type { SalesforceMapping } from "./mapping";
 
@@ -144,7 +144,7 @@ export function quoteFileFields(): string[] {
 export function taskFields(m: SalesforceMapping): string[] {
   const c = m.calls;
   return uniq([
-    "Id", "OwnerId", "CreatedById", "CreatedDate", "Subject", "Type", "TaskSubtype",
+    "Id", "OwnerId", "CreatedById", "CreatedDate", "ActivityDate", "Subject", "Type", "TaskSubtype",
     "WhoId", "WhatId", "AccountId", "IsDeleted", "SystemModstamp",
     c.directionField, c.durationSecondsField, c.resultField, c.callKeyField, c.occurredAtField, c.toNumberField, c.fromNumberField,
   ]);
@@ -439,6 +439,24 @@ export function callResult(r: SalesforceRecord, m: SalesforceMapping, durationSe
 }
 
 /**
+ * When a call logged by hand happened, at the latest: the rep picks its day
+ * (ActivityDate, no time) and it happened before it was logged
+ * (CreatedDate). So the earlier of when it was logged and the end of its
+ * day, which keeps a call logged a day later on its own day.
+ */
+export function loggedCallTime(loggedAt: Date, activityDate: unknown, tz: string): Date {
+  const day = str(activityDate);
+  if (!day || !DATE_ONLY.test(day)) return loggedAt;
+  const endOfDay = startOfDayInTz(addDaysToKey(day, 1), tz).getTime() - 1000;
+  return new Date(Math.min(loggedAt.getTime(), endOfDay));
+}
+
+/** A call logged by hand (Salesforce "Log a Call"): a Call task with no call direction from the phone system. */
+export function isManualCall(r: SalesforceRecord, m: SalesforceMapping): boolean {
+  return str(r.TaskSubtype)?.toLowerCase() === "call" && !str(readField(r, m.calls.directionField));
+}
+
+/**
  * A Salesforce Task → an activity row, or null when the task is not
  * something the dashboard measures (or its mapping is not verified yet).
  */
@@ -524,6 +542,22 @@ export function taskRow(r: SalesforceRecord, ctx: TaskContext): Row | null {
       source: "salesforce_task",
       kind: "conversation",
       occurred_at: occurred.toISOString(),
+      is_automated: byAutomation,
+    };
+  }
+
+  // 4. A call logged by hand in Salesforce (Log a Call), outside the phone
+  //    system: no direction, length or result is recorded. A call the rep
+  //    made, of unknown result (16 Dec 2026), dated by loggedCallTime.
+  if (isManualCall(r, m)) {
+    if (!ctx.enabled.has("calls")) return null;
+    return {
+      ...base,
+      source: "salesforce_task",
+      kind: "call",
+      occurred_at: loggedCallTime(occurred, r.ActivityDate, ctx.tz).toISOString(),
+      direction: "outbound",
+      result: "unknown",
       is_automated: byAutomation,
     };
   }

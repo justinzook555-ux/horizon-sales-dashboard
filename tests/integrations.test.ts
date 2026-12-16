@@ -5,7 +5,7 @@ import { HttpError, fetchWithRetry } from "@/lib/integrations/http";
 import { DEFAULT_QUICKBOOKS_MAPPING, quickBooksMappingProblems, type QuickBooksMapping } from "@/lib/integrations/quickbooks/mapping";
 import { amount, dealKey, productLine, repKey, transactionQueryPath, transactionRow, type QbTransaction } from "@/lib/integrations/quickbooks/normalize";
 import { DEFAULT_SALESFORCE_MAPPING, blockingReason, enabledSections, parseStoredMapping, salesforceMappingSchema, sectionProblems, type SalesforceMapping } from "@/lib/integrations/salesforce/mapping";
-import { leadFields, leadRow, normalizeProductLine, opportunityFields, opportunityRow, parseFlagField, parseSfDate, taskRow, type TaskContext } from "@/lib/integrations/salesforce/normalize";
+import { isManualCall, leadFields, leadRow, normalizeProductLine, opportunityFields, opportunityRow, parseFlagField, parseSfDate, taskRow, type TaskContext } from "@/lib/integrations/salesforce/normalize";
 import { amountRevisionUsage, perOpportunityUsage } from "@/lib/integrations/salesforce/inspect-report";
 
 const TZ = "America/New_York";
@@ -150,6 +150,37 @@ describe("Salesforce records → dashboard rows", () => {
       opportunity_id: "006000000000001",
       is_automated: false,
     });
+  });
+
+  it("turns a call logged by hand (Log a Call) into an outbound call of unknown result, dated when it was logged", () => {
+    // What Salesforce stores for "Log a Call": a Call task with none of the phone system's fields.
+    const logged = { Id: "00T000000000009", OwnerId: "005000000000001", CreatedById: "005000000000001", CreatedDate: "2026-12-10T15:05:00.000+0000", Subject: "Call", TaskSubtype: "Call", WhoId: "003000000000001", WhatId: "001000000000001", AccountId: "001000000000001", IsDeleted: false, SystemModstamp: "2026-12-10T15:05:01.000+0000" };
+    const m = verifiedMapping();
+    expect(isManualCall(logged, m)).toBe(true);
+    expect(taskRow(logged, ctx(m))).toMatchObject({
+      kind: "call",
+      source: "salesforce_task",
+      direction: "outbound",
+      result: "unknown",
+      duration_seconds: null,
+      occurred_at: "2026-12-10T15:05:00.000Z",
+      contact_id: "003000000000001",
+      account_id: "001000000000001",
+      is_automated: false,
+    });
+    // Logged the same day: when it was logged. Logged a day late: the end of the day the rep picked.
+    expect(taskRow({ ...logged, ActivityDate: "2026-12-10" }, ctx(m))?.occurred_at).toBe("2026-12-10T15:05:00.000Z");
+    expect(taskRow({ ...logged, ActivityDate: "2026-12-09" }, ctx(m))?.occurred_at).toBe("2026-12-10T04:59:59.000Z");
+    // A phone-system call keeps its own direction, result and length.
+    expect(isManualCall(call({ TaskSubtype: "Call" }), m)).toBe(false);
+    expect(taskRow(call({ TaskSubtype: "Call" }), ctx(m))).toMatchObject({ result: "connected", duration_seconds: 95 });
+    // A logged conversation type still counts as a conversation, not a call.
+    expect(taskRow({ ...logged, Type: "In-person visit" }, ctx(m))?.kind).toBe("conversation");
+    // Other tasks are still ignored, and nothing is imported while calls are switched off.
+    expect(taskRow({ ...logged, TaskSubtype: "Task" }, ctx(m))).toBeNull();
+    const off = verifiedMapping();
+    off.calls.verified = false;
+    expect(taskRow(logged, ctx(off))).toBeNull();
   });
 
   it("maps voicemail and missed outcomes, and leaves unrecognised ones unknown", () => {
