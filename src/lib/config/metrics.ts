@@ -58,7 +58,7 @@ export const MEASURES: Record<MeasureKey, MeasureDef> = {
     unit: "percent",
     direction: "higher_is_better",
     targetable: true,
-    description: "Leads whose first outbound call or personal email happened by close of the business day the lead arrived.",
+    description: "Leads that got an outbound call or personal email, or were put on a sequence, by close of the business day the lead arrived.",
   },
   median_response_hours: {
     key: "median_response_hours",

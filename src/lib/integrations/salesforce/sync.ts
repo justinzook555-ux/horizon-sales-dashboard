@@ -15,13 +15,18 @@ import {
   quoteFileFields,
   quoteFileRow,
   quoteRow,
+  sequenceCounted,
+  sequenceFields,
+  sequenceRows,
   taskFields,
   taskRow,
   userFields,
   userRow,
   type EmailInfo,
   type RowOptions,
+  type SequenceOwnerPaths,
 } from "./normalize";
+import type { ObjectDescribe } from "./client";
 
 /**
  * Incremental Salesforce → Supabase sync (read-only on the Salesforce side).
@@ -47,10 +52,17 @@ import {
  * normal sync until it reaches the present and then never again. Lead and
  * opportunity numbers need the database update that adds their "phones"
  * column; until it has been run they are skipped and nothing else changes.
+ *
+ * "sequences" are the messages Horizon's sequences send (the lead's Sequence
+ * History), read only once their mapping section is verified. Sent and
+ * scheduled ones become automated outbound emails, plus one row per lead
+ * marking when it was put on the sequence. They start a month before call
+ * data begins, since nothing earlier is measured. Like the quote PDFs, a
+ * failure here is reported without stopping the rest of the sync.
  */
 
-export type SalesforceObject = "users" | "leads" | "opportunities" | "quotes" | "tasks" | "quote_files";
-export const SALESFORCE_OBJECTS: SalesforceObject[] = ["users", "leads", "opportunities", "quotes", "tasks", "quote_files"];
+export type SalesforceObject = "users" | "leads" | "opportunities" | "quotes" | "tasks" | "quote_files" | "sequences";
+export const SALESFORCE_OBJECTS: SalesforceObject[] = ["users", "leads", "opportunities", "quotes", "tasks", "quote_files", "sequences"];
 
 export interface SyncResult {
   status: "success" | "partial" | "failed" | "blocked" | "skipped";
@@ -95,7 +107,19 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
   const enabled = enabledSections(mapping);
   const notes: string[] = [];
   const phones = await phoneColumns();
-  const ctx: SyncContext = { client, run, deadline, m: mapping, tz: rules.timezone, enabled, notes, phones, emailsWithoutMessage: 0, phonesOff: new Set() };
+  const ctx: SyncContext = {
+    client,
+    run,
+    deadline,
+    m: mapping,
+    tz: rules.timezone,
+    enabled,
+    notes,
+    phones,
+    emailsWithoutMessage: 0,
+    phonesOff: new Set(),
+    sequenceOwners: { own: null, lead: null, contact: null },
+  };
 
   try {
     // The user list needs no field mapping, and lets admins pick reps.
@@ -118,6 +142,16 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
       run.details = { ...run.details, quote_files: { error: why } };
       notes.push(`Quote PDFs could not be read, so revised quotes are not up to date (${why}).`);
     }
+    let sequencesFailed = false;
+    try {
+      await syncSequences(ctx, rules.callDataAvailableFrom);
+    } catch (e) {
+      if (e instanceof OutOfTime || e instanceof ApiLimitError) throw e;
+      sequencesFailed = true;
+      const why = e instanceof Error ? e.message : String(e);
+      run.details = { ...run.details, sequences: { error: why } };
+      notes.push(`Sequence History could not be read, so sequences aren't counted yet (${why}).`);
+    }
     let phonesFailed = false;
     try {
       await backfillPhones(ctx, rules.callDataAvailableFrom);
@@ -138,7 +172,7 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
       notes.push("Phone matching is waiting for its one-time database update (supabase/migrations/20261216000001_phone_matching.sql).");
     }
     run.details = { ...run.details, apiUsage: client.apiUsage, apiCalls: client.calls };
-    const status = filesFailed || phonesFailed ? "partial" : "success";
+    const status = filesFailed || phonesFailed || sequencesFailed ? "partial" : "success";
     const msg = [filesFailed ? "Up to date except quote PDFs." : "Up to date.", ...notes].join(" ");
     await finishRun(run, status, msg);
     return { status, message: msg, read: run.read, written: run.written };
@@ -174,6 +208,8 @@ function soqlFor(obj: SalesforceObject, m: SalesforceMapping, since: Date, enabl
     case "quote_files":
       if (!enabled.has("quotes") || !m.quotes.pdfFilesAreQuotes) return null;
       return quoteFilesSoql(`${from} ${order}`);
+    case "sequences":
+      return null; // needs the object's description first: see syncSequences
     case "tasks": {
       // Only fetch tasks the dashboard can use.
       const kinds: string[] = [];
@@ -210,6 +246,8 @@ interface SyncContext {
   emailsWithoutMessage: number;
   /** Objects whose phone fields Salesforce refused this run (read without them). */
   phonesOff: Set<SalesforceObject>;
+  /** Where a sequence message's lead owner is read (found by syncSequences). */
+  sequenceOwners: SequenceOwnerPaths;
 }
 
 /** Whether a column exists yet (a later database update may not have been run). */
@@ -235,6 +273,7 @@ const TABLE: Record<SalesforceObject, string> = {
   quotes: "sf_quotes",
   tasks: "activities",
   quote_files: "sf_quotes",
+  sequences: "activities",
 };
 
 async function syncObject(obj: SalesforceObject, ctx: SyncContext) {
@@ -298,6 +337,11 @@ async function readInto(obj: SalesforceObject, state: string, soql: string, incl
       // Deleted tasks that no longer convert still need removing if imported earlier.
       const deletedIds = page.filter((r) => r.IsDeleted === true).map((r) => r.Id);
       if (deletedIds.length) await markDeleted("activities", deletedIds);
+    } else if (obj === "sequences") {
+      rows = earliestById(page.flatMap((r) => sequenceRows(r, m, tz, ctx.sequenceOwners)));
+      // A message imported earlier and since cancelled (or deleted) no longer counts.
+      const dropped = page.filter((r) => r.IsDeleted === true || !sequenceCounted(r, m)).map((r) => r.Id);
+      if (dropped.length) await markDeleted("activities", dropped);
     } else {
       rows = page.map((r) => convert(obj, r, m, tz, rowOptions(obj, ctx))).filter(isRow);
     }
@@ -313,6 +357,83 @@ async function readInto(obj: SalesforceObject, state: string, soql: string, incl
     }
   }
   run.details = { ...run.details, [state]: { read, written } };
+}
+
+/**
+ * Fields a mapping names that the object doesn't have. A dotted name such as
+ * c_sequence__r.Name is checked by its link (c_sequence__r).
+ */
+export function missingFields(d: ObjectDescribe, names: (string | null)[]): string[] {
+  const fields = new Set(d.fields.map((f) => f.name.toLowerCase()));
+  const links = new Set(d.fields.map((f) => f.relationshipName?.toLowerCase()).filter(Boolean));
+  return names.filter((n): n is string => {
+    if (!n) return false;
+    const [head, ...rest] = n.toLowerCase().split(".");
+    return rest.length ? !links.has(head) : !fields.has(head);
+  });
+}
+
+/** Where a sequence message's owner is read: its own OwnerId, else its lead's (or contact's) through the link. */
+export function sequenceOwnerPaths(d: ObjectDescribe, m: SalesforceMapping): SequenceOwnerPaths {
+  const through = (field: string | null) => {
+    if (!field) return null;
+    const f = d.fields.find((x) => x.name.toLowerCase() === field.toLowerCase());
+    return f?.relationshipName ? `${f.relationshipName}.OwnerId` : null;
+  };
+  return {
+    own: d.fields.some((f) => f.name === "OwnerId") ? "OwnerId" : null,
+    lead: through(m.sequences.leadField),
+    contact: through(m.sequences.contactField),
+  };
+}
+
+/**
+ * The Sequences mapping checked against the object: a missing link, date or
+ * status field stops the import (it would read wrongly); a missing optional
+ * field (an extra link, the sequence or its name) is left out and reported.
+ */
+export function checkSequenceMapping(d: ObjectDescribe, m: SalesforceMapping): { mapping: SalesforceMapping; missing: string[]; dropped: string[] } {
+  const q = m.sequences;
+  const missing = missingFields(d, [q.leadField, q.dateField, q.statusField]);
+  const optional = ["contactField", "opportunityField", "accountField", "sequenceField", "nameField"] as const;
+  const dropped: string[] = [];
+  const next = { ...q };
+  for (const k of optional) {
+    if (q[k] && missingFields(d, [q[k]]).length) {
+      dropped.push(q[k] as string);
+      next[k] = null;
+    }
+  }
+  return { mapping: { ...m, sequences: next }, missing, dropped };
+}
+
+/** One row per id (the enrolment rows of one lead repeat), keeping the earliest. */
+function earliestById(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const r of rows) {
+    const id = String(r.id);
+    const had = byId.get(id);
+    if (!had || String(r.occurred_at) < String(had.occurred_at)) byId.set(id, r);
+  }
+  return [...byId.values()];
+}
+
+/** Sequence messages, from a month before call data begins (deleted ones too, to remove them). */
+async function syncSequences(ctx: SyncContext, callDataFrom: string) {
+  if (!ctx.enabled.has("sequences") || !ctx.m.sequences.object) return;
+  const q = ctx.m.sequences;
+  const d = await ctx.client.describe(q.object as string);
+  const checked = checkSequenceMapping(d, ctx.m);
+  if (checked.missing.length) throw new Error(`${q.object} has no field ${checked.missing.join(", ")}; check Connections & data → Sequences`);
+  if (checked.dropped.length) ctx.notes.push(`Sequences: ${q.object} has no field ${checked.dropped.join(", ")}, so it was left out.`);
+  ctx.m = checked.mapping;
+  ctx.sequenceOwners = sequenceOwnerPaths(d, ctx.m);
+  // Nothing before then is measured, so a reset (which goes back two years) starts there too.
+  const start = startOfDayInTz(addDaysToKey(callDataFrom, -30), ctx.tz);
+  const stored = await getWatermark("salesforce", "sequences");
+  const mark = stored && stored.getTime() > start.getTime() ? stored : start;
+  const soql = `SELECT ${sequenceFields(ctx.m, ctx.sequenceOwners).join(", ")} FROM ${q.object} WHERE SystemModstamp >= ${soqlDateTime(mark)} ORDER BY SystemModstamp ASC, Id ASC`;
+  await readInto("sequences", "sequences", soql, true, ctx);
 }
 
 /** Bookmark of a one-off pass that has finished. */

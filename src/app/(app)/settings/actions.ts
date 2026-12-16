@@ -497,6 +497,7 @@ const SECTION_OBJECTS: Record<MappingSection, SalesforceObject[]> = {
   calls: ["tasks"],
   emails: ["tasks"],
   tasks: ["tasks"],
+  sequences: ["sequences"],
   productLines: ["leads", "opportunities"],
 };
 
@@ -564,6 +565,20 @@ function readSalesforceSection(form: FormData, key: MappingSection, current: Sal
         conversationTypeValues: list(form, "conversationTypeValues"),
         administrativeTypeValues: list(form, "administrativeTypeValues"),
         automatedUserIds: list(form, "automatedUserIds"),
+      };
+    case "sequences":
+      return {
+        verified,
+        object: optional(form, "object"),
+        leadField: optional(form, "leadField"),
+        contactField: optional(form, "contactField"),
+        opportunityField: optional(form, "opportunityField"),
+        accountField: optional(form, "accountField"),
+        sequenceField: optional(form, "sequenceField"),
+        dateField: optional(form, "dateField"),
+        statusField: optional(form, "statusField"),
+        countedValues: list(form, "countedValues"),
+        nameField: optional(form, "nameField"),
       };
     case "productLines": {
       const aliases: Record<string, string> = {};

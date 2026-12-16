@@ -3,7 +3,7 @@ import type { ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity } from "@/lib/domain/types";
 import { businessDayDeadline, dateKeyInTz } from "@/lib/time/calendar";
 import { DAY_MS, type Scope } from "./common";
-import { byAllowedUser, engagementType, isFirstContactActivity } from "./classify";
+import { byAllowedUser, contactTimeFor, engagementType, isFirstContactActivity } from "./classify";
 import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext } from "./context";
 import { evaluateMilestones, followUpEvents } from "./follow-up";
 
@@ -155,7 +155,11 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
     if (lead.status && ignoreStatuses.has(lead.status.toLowerCase())) continue;
     const acts = ctx.activitiesFor(ctx.leadRelationKeys(lead));
     const contacted = acts.some(
-      (a) => a.occurredAt.getTime() >= t && a.occurredAt.getTime() <= now && isFirstContactActivity(a) && byAllowedUser(a, lead.ownerId, rules),
+      (a) =>
+        a.occurredAt.getTime() <= now &&
+        isFirstContactActivity(a, rules) &&
+        byAllowedUser(a, lead.ownerId, rules) &&
+        contactTimeFor(a, lead.createdAt, ctx.cal.timezone) !== null,
     );
     if (contacted) continue;
     const deadline = businessDayDeadline(lead.createdAt, 0, ctx.cal);

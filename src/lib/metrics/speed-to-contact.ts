@@ -2,7 +2,7 @@ import type { Lead } from "@/lib/domain/types";
 import type { DateRange } from "@/lib/time/ranges";
 import { businessDayDeadline, businessHoursBetween } from "@/lib/time/calendar";
 import { inRange, mean, median, ratio, type Coverage, type Ratio, type Scope } from "./common";
-import { byAllowedUser, isFirstContactActivity } from "./classify";
+import { byAllowedUser, contactTimeFor, isFirstContactActivity } from "./classify";
 import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext } from "./context";
 import { clipToCallCoverage } from "./coverage";
 
@@ -10,8 +10,9 @@ import { clipToCallCoverage } from "./coverage";
  * Metric 2: Speed to first contact.
  *
  * Business hours from lead creation to the first logged outbound call (any
- * outcome) or personal outbound email related to the lead (or the
- * opportunity/contact/account it converted into).
+ * outcome), personal outbound email or the lead being put on a sequence
+ * (Sequence History, messages sent or scheduled), related to the lead (or
+ * the opportunity/contact/account it converted into).
  *
  * Status of each lead:
  * - same_day: contacted by close of the business day the lead arrived
@@ -75,28 +76,28 @@ function contactOutcome(ctx: MetricContext, lead: Lead): ContactOutcome {
   const hit = memo.get(lead.id);
   if (hit) return hit;
 
-  const first = ctx
-    .activitiesFor(ctx.leadRelationKeys(lead))
-    .find(
-      (a) =>
-        a.occurredAt.getTime() >= lead.createdAt.getTime() &&
-        a.occurredAt.getTime() <= ctx.asOf.getTime() &&
-        isFirstContactActivity(a) &&
-        byAllowedUser(a, lead.ownerId, ctx.rules),
-    );
+  // Activities come in time order, and a contact time never comes before its activity's.
+  let firstAt: Date | null = null;
+  for (const a of ctx.activitiesFor(ctx.leadRelationKeys(lead))) {
+    if (a.occurredAt.getTime() > ctx.asOf.getTime()) break;
+    if (!isFirstContactActivity(a, ctx.rules) || !byAllowedUser(a, lead.ownerId, ctx.rules)) continue;
+    const at = contactTimeFor(a, lead.createdAt, ctx.cal.timezone);
+    if (at && (!firstAt || at.getTime() < firstAt.getTime())) firstAt = at;
+    if (firstAt && a.occurredAt.getTime() >= firstAt.getTime()) break;
+  }
 
   const sameDayDeadline = businessDayDeadline(lead.createdAt, 0, ctx.cal);
   const nextDayDeadline = businessDayDeadline(lead.createdAt, 1, ctx.cal);
   let status: ContactStatus;
   let hours: number | null = null;
-  if (first) {
-    hours = businessHoursBetween(lead.createdAt, first.occurredAt, ctx.cal);
-    const t = first.occurredAt.getTime();
+  if (firstAt) {
+    hours = businessHoursBetween(lead.createdAt, firstAt, ctx.cal);
+    const t = firstAt.getTime();
     status = t <= sameDayDeadline.getTime() ? "same_day" : t <= nextDayDeadline.getTime() ? "next_day" : "late";
   } else {
     status = ctx.asOf.getTime() > sameDayDeadline.getTime() ? "overdue" : "pending";
   }
-  const out: ContactOutcome = { first: first?.occurredAt ?? null, hours, status, sameDayDeadline };
+  const out: ContactOutcome = { first: firstAt, hours, status, sameDayDeadline };
   memo.set(lead.id, out);
   return out;
 }

@@ -134,6 +134,34 @@ export const salesforceMappingSchema = z.object({
     /** Salesforce users whose activity is automated (integration or marketing users). */
     automatedUserIds: valueList,
   }),
+  /**
+   * Horizon's sequences: one record per message a sequence sends, shown on
+   * the lead as "Sequence History" (e.g. "Horse Barn", scheduled 12/15/2026,
+   * status Sent). They are not Salesforce emails, so this is the only place
+   * they can be seen. Records with a counted status (sent or scheduled) put
+   * the lead "on a sequence" from when they were created, and each counts as
+   * a message on its scheduled date.
+   */
+  sequences: z.object({
+    verified: z.boolean(),
+    /** The object holding the scheduled sequence messages. */
+    object: optionalApiName,
+    /** Links to the records the message is about. At least one is needed. */
+    leadField: optionalApiName,
+    contactField: optionalApiName,
+    opportunityField: optionalApiName,
+    accountField: optionalApiName,
+    /** Link to the sequence itself (e.g. Horse Barn), to tell one enrolment from another. */
+    sequenceField: optionalApiName,
+    /** When the message is (or was) sent. A date-only field counts as the start of that day. */
+    dateField: optionalApiName,
+    /** Status of the message. Empty: every record counts. */
+    statusField: optionalApiName,
+    /** Status values that count (e.g. Sent, Scheduled). */
+    countedValues: valueList,
+    /** Optional: the sequence's name, shown as the message's subject (e.g. c_sequence__r.Name). */
+    nameField: optionalApiName,
+  }),
   productLines: z.object({
     verified: z.boolean(),
     /** Salesforce value → dashboard product line, for values that differ. */
@@ -194,6 +222,20 @@ export const DEFAULT_SALESFORCE_MAPPING: SalesforceMapping = {
     administrativeTypeValues: [],
     automatedUserIds: [],
   },
+  // Suggestions from Horizon's Object Manager (Scheduled Sequence, 16 Dec 2026); still to be verified.
+  sequences: {
+    verified: false,
+    object: "c_sequence_scheduled__c",
+    leadField: "c_lead__c",
+    contactField: null,
+    opportunityField: "Opportunity__c",
+    accountField: "Account__c",
+    sequenceField: "c_sequence__c",
+    dateField: "c_scheduled_date_time__c",
+    statusField: "c_status__c",
+    countedValues: ["Sent", "Scheduled"],
+    nameField: "c_sequence__r.Name",
+  },
   productLines: { verified: false, aliases: {} },
 };
 
@@ -240,6 +282,13 @@ export const MAPPING_SECTIONS: {
     explains: "Task types that mean a real conversation (e.g. an in-person visit), administrative tasks, and automation users.",
   },
   {
+    key: "sequences",
+    label: "Sequences (Sequence History)",
+    required: false,
+    explains:
+      "The messages a sequence sends, listed on the lead as Sequence History. They aren't Salesforce emails, so without this section sequences never count. A lead put on a sequence (messages sent or scheduled) counts as contacted; each message counts as follow-up on its date (automated-email rules apply).",
+  },
+  {
     key: "productLines",
     label: "Product line values",
     required: false,
@@ -255,6 +304,13 @@ export function sectionProblems(m: SalesforceMapping, key: MappingSection): stri
     const c = m.calls;
     if (!c.inboundValues.length || !c.outboundValues.length) out.push("List the values that mean inbound and outbound.");
     if (c.resultField && !c.connectedValues.length) out.push("A result field is set but no value is marked as 'connected'.");
+  }
+  if (key === "sequences") {
+    const q = m.sequences;
+    if (!q.object) out.push("Name the object that holds the sequence messages.");
+    if (!q.leadField && !q.contactField && !q.opportunityField) out.push("Name the field that links a message to its lead.");
+    if (!q.dateField) out.push("Name the field with the date the message is sent.");
+    if (q.statusField && !q.countedValues.length) out.push("A status field is set but no status value is listed as counting.");
   }
   return out;
 }

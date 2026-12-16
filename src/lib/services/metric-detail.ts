@@ -104,14 +104,17 @@ function definitionFor(key: KpiKey, w: World): string[] {
       ];
     case "speed_to_contact":
       return [
-        "Time from lead creation to the first outbound call (any result) or personal outbound email, in business hours.",
+        `Time from lead creation to the first outbound call (any result or length) or personal outbound email${r.firstContactCountsSequences ? ", or to the lead being put on a sequence (its Sequence History, messages sent or scheduled)" : ""}, in business hours.`,
         `Business hours: ${r.dayStart}–${r.dayEnd} (${r.timezone.replace("_", " ")}), ${weekdays(r.workDays)}, excluding company holidays. A lead that arrives after hours is due by the end of the next business day.`,
-        "Automated emails and administrative activity never count as contact.",
+        r.firstContactCountsSequences ? "Other automated emails and administrative activity never count as contact." : "Automated emails, sequence messages and administrative activity never count as contact.",
       ];
     case "follow_up":
       return [
         `Each quote has ${r.followUpMilestones.length} follow-up windows: ${r.followUpMilestones.map((m) => `${m.label.toLowerCase()} (${m.basis === "business_days" ? "business" : "calendar"} days ${m.startOffset}–${m.endOffset})`).join(", ")}.`,
         "One activity can only satisfy one milestone. Windows that came due after the quote was already won or lost are not counted.",
+        ...(r.followUpCountsAutomatedEmails
+          ? ["Sequence messages (a lead's Sequence History), sent or scheduled, count on their date like other automated emails, except where a phone call is needed (3-D quotes, and after a phone conversation). There any outbound call counts, voicemail included."]
+          : []),
         r.followUpAnyWindowPasses
           ? "A quote passes when any one applicable window has a follow-up. It is judged once all its windows have closed, so recent quotes aren't counted early."
           : "A quote passes only when every applicable window was met. Windows still open are left out until they close.",

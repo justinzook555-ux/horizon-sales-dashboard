@@ -25,7 +25,7 @@ Pick one rep and one recent full month.
 
 | Check | How |
 |---|---|
-| Leads | Dashboard → Speed to First Contact → Details lists every lead with its first contact time. Compare 10 against Salesforce (lead created date, first call or email). |
+| Leads | Dashboard → Speed to First Contact → Details lists every lead with its first contact time. Compare 10 against Salesforce (lead created date, first call, email, or when its Sequence History lines were created). |
 | Quotes | Quote Win Rate → Details lists each quoted opportunity once, with revisions grouped. Compare 10 against Salesforce: right opportunity, first-sent date, outcome, and "Quote versions sent" = the PDFs in the opportunity's Files up to the sale. |
 | Follow-up | Follow-Up Compliance → Details shows each window as completed / missed / in progress / not applicable. Check 5 quotes by hand against their activity history. |
 | Calls | Calls and Talk Time → compare one week's outbound and inbound counts with RingCentral's own call report for the same rep and week. Differences of a few calls usually mean duplicates removed or internal calls excluded. |
@@ -77,7 +77,9 @@ and editable in Settings → Business rules (marked *developer default* /
    days 12–16 (calendar days) are developer choices; "within two business
    days" ends at close of business on day 2.
 5. **What counts as follow-up.** Default: outbound calls (any outcome),
-   emails (automated ones such as sequences included) and logged in-person
+   emails (automated ones such as sequences included, and the sent or
+   scheduled messages in a lead's Sequence History; being put on a sequence
+   also counts as first contact since 16 December 2026) and logged in-person
    conversations count; connected inbound calls don't. Decided (December
    2026): 3-D builder quotes, and quotes whose customer has had a phone
    conversation, need a phone call; emails don't count for them. Check a few

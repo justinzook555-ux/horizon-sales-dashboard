@@ -13,7 +13,9 @@ export async function inspectSalesforce(sf = new SalesforceClient({ maxApiUsageS
   const problems: string[] = [];
   const listed = await sf.listObjects();
   const quoteLike = listed.filter((o) => o.queryable && /quote/i.test(o.name) && !CORE.includes(o.name)).map((o) => o.name);
-  const names = [...CORE.filter((n) => listed.some((o) => o.name === n)), ...quoteLike];
+  // Horizon's sequences (a lead's Sequence History) live in custom objects.
+  const sequenceLike = listed.filter((o) => o.queryable && o.custom && /sequence/i.test(`${o.name} ${o.label}`)).map((o) => o.name);
+  const names = [...CORE.filter((n) => listed.some((o) => o.name === n)), ...quoteLike, ...sequenceLike];
 
   const described: ObjectDescribe[] = [];
   for (const n of names) {
@@ -57,6 +59,13 @@ export async function inspectSalesforce(sf = new SalesforceClient({ maxApiUsageS
   for (const obj of described.filter((o) => o.name === "Lead" || o.name === "Opportunity")) {
     for (const f of obj.fields.filter((x) => x.custom && /product|line/i.test(`${x.name} ${x.label}`) && (x.type === "picklist" || x.type === "string"))) {
       await group(`${obj.name}.${f.name} (last 365 days)`, `SELECT ${f.name}, COUNT(Id) FROM ${obj.name} WHERE CreatedDate = LAST_N_DAYS:365 GROUP BY ${f.name}`);
+    }
+  }
+
+  // How sequence messages are marked (e.g. Scheduled / Sent), for the Sequences mapping.
+  for (const obj of described.filter((o) => sequenceLike.includes(o.name))) {
+    for (const f of obj.fields.filter((x) => /status/i.test(`${x.name} ${x.label}`) && (x.type === "picklist" || x.type === "string"))) {
+      await group(`${obj.name}.${f.name} (records changed in the last 60 days)`, `SELECT ${f.name}, COUNT(Id) FROM ${obj.name} WHERE SystemModstamp = LAST_N_DAYS:60 GROUP BY ${f.name}`);
     }
   }
 

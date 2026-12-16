@@ -28,6 +28,8 @@ export interface FieldDescribe {
   custom: boolean;
   picklistValues?: { value: string; label: string; active: boolean }[];
   referenceTo?: string[];
+  /** For a link field: the name used to read through it, e.g. c_lead__r. */
+  relationshipName?: string | null;
 }
 
 export interface ObjectDescribe {

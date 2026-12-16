@@ -1,7 +1,7 @@
 import type { Activity } from "@/lib/domain/types";
 import { businessDaysInKeys, dateKeyInTz } from "@/lib/time/calendar";
 import { formatKeySpan, type DateRange } from "@/lib/time/ranges";
-import { isFirstContactActivity, engagementType } from "./classify";
+import { contactTimeFor, isFirstContactActivity, isFromSequence, engagementType } from "./classify";
 import { computeCalls } from "./calls";
 import { cohortRange, type CohortRange } from "./cohort";
 import { inRange, type Scope } from "./common";
@@ -123,6 +123,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
   let withContactActivity = 0;
   let onlyBeforeCreation = 0;
   let contactByOtherUser = 0;
+  let leadsOnSequence = 0;
   for (const row of leadRows) {
     const lead = ctx.leadById.get(row.leadId);
     if (!lead) continue;
@@ -130,8 +131,9 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     if (linked.length) withAnyActivity++;
     const after = linked.filter((a) => a.occurredAt.getTime() >= lead.createdAt.getTime());
     if (linked.length && !after.length) onlyBeforeCreation++;
-    const contact = after.filter(isFirstContactActivity);
+    const contact = linked.filter((a) => isFirstContactActivity(a, ctx.rules) && contactTimeFor(a, lead.createdAt, ctx.cal.timezone) !== null);
     if (contact.length) withContactActivity++;
+    if (linked.some((a) => isFromSequence(a) && contactTimeFor(a, lead.createdAt, ctx.cal.timezone) !== null)) leadsOnSequence++;
     if (contact.length && contact.every((a) => a.ownerId !== lead.ownerId)) contactByOtherUser++;
   }
   const leadsJudged = leadRows.filter((r) => r.status !== "pending").length;
@@ -181,6 +183,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     }
   }
   const automatedEmailsSent = acts.filter((a) => a.isAutomated && a.kind === "email_outbound").length;
+  const sequenceMessages = acts.filter((a) => isFromSequence(a) && a.kind === "email_outbound" && a.occurredAt.getTime() <= asOfMs).length;
   const fuMetMilestone = (i: number) => fuJudged.filter((r) => r.milestones[i]?.status === "completed").length;
 
   const engCohort = cohortRange(ctx, range, "engagement");
@@ -331,20 +334,28 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
   });
 
   const sequencesCount = ctx.rules.followUpCountsAutomatedEmails;
+  const sequencesContact = ctx.rules.firstContactCountsSequences;
+  const sequenceText =
+    sequenceMessages === 0
+      ? "No sequence messages (a lead's Sequence History) were imported for this period."
+      : `${int(sequenceMessages)} sequence messages (a lead's Sequence History) were due in this period${leadRows.length > 0 ? `; ${int(leadsOnSequence)} of ${int(leadRows.length)} new leads were put on a sequence${sequencesContact ? ", which counts as first contact" : " (that doesn't count as first contact under the current rules)"}` : ""}.`;
+  const followUpText = !sequencesCount
+    ? "Automated emails don't count as follow-up under the current rules."
+    : automatedEmailsSent === 0
+      ? "No automated emails were imported, so none can count as follow-up."
+      : `Automated emails, sequence messages included, count as follow-up except on 3-D quotes and after a phone conversation where those rules are on: they earned the credit on ${int(fuBySequence)} of ${int(fuJudged.length)} judged quotes${fuOnlySequence ? `, and were the only follow-up on ${int(fuOnlySequence)}` : ""}.`;
   checks.push({
     key: "sequences",
     title: "Sequences and other automated emails",
-    level: !sequencesCount ? "info" : automatedEmailsSent === 0 ? "warning" : "ok",
-    finding: !sequencesCount
-      ? "Automated emails don't count as follow-up under the current rules."
-      : automatedEmailsSent === 0
-        ? "No automated emails (such as sequences) were imported for this period, so none can count as follow-up."
-        : `${int(automatedEmailsSent)} automated emails (such as sequences) were imported for this period. They count as follow-up, except on 3-D quotes and after a phone conversation where those rules are on: they earned the credit on ${int(fuBySequence)} of ${int(fuJudged.length)} judged quotes${fuOnlySequence ? `, and were the only follow-up on ${int(fuOnlySequence)}` : ""}.`,
+    level: !sequencesCount && !sequencesContact ? "info" : sequenceMessages === 0 ? "warning" : "ok",
+    finding: `${sequenceText} ${followUpText}`,
     advice:
-      sequencesCount && automatedEmailsSent === 0
-        ? "Check the latest sync message under Connections & data: it says how many email activities were left out for having no matching email. If sequences are among them, set Emails → \"Email tasks with no matching email message\" to count them. Sequences sent from another system (such as Marketing Cloud) aren't Salesforce activities and can't count until they're logged. If sequence emails are imported but not marked automated, they already count as follow-up (as personal emails); list their sender or subject words under Emails to tell them apart."
+      sequenceMessages === 0 && (sequencesCount || sequencesContact)
+        ? "Sequence messages are read from each lead's Sequence History once Connections & data → Sequences is filled in and ticked Verified; then press Sync now. If the latest sync message says Sequence History could not be read, check the field names there."
         : null,
     figures: [
+      { label: "Sequence messages due", value: int(sequenceMessages) },
+      { label: "New leads put on one", value: int(leadsOnSequence) },
       { label: "Automated emails sent", value: int(automatedEmailsSent) },
       { label: "Quotes credited by one", value: int(fuBySequence) },
     ],
@@ -354,7 +365,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     key: "classification",
     title: "Activity left out on purpose",
     level: "info",
-    finding: `${int(automated)} automated or marketing activities and ${int(administrative)} administrative tasks were left out of first contact, talk after quote and call figures, as the rules require.${sequencesCount ? " Automated emails such as sequences still count as follow-up." : ""}`,
+    finding: `${int(automated)} automated or marketing activities and ${int(administrative)} administrative tasks were left out of talk after quote and call figures, and of first contact apart from sequence messages${sequencesContact ? "" : " (switched off)"}, as the rules require.${sequencesCount ? " Automated emails such as sequences still count as follow-up." : ""}`,
     advice: null,
     figures: [],
   });

@@ -97,6 +97,8 @@ export type ActivitySource =
   | "ringcentral"
   | "salesforce_task"
   | "salesforce_email"
+  /** A message sent by one of Horizon's sequences (Salesforce Sequence History). */
+  | "salesforce_sequence"
   | "salesforce_event"
   | "demo";
 

@@ -159,7 +159,13 @@ dashboard **read-only** access and needs a Salesforce edition with API access
       - the field and values RingCentral uses for call outcome (connected /
         voicemail / missed),
       - which email subjects or senders are automated,
-      - which task types are real in-person conversations.
+      - which task types are real in-person conversations,
+      - (optional) **Sequences**: the object behind each lead's *Sequence
+        History* list (Horizon: Scheduled Sequence, c_sequence_scheduled__c;
+        the names are filled in from Setup → Object Manager) and its link,
+        date and status fields. Until it is verified, sequences don't count
+        as first contact or follow-up. They are read from a month before
+        call data begins.
 5. Add a rep on **Settings → Representatives** by picking their synced
    Salesforce user (users sync even before the mapping is verified).
 

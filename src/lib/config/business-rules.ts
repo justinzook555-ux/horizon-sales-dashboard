@@ -41,6 +41,10 @@ export const businessRulesSchema = z.object({
   /** Week starts on this ISO weekday for "This week" / "Last week". */
   weekStartsOn: z.number().int().min(1).max(7),
 
+  // --- First contact ---
+  /** Being put on a sequence (the lead's Sequence History, sent or scheduled) counts as first contact. */
+  firstContactCountsSequences: z.boolean(),
+
   // --- Quote win rate ---
   /** Quotes younger than this are an "immature cohort" shown separately. */
   quoteCohortMaturityDays: z.number().int().min(0),
@@ -136,6 +140,7 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   callDataAvailableFrom: "2026-09-16",
   customerActivityByAnyUser: true,
   weekStartsOn: 1,
+  firstContactCountsSequences: true,
   quoteCohortMaturityDays: 90,
   quoteAmountBasis: "latest_revision",
   followUpMilestones: [
@@ -206,6 +211,13 @@ export const RULE_GROUPS: {
     note: "Default: a call or email by any user counts as contact on a lead or quote; the lead or quote stays attributed to its current Salesforce owner. Confirm, and confirm how reassigned records should be credited.",
   },
   {
+    key: "first_contact",
+    label: "First contact",
+    fields: ["firstContactCountsSequences"],
+    origin: "management",
+    note: "Management decision (16 December 2026): a lead that asks for pricing and is put on a sequence has been contacted, from the moment it is put on the sequence, whether its messages are sent or still scheduled. A rep's outbound call (any length, voicemail included) or personal email counts too. Sequence messages, sent or scheduled, also count as follow-up after a quote once their date comes.",
+  },
+  {
     key: "win_rate",
     label: "Quote cohorts",
     fields: ["quoteCohortMaturityDays", "quoteAmountBasis"],
@@ -228,7 +240,7 @@ export const RULE_GROUPS: {
       "followUpPhoneOnlyAfterConversation",
     ],
     origin: "developer_default",
-    note: "The specification says 'within two business days', 'around day 7' and 'around day 14'. The exact windows (days 5–9 and 12–16) are developer defaults. Management decisions (December 2026): a revised quote counts as follow-up; emails count, automated ones (such as sequences) included; but a 3-D builder quote, or a quote whose customer has already had a phone conversation, needs a phone call: emails and revised quotes don't count for it. 16 December 2026: a quote passes when any one of the windows has a follow-up; it doesn't need all three.",
+    note: "The specification says 'within two business days', 'around day 7' and 'around day 14'. The exact windows (days 5–9 and 12–16) are developer defaults. Management decisions (December 2026): a revised quote counts as follow-up; emails count, automated ones (such as sequences, including the messages in a lead's Sequence History) included; but a 3-D builder quote, or a quote whose customer has already had a phone conversation, needs a phone call: emails and revised quotes don't count for it. 16 December 2026: a quote passes when any one of the windows has a follow-up; it doesn't need all three.",
   },
   {
     key: "engagement",

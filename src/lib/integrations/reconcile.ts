@@ -8,7 +8,7 @@ import { num, pct } from "@/lib/format";
 import { acquireJob, finishRun, getWatermark, loadQuickBooksMapping, loadSalesforceMapping, setWatermark, startRun } from "./store";
 import { SalesforceClient, soqlDateTime, soqlString } from "./salesforce/client";
 import { enabledSections, type SalesforceMapping } from "./salesforce/mapping";
-import { QUOTE_FILE_ID_PREFIX, isKnownProductLine } from "./salesforce/normalize";
+import { QUOTE_FILE_ID_PREFIX, SEQUENCE_SOURCE, isKnownProductLine } from "./salesforce/normalize";
 import { quickBooksMappingProblems } from "./quickbooks/mapping";
 import { connectionStatus } from "./quickbooks/client";
 import { quoteFilesSoql, type SyncResult } from "./salesforce/sync";
@@ -96,7 +96,10 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
   // sf_quotes holds both quote records and quote PDFs (Ids starting 06A):
   // each is compared only with its own kind. A failure reading the PDFs is
   // reported without stopping the other checks.
-  const targets: { obj: string; table: string; soql: string | null; dbFilter: string; files?: boolean; optional?: boolean }[] = [
+  // Sequence messages share the activities table with tasks but are not Tasks:
+  // they are left out of the task comparison (else they'd look deleted).
+  // Messages deleted or cancelled in Salesforce are removed by the sync itself.
+  const targets: { obj: string; table: string; soql: string | null; dbFilter: string; files?: boolean; optional?: boolean; notSource?: string }[] = [
     { obj: "leads", table: "sf_leads", soql: enabled.has("leads") ? `SELECT Id FROM Lead WHERE CreatedDate >= ${soqlDateTime(since)}` : null, dbFilter: "created_at" },
     { obj: "opportunities", table: "sf_opportunities", soql: enabled.has("opportunities") ? `SELECT Id FROM Opportunity WHERE CreatedDate >= ${soqlDateTime(since)}` : null, dbFilter: "created_at" },
     { obj: "quotes", table: "sf_quotes", soql: enabled.has("quotes") ? `SELECT Id FROM ${m.quotes.object} WHERE CreatedDate >= ${soqlDateTime(since)}` : null, dbFilter: "created_at", files: false },
@@ -118,6 +121,7 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
     table: "activities",
     soql: kinds.length ? `SELECT Id FROM Task WHERE CreatedDate >= ${soqlDateTime(since)} AND (${kinds.join(" OR ")})` : null,
     dbFilter: "occurred_at",
+    notSource: SEQUENCE_SOURCE,
   });
 
   for (const t of targets) {
@@ -132,8 +136,11 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
     }
     const sfIds = new Set(sfRecords.map((r) => r.Id));
     const filePattern = `${QUOTE_FILE_ID_PREFIX}%`;
-    const onlyKind = <Q extends { like: (c: string, p: string) => Q; not: (c: string, op: string, v: string) => Q }>(q: Q): Q =>
+    const kindOnly = <Q extends { like: (c: string, p: string) => Q; not: (c: string, op: string, v: string) => Q }>(q: Q): Q =>
       t.files === undefined ? q : t.files ? q.like("id", filePattern) : q.not("id", "like", filePattern);
+    const notSource = t.notSource;
+    const onlyKind = <Q extends { like: (c: string, p: string) => Q; not: (c: string, op: string, v: string) => Q }>(q: Q): Q =>
+      kindOnly(notSource ? (q as unknown as { neq: (c: string, v: string) => Q }).neq("source", notSource) : q);
     // One extra day of margin on the dashboard side (time zones, logging delays).
     const dbFrom = new Date(since.getTime() + DAY).toISOString();
     const dbRows = await fetchAll<Row>((a, b) => onlyKind(db.from(t.table).select("id").eq("is_deleted", false).gte(t.dbFilter, dbFrom)).order("id").range(a, b));

@@ -1,5 +1,6 @@
 import type { BusinessRules } from "@/lib/config/business-rules";
 import type { Activity } from "@/lib/domain/types";
+import { dateKeyInTz } from "@/lib/time/calendar";
 
 /**
  * Which logged activities count for which metric. Automated, marketing,
@@ -18,10 +19,40 @@ export function isConnectedCall(a: Activity): boolean {
   return a.kind === "call" && a.result === "connected";
 }
 
-/** Speed to first contact: a logged outbound call (any outcome) or a personal outbound email. */
-export function isFirstContactActivity(a: Activity): boolean {
+/**
+ * From Horizon's sequences (a lead's Sequence History): a message (an
+ * automated outbound email, sent or scheduled) or the moment the lead was put
+ * on the sequence (kind "other"). Always automated.
+ */
+export function isFromSequence(a: Activity): boolean {
+  return a.source === "salesforce_sequence";
+}
+
+/**
+ * Speed to first contact: a logged outbound call (any outcome), a personal
+ * outbound email, or, when the rule says so, being put on a sequence
+ * (management decision, 16 Dec 2026: a lead that asks for pricing and is put
+ * on a sequence has been contacted, whether its messages are sent or still
+ * scheduled). Other automated emails never count.
+ */
+export function isFirstContactActivity(a: Activity, rules: BusinessRules): boolean {
+  if (isFromSequence(a)) return rules.firstContactCountsSequences;
   if (!isGenuine(a)) return false;
   return isOutboundCall(a) || a.kind === "email_outbound";
+}
+
+/**
+ * When an activity counts as contact on a lead that arrived at `createdAt`,
+ * or null when it came before the lead. A sequence counts from the lead's
+ * arrival day on, at the lead's arrival at the earliest, since its dates can
+ * be a day only.
+ */
+export function contactTimeFor(a: Activity, createdAt: Date, timezone: string): Date | null {
+  if (isFromSequence(a)) {
+    if (dateKeyInTz(a.occurredAt, timezone) < dateKeyInTz(createdAt, timezone)) return null;
+    return a.occurredAt.getTime() < createdAt.getTime() ? createdAt : a.occurredAt;
+  }
+  return a.occurredAt.getTime() >= createdAt.getTime() ? a.occurredAt : null;
 }
 
 /**
@@ -79,5 +110,6 @@ export function isLegacyEngagementCall(a: Activity): boolean {
 }
 
 export function byAllowedUser(a: Activity, ownerId: string, rules: BusinessRules): boolean {
-  return rules.customerActivityByAnyUser || a.ownerId === ownerId;
+  // A sequence runs on the owner's behalf, whoever owns the message record.
+  return rules.customerActivityByAnyUser || isFromSequence(a) || a.ownerId === ownerId;
 }

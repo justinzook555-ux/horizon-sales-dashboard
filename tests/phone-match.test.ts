@@ -217,13 +217,24 @@ describe("sequence emails", () => {
   it("count as follow-up and Data checks says how many quotes they earned credit on", () => {
     const o = opp({ ownerId: REP_A, accountId: "001S" });
     const sent = et("2026-10-06", "10:00");
-    const sequence = activity({ ownerId: REP_A, occurredAt: et("2026-10-13", "06:00"), kind: "email_outbound", isAutomated: true, opportunityId: o.id, subject: "Checking in on your quote" });
+    const sequence = activity({ ownerId: REP_A, occurredAt: et("2026-10-13", "00:00"), kind: "email_outbound", source: "salesforce_sequence", isAutomated: true, opportunityId: o.id, subject: "Horse Barn" });
     const c = ctx({ opportunities: [o], quotes: [quote(o.id, sent)], activities: [sequence] }, asOf);
     const fu = computeFollowUp(c, ONLY_A, range("2026-10-01", "2026-10-31"));
     expect(fu.rows[0]).toMatchObject({ passed: true });
     const check = computeDataChecks(c, range("2026-10-01", "2026-10-31")).checks.find((x) => x.key === "sequences")!;
     expect(check.level).toBe("ok");
+    expect(check.finding).toContain("1 sequence messages (a lead's Sequence History) were due in this period.");
     expect(check.finding).toContain("earned the credit on 1 of 1 judged quotes, and were the only follow-up on 1");
+  });
+
+  it("other automated emails still count as follow-up, but the check warns until Sequence History is read", () => {
+    const o = opp({ ownerId: REP_A });
+    const other = activity({ ownerId: REP_A, occurredAt: et("2026-10-13", "06:00"), kind: "email_outbound", isAutomated: true, opportunityId: o.id });
+    const c = ctx({ opportunities: [o], quotes: [quote(o.id, et("2026-10-06", "10:00"))], activities: [other] }, asOf);
+    expect(computeFollowUp(c, ONLY_A, range("2026-10-01", "2026-10-31")).rows[0].passed).toBe(true);
+    const check = computeDataChecks(c, range("2026-10-01", "2026-10-31")).checks.find((x) => x.key === "sequences")!;
+    expect(check.level).toBe("warning");
+    expect(check.finding).toContain("earned the credit on 1 of 1 judged quotes");
   });
 
   it("don't count on a 3-D builder quote, where a phone call is required", () => {
@@ -233,10 +244,10 @@ describe("sequence emails", () => {
     expect(computeFollowUp(c, ONLY_A, range("2026-10-01", "2026-10-31")).rows[0].passed).toBe(false);
   });
 
-  it("warns when no automated email reached the dashboard", () => {
+  it("warns when no sequence message reached the dashboard, and says where to turn them on", () => {
     const c = ctx({ opportunities: [], quotes: [], activities: [] }, asOf);
     const check = computeDataChecks(c, range("2026-12-01", "2026-12-11")).checks.find((x) => x.key === "sequences")!;
     expect(check.level).toBe("warning");
-    expect(check.advice).toContain("left out for having no matching email");
+    expect(check.advice).toContain("Connections & data → Sequences");
   });
 });

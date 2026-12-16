@@ -1,6 +1,6 @@
 import { PRODUCT_LINES } from "@/lib/config/roster";
 import { normalizePhone, phonesFrom } from "@/lib/phone";
-import { startOfDayInTz } from "@/lib/time/calendar";
+import { dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { readField, type SalesforceRecord } from "./soql";
 import type { SalesforceMapping } from "./mapping";
 
@@ -286,6 +286,97 @@ export interface TaskContext {
 function idWithPrefix(v: unknown, prefix: string): string | null {
   const s = str(v);
   return s && s.startsWith(prefix) ? s : null;
+}
+
+/** Activity source of anything from Horizon's sequences (a lead's Sequence History). */
+export const SEQUENCE_SOURCE = "salesforce_sequence";
+
+/** Id prefix of the row recording when a lead was put on a sequence. */
+export const SEQUENCE_START_PREFIX = "seqstart:";
+
+/**
+ * How a sequence message's owner is read: the record's own OwnerId when it is
+ * a user, else the OwnerId of its lead (or contact) through the link field,
+ * e.g. c_lead__r.OwnerId. Worked out from the object's description.
+ */
+export interface SequenceOwnerPaths {
+  /** "OwnerId" when the object has one. */
+  own: string | null;
+  lead: string | null;
+  contact: string | null;
+}
+
+export function sequenceFields(m: SalesforceMapping, owners: SequenceOwnerPaths): string[] {
+  const q = m.sequences;
+  return uniq([
+    "Id", "IsDeleted", "SystemModstamp", "CreatedDate",
+    q.leadField, q.contactField, q.opportunityField, q.accountField, q.sequenceField,
+    q.dateField, q.statusField, q.nameField,
+    owners.own, owners.lead, owners.contact,
+  ]);
+}
+
+/** Whether a sequence record's status counts (sent or scheduled at Horizon); no status field: every record. */
+export function sequenceCounted(r: SalesforceRecord, m: SalesforceMapping): boolean {
+  const q = m.sequences;
+  if (!q.statusField) return true;
+  const status = str(readField(r, q.statusField))?.toLowerCase() ?? null;
+  return status !== null && lower(q.countedValues).has(status);
+}
+
+/**
+ * A Scheduled Sequence record → up to two activity rows, both automated:
+ * - the message, an outbound email dated when it is (or was) sent, which
+ *   counts as follow-up once that time has come;
+ * - the enrolment, "put on a sequence", dated when the record was created
+ *   (the messages of one enrolment are created together). It counts as first
+ *   contact but not as follow-up. One row per lead, sequence and day, so the
+ *   messages of one enrolment share it.
+ * Nothing when the status doesn't count, or the record has no link or date.
+ */
+export function sequenceRows(r: SalesforceRecord, m: SalesforceMapping, tz: string, owners: SequenceOwnerPaths): Row[] {
+  const q = m.sequences;
+  if (!sequenceCounted(r, m)) return [];
+  const leadId = idWithPrefix(readField(r, q.leadField), "00Q");
+  const contactId = idWithPrefix(readField(r, q.contactField), "003");
+  const opportunityId = idWithPrefix(readField(r, q.opportunityField), "006");
+  const accountId = idWithPrefix(readField(r, q.accountField), "001");
+  if (!leadId && !contactId && !opportunityId) return [];
+  const at = parseSfDate(readField(r, q.dateField), tz);
+  if (!at) return [];
+  const ownRaw = str(readField(r, owners.own));
+  const owner = (ownRaw?.startsWith("005") ? ownRaw : null) ?? str(readField(r, owners.lead)) ?? str(readField(r, owners.contact)) ?? "";
+  const base = {
+    source: SEQUENCE_SOURCE,
+    owner_id: owner,
+    lead_id: leadId,
+    contact_id: contactId,
+    opportunity_id: opportunityId,
+    account_id: accountId,
+    direction: null,
+    result: null,
+    duration_seconds: null,
+    call_key: null,
+    phone_number: null,
+    is_automated: true,
+    is_administrative: false,
+    subject: str(readField(r, q.nameField)) ?? "Sequence message",
+    system_modstamp: str(r.SystemModstamp),
+  };
+  const rows: Row[] = [{ ...base, id: r.Id, kind: "email_outbound", occurred_at: at.toISOString(), is_deleted: Boolean(r.IsDeleted) }];
+  const created = parseSfDate(r.CreatedDate, tz);
+  const who = leadId ?? contactId ?? opportunityId;
+  if (created && !r.IsDeleted) {
+    const sequence = str(readField(r, q.sequenceField)) ?? "sequence";
+    rows.push({
+      ...base,
+      id: `${SEQUENCE_START_PREFIX}${who}:${sequence}:${dateKeyInTz(created, tz)}`,
+      kind: "other",
+      occurred_at: created.toISOString(),
+      is_deleted: false,
+    });
+  }
+  return rows;
 }
 
 /** Decide whether an email is automated (marketing, auto-reply, system). */

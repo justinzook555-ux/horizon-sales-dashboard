@@ -84,9 +84,20 @@ unknown rather than understated.
 
 ## 2. Speed to first contact
 
-- From **lead creation** to the **first logged outbound call** (any outcome)
-  **or personal outbound email**, on the lead or on the opportunity, contact
-  or account it converted into. Measured in **business hours**.
+- From **lead creation** to the **first logged outbound call** (any outcome
+  or length, voicemail included), **personal outbound email**, or the lead
+  being **put on a sequence**, on the lead or on the opportunity, contact or
+  account it converted into. Measured in **business hours**.
+- **Sequences** (management decision, 16 December 2026): a lead that asks
+  for pricing and is put on a sequence has been contacted, whether its
+  messages have been sent or are still scheduled. The dashboard reads each
+  lead's *Sequence History* (Salesforce object Scheduled Sequence;
+  Connections & data → Sequences). Records with status *Sent* or
+  *Scheduled* count; the lead was put on the sequence when they were created
+  (the messages of one sequence are created together). It counts from the
+  lead's arrival day on, at the lead's arrival at the earliest. Settings →
+  Rules → First contact can switch this off. Other automated emails never
+  count as first contact.
 - A lead arriving after hours or on a non-business day starts the next
   business morning.
 - **Same-day contact rate** (headline, goal *90%*) = leads contacted by close
@@ -106,7 +117,10 @@ unknown rather than understated.
 - **Qualifying activity:** *outbound calls* and *personal emails* (on by
   default); *logged in-person conversations* (on); *sending a revised quote*
   (on; needs quote PDFs); *connected inbound calls* (off); *automated emails
-  such as sequences* (on). The windows always run from the first quote: a
+  such as sequences* (on), including the messages in the lead's *Sequence
+  History*, sent or scheduled, dated by *Scheduled Date (Time)*: a scheduled
+  message counts once that time has come. Being put on a sequence is not a
+  follow-up by itself. The windows always run from the first quote: a
   revision doesn't restart them.
 - **When only a phone call counts** (management decision, December 2026):
   on a *3-D builder quote* (its opportunity, or the lead it came from, is

@@ -49,7 +49,12 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
   followUpCountsAutomatedEmails: {
     label: "Automated emails (e.g. sequences) count as follow-up",
     type: "bool",
-    help: "Except where a phone call is required (the two rules below). Automated emails never count as first contact or talk after quote.",
+    help: "Except where a phone call is required (the two rules below). Automated emails never count as talk after quote, and only sequence messages count as first contact (see First contact).",
+  },
+  firstContactCountsSequences: {
+    label: "Being put on a sequence counts as first contact",
+    type: "bool",
+    help: "From the moment the lead's Sequence History was created, whether its messages are sent or still scheduled (read once Connections & data → Sequences is verified). Other automated emails never count.",
   },
   followUpPhoneOnlyFor3D: {
     label: "3-D builder quotes need a phone call",

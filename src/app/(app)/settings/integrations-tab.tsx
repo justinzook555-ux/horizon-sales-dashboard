@@ -173,6 +173,25 @@ function SectionFields({ k, m }: { k: MappingSection; m: SalesforceMapping }) {
         </>
       );
     }
+    case "sequences": {
+      const q = m.sequences;
+      return (
+        <>
+          <Text label="Sequence message object" name="object" value={q.object} help="The object behind the lead's Sequence History list (one record per message, numbered SS-…). Setup → Object Manager shows its API name." />
+          <Text label="Link to the lead" name="leadField" value={q.leadField} />
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Text label="Link to the opportunity (optional)" name="opportunityField" value={q.opportunityField} />
+            <Text label="Link to the account (optional)" name="accountField" value={q.accountField} />
+            <Text label="Link to the contact (optional)" name="contactField" value={q.contactField} />
+          </div>
+          <Text label="Link to the sequence" name="sequenceField" value={q.sequenceField} help="Tells one sequence from another (e.g. Horse Barn). A lead counts as put on a sequence when its messages were created." />
+          <Text label="When the message is sent" name="dateField" value={q.dateField} help="Scheduled Date (Time). A date-only field such as Date Scheduled counts as the start of that day." />
+          <Text label="Status field" name="statusField" value={q.statusField} help="Leave empty only if every record counts." />
+          <List label="Status values that count" name="countedValues" values={q.countedValues} help="One per line: Sent and Scheduled. A lead with a scheduled message has been put on a sequence; each message counts as follow-up once its date comes. Other statuses (e.g. cancelled) don't count." />
+          <Text label="Sequence name (optional)" name="nameField" value={q.nameField} help="Shown as the message's subject, e.g. c_sequence__r.Name." />
+        </>
+      );
+    }
     case "productLines":
       return (
         <label className="block space-y-1">
