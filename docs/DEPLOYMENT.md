@@ -112,12 +112,20 @@ Notes:
   after 4 minutes and the next run carries on where it left off (progress is
   saved after every page of records), so a large first import simply takes
   several runs.
-- Pages don't wait for a sync. Each server keeps a copy of the records;
-  after a sync it shows that copy while it fetches only the rows saved since
-  (a few hundred, not every record), and each scheduled sync pre-loads them
-  when it finishes. A full read happens on a server's first load and every 6
-  hours. This keeps Supabase's free data-transfer allowance safe with syncs
-  every 15 minutes. Calls and emails are read from 90 days before the
+- Pages don't wait for a sync. When a sync finishes, it saves one compressed
+  copy of the dashboard's records (a few MB) in a private Supabase Storage
+  bucket, `dashboard-cache`, which it creates the first time. A server that
+  is starting up downloads that one file instead of reading every record
+  from the database (about 170 requests). On the test copy this cut a fresh
+  server's first page from 4.8 to 1.2 seconds, and from 10.4 to 1.4 seconds
+  on a slower link. Each server keeps its copy in memory and, after a sync,
+  shows it while swapping in the newer shared copy in the background. If
+  the shared copy is missing or falls more than 20 minutes behind the
+  syncs, servers read the database as before (only the rows saved since
+  their last read, with a full read every 6 hours) and share what they
+  read. Nothing needs setting up; the bucket uses the same secret key as
+  the database. This keeps Supabase's free data-transfer allowance safe
+  with syncs every 15 minutes. Calls and emails are read from 90 days before the
   call-data start date (Settings → Business rules), since no measure looks
   further back.
 - Vercel may miss a nightly run now and then. The dashboard allows an hour

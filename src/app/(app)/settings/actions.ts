@@ -15,7 +15,7 @@ import { referenceTargetInputs } from "@/lib/data/reference-targets";
 import type { NewTargetInput } from "@/lib/data/repository";
 import { isEffective, type TargetRecord } from "@/lib/metrics/targets";
 import { isLeaderboardKey } from "@/lib/metrics/leaderboard";
-import { clearDatasetCache } from "@/lib/services/world";
+import { clearDatasetCache, warmDatasetCache } from "@/lib/services/world";
 import { dateKeyInTz } from "@/lib/time/calendar";
 import { env } from "@/lib/env";
 import { canTriggerSync } from "@/lib/auth/permissions";
@@ -40,8 +40,18 @@ function done(tab: Tab, kind: "ok" | "error", message: string): never {
   redirect(`/settings?tab=${tab}&${kind}=${encodeURIComponent(message)}`);
 }
 
+/** After a settings change: redraw the pages (rules, roster and targets are read on every view). */
 function refresh() {
-  clearDatasetCache();
+  revalidatePath("/", "layout");
+}
+
+/**
+ * After the records themselves changed outside a sync (a sync finished, or
+ * QuickBooks settings that change which sales are counted): read them again
+ * and share the fresh copy, so every server shows the change.
+ */
+async function refreshRecords() {
+  if (!(await warmDatasetCache())) clearDatasetCache("database");
   revalidatePath("/", "layout");
 }
 
@@ -456,7 +466,7 @@ export async function setQuickBooksForSalesAction(form: FormData) {
     if (problems.length) done("integrations", "error", `QuickBooks isn't ready to be the sales source: ${problems.join(" ")}`);
   }
   await getRepository().setIntegrationSetting("quickbooks.use_for_sales", on, actorOf(viewer));
-  refresh();
+  await refreshRecords();
   done(
     "integrations",
     "ok",
@@ -632,7 +642,7 @@ export async function saveQuickBooksMappingAction(form: FormData) {
     await getRepository().setIntegrationSetting("quickbooks.use_for_sales", false, actorOf(viewer));
     note = " Dollars sold switched back to Salesforce (provisional) until the mapping is verified again.";
   }
-  refresh();
+  await refreshRecords();
   done("integrations", "ok", `Saved the QuickBooks mapping.${changed ? " QuickBooks transactions will be re-read on the next sync." : ""}${note}`);
 }
 
@@ -657,7 +667,7 @@ export async function mapQuickBooksRepAction(form: FormData) {
     await db.from("sales_transactions").update({ rep_id: null, synced_at: new Date().toISOString() }).ilike("rep_key", pattern);
     await db.from("audit_log").insert({ actor: actorOf(viewer), action: "quickbooks.rep_match", detail: `"${key}" unmatched` });
   }
-  refresh();
+  await refreshRecords();
   done("integrations", "ok", repId ? `QuickBooks "${key}" now counts toward that rep.` : `QuickBooks "${key}" is no longer matched to a rep.`);
 }
 
@@ -667,7 +677,7 @@ export async function disconnectQuickBooksAction() {
   await disconnectQuickBooks();
   await getRepository().setIntegrationSetting("quickbooks.use_for_sales", false, actorOf(viewer));
   await supabaseAdmin().from("audit_log").insert({ actor: actorOf(viewer), action: "quickbooks.disconnect", detail: "Disconnected QuickBooks" });
-  refresh();
+  await refreshRecords();
   done("integrations", "ok", "QuickBooks disconnected. Dollars sold now use Salesforce (provisional). Imported transactions are kept.");
 }
 
@@ -693,5 +703,5 @@ export async function syncRoundAction(source: string): Promise<{ ok: boolean; me
 /** Called once the Sync now button has finished all its rounds: show the new data everywhere. */
 export async function syncFinishedAction() {
   await guard("integrations", canTriggerSync);
-  refresh();
+  await refreshRecords();
 }

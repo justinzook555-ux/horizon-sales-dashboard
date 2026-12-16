@@ -32,3 +32,32 @@ export function cachePlan(entryAt: number, now: number, lastChange: number | nul
   return "use_and_refresh";
 }
 
+
+/**
+ * How far behind the latest sync activity a shared copy may be and still be
+ * used: a sync that is still running, or whose copy is still being saved.
+ * Past that, saving copies has evidently stopped working, so the database is
+ * read instead.
+ */
+export const SHARED_GRACE_MS = 20 * 60_000;
+
+/**
+ * Whether the shared copy of the records (lib/data/snapshot.ts) can stand in
+ * for reading the database: made for the same time window and rules, and not
+ * left behind by syncs since. `latest` (the Refresh button): it must be at
+ * least as new as the latest successful sync.
+ */
+export function sharedCopyUsable(
+  meta: { since: string; sig: string; at: number },
+  want: { key: string; sig: string },
+  sync: Pick<SyncStatus, "sources" | "lastSuccessfulSync">,
+  latest = false,
+): boolean {
+  if (meta.since !== want.key || meta.sig !== want.sig) return false;
+  if (latest) {
+    const last = sync.lastSuccessfulSync ? Date.parse(sync.lastSuccessfulSync) : NaN;
+    return Number.isNaN(last) || meta.at >= last;
+  }
+  const change = lastDataChange(sync);
+  return change === null || meta.at >= change - SHARED_GRACE_MS;
+}

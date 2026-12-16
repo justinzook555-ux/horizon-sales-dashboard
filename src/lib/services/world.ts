@@ -6,7 +6,9 @@ import { getRepository } from "@/lib/data";
 import type { DataRepository, SyncStatus } from "@/lib/data/repository";
 import type { Dataset, SalesRep } from "@/lib/domain/types";
 import { buildContext, type MetricContext } from "@/lib/metrics/context";
-import { cachePlan, lastDataChange } from "./cache-plan";
+import { SNAPSHOT_VERSION, snapshotSig } from "@/lib/data/snapshot";
+import { readSharedCopy, readSharedMeta, writeSharedCopy } from "@/lib/data/supabase/snapshot-store";
+import { MAX_AGE_MS, cachePlan, lastDataChange, sharedCopyUsable } from "./cache-plan";
 import type { TargetRecord } from "@/lib/metrics/targets";
 import { dateKeyInTz, makeKey, parseKey, startOfDayInTz } from "@/lib/time/calendar";
 
@@ -27,7 +29,7 @@ export interface World {
 }
 
 // Per-server cache of the records, so every page view doesn't re-read them
-// all from the database (rules in cache-plan.ts).
+// (rules in cache-plan.ts).
 // - Up to 5 minutes old, and no sync since: used as is.
 // - Up to 30 minutes old: used for this view while a fresh copy loads in the
 //   background, so the next view is up to date without anyone waiting. This
@@ -35,43 +37,132 @@ export interface World {
 // - Older: reloaded before the page is shown, but the page waits at most
 //   RELOAD_WAIT_MS; if the reload is slower than that, or fails, the older
 //   copy is shown (marked as such) while the reload carries on.
-// Each scheduled sync pre-loads a fresh copy when it finishes
-// (warmDatasetCache). Cleared when an administrator's Sync now finishes or on
-// a manual refresh, so they see the new figures straight away.
+//
+// Where a load gets the records: from the shared copy (lib/data/snapshot.ts)
+// when it is up to date, which is one download instead of ~170 database
+// reads; otherwise from the database, and then this server shares what it
+// read. Each sync saves a fresh shared copy as it finishes
+// (warmDatasetCache), so a server starting up normally never reads the
+// database at all.
 interface CacheEntry {
-  /** When the load began: the records are at least this fresh. */
+  /** When the database read behind it began: the records are at least this fresh. */
   at: number;
   key: string;
+  /** The rules the records were read with (snapshotSig). */
+  sig: string;
   data: Dataset;
 }
+/** What the next load must use: the database (records changed outside a sync), or a copy at least as new as the latest sync (Refresh). */
+type Requirement = "database" | "latest";
 const g = globalThis as unknown as {
   __hzDataset?: CacheEntry;
   __hzLoading?: { key: string; promise: Promise<CacheEntry> };
   __hzContext?: { data: Dataset; sig: string; ctx: MetricContext };
   __hzSync?: { at: number; promise: Promise<SyncStatus> };
+  __hzRequire?: Requirement;
+  /** When this server last looked for a newer shared copy. */
+  __hzLookedAt?: number;
 };
 
 /** How long a page waits for an overdue reload before showing the older copy. */
 export const RELOAD_WAIT_MS = 4_000;
 /** How long one read of the sync status is reused (it is shown, not counted). */
 export const SYNC_STATUS_REUSE_MS = 15_000;
+/** A server looks for a newer shared copy at most this often (a small request each time). */
+export const SHARED_LOOK_EVERY_MS = 60_000;
 
-export function clearDatasetCache() {
+/**
+ * Forget this server's copy. By default (the Refresh button) the next view
+ * uses a copy at least as new as the latest sync; with "database" (records
+ * changed outside a sync), it reads the database and shares the result.
+ */
+export function clearDatasetCache(require: Requirement = "latest") {
   delete g.__hzDataset;
   delete g.__hzLoading;
   delete g.__hzContext;
   delete g.__hzSync;
+  delete g.__hzLookedAt;
+  if (g.__hzRequire !== "database") g.__hzRequire = require;
+}
+
+/** Run a job after the reply is sent; outside a request (or if that isn't possible), just start it. */
+function afterReply(job: () => Promise<unknown>) {
+  try {
+    after(job);
+  } catch {
+    void job();
+  }
+}
+
+/** Save a copy for the other servers. Never throws. */
+async function share(entry: CacheEntry): Promise<boolean> {
+  try {
+    await writeSharedCopy({ v: SNAPSHOT_VERSION, at: entry.at, since: entry.key, sig: entry.sig }, entry.data);
+    return true;
+  } catch (e) {
+    console.error("Could not save the shared copy of the dashboard records:", e);
+    return false;
+  }
+}
+
+/**
+ * The shared copy, if it can stand in for the database and is newer than
+ * this server's own. When this server already has a copy, a few-byte
+ * description is checked first and the records are only downloaded if they
+ * are newer. `null` means: read the database.
+ */
+async function fromSharedCopy(key: string, sig: string, sync: SyncStatus, latest: boolean): Promise<CacheEntry | null> {
+  const want = { key, sig };
+  const own = g.__hzDataset && g.__hzDataset.key === key && g.__hzDataset.sig === sig ? g.__hzDataset : undefined;
+  const now = Date.now();
+  const change = lastDataChange(sync);
+  // This server's own copy: still allowed (the same rule as a shared copy), and
+  // whether it is current (nothing synced since, and not past the age at
+  // which the database is checked again anyway).
+  const ownOk = own !== undefined && sharedCopyUsable({ since: own.key, sig: own.sig, at: own.at }, want, sync, latest);
+  const ownCurrent = ownOk && (change === null || own.at >= change) && now - own.at < MAX_AGE_MS;
+  try {
+    if (own) {
+      if (!latest && ownOk && g.__hzLookedAt !== undefined && now - g.__hzLookedAt < SHARED_LOOK_EVERY_MS) return own;
+      g.__hzLookedAt = now;
+      const meta = await readSharedMeta();
+      // No usable shared copy: keep ours only if nothing has changed since.
+      if (!meta || !sharedCopyUsable(meta, want, sync, latest)) return ownCurrent ? own : null;
+      // The shared copy is no newer than ours: a sync's copy is still on its way.
+      if (meta.at <= own.at) return ownOk ? own : null;
+    }
+    const shared = await readSharedCopy();
+    if (!shared || !sharedCopyUsable(shared.meta, want, sync, latest)) return ownCurrent ? own! : null;
+    if (own && shared.meta.at <= own.at) return ownOk ? own : null;
+    return { at: shared.meta.at, key, sig, data: shared.data };
+  } catch (e) {
+    console.error("Could not read the shared copy of the dashboard records; reading the database:", e);
+    return null;
+  }
 }
 
 /** Start a load, or join the one already running for the same key. */
-function loadDataset(repo: DataRepository, since: Date, key: string): Promise<CacheEntry> {
+function loadDataset(repo: DataRepository, since: Date, key: string, sig: string, sync: SyncStatus): Promise<CacheEntry> {
   if (g.__hzLoading?.key === key) return g.__hzLoading.promise;
-  const at = Date.now();
-  const promise: Promise<CacheEntry> = repo.getDataset(since).then((data) => {
-    const entry = { at, key, data };
-    // Skip if a manual refresh cleared the cache while this was loading.
-    if (g.__hzLoading?.promise === promise) g.__hzDataset = entry;
+  const require = g.__hzRequire;
+  const promise: Promise<CacheEntry> = (async () => {
+    if (require !== "database") {
+      const shared = await fromSharedCopy(key, sig, sync, require === "latest");
+      if (shared) return shared;
+    }
+    const at = Date.now();
+    const entry: CacheEntry = { at, key, sig, data: await repo.getDataset(since) };
+    afterReply(() => share(entry));
     return entry;
+  })().then((entry) => {
+    // Skip if a manual refresh cleared the cache while this was loading, and
+    // never replace a newer copy (one a sync on this server read meanwhile).
+    if (g.__hzLoading?.promise === promise) {
+      const cur = g.__hzDataset;
+      if (!cur || cur.key !== entry.key || cur.sig !== entry.sig || entry.at >= cur.at) g.__hzDataset = entry;
+      if (g.__hzRequire === require) delete g.__hzRequire;
+    }
+    return g.__hzDataset && g.__hzDataset.key === entry.key && g.__hzDataset.sig === entry.sig && g.__hzDataset.at > entry.at ? g.__hzDataset : entry;
   });
   g.__hzLoading = { key, promise };
   const done = () => {
@@ -93,16 +184,16 @@ const pause = (ms: number) =>
     (t as { unref?: () => void }).unref?.();
   });
 
-async function dataset(repo: DataRepository, since: Date, sync: SyncStatus): Promise<Figures> {
+async function dataset(repo: DataRepository, since: Date, sig: string, sync: SyncStatus): Promise<Figures> {
   if (repo.mode !== "live") return { data: await repo.getDataset(since), at: null, behind: false };
   const key = since.toISOString();
   const hit = g.__hzDataset;
-  if (hit && hit.key === key) {
+  if (hit && hit.key === key && hit.sig === sig) {
     const plan = cachePlan(hit.at, Date.now(), lastDataChange(sync));
     if (plan === "use") return { data: hit.data, at: hit.at, behind: false };
     if (plan === "use_and_refresh") {
       // Runs after the page has been sent.
-      after(() => loadDataset(repo, since, key).then(
+      after(() => loadDataset(repo, since, key, sig, sync).then(
         () => undefined,
         (e) => console.error("Background refresh of dashboard data failed:", e),
       ));
@@ -111,7 +202,7 @@ async function dataset(repo: DataRepository, since: Date, sync: SyncStatus): Pro
     // Overdue: reload, but don't keep anyone waiting long, and never turn a
     // slow or failed reload into an error page while older figures exist.
     const alreadyLoading = g.__hzLoading?.key === key;
-    const load = loadDataset(repo, since, key);
+    const load = loadDataset(repo, since, key, sig, sync);
     load.catch((e) => console.error("Reload of dashboard data failed; showing the previous copy:", e));
     if (!alreadyLoading) {
       const got = await Promise.race([load.catch(() => null), pause(RELOAD_WAIT_MS)]);
@@ -119,7 +210,7 @@ async function dataset(repo: DataRepository, since: Date, sync: SyncStatus): Pro
     }
     return { data: hit.data, at: hit.at, behind: true };
   }
-  const got = await loadDataset(repo, since, key);
+  const got = await loadDataset(repo, since, key, sig, sync);
   return { data: got.data, at: got.at, behind: false };
 }
 
@@ -159,17 +250,28 @@ function datasetSince(rules: BusinessRules, asOf: Date): Date {
 }
 
 /**
- * Load a fresh copy of the records into this server's cache, after a sync,
- * so the next page view doesn't wait for it. Never throws.
+ * Read the records from the database into this server's cache and save them
+ * as the shared copy, so no server's next page view waits for the database.
+ * Called when a sync finishes and when records change outside a sync.
+ * Never throws; true when the shared copy was saved.
  */
-export async function warmDatasetCache(): Promise<void> {
+export async function warmDatasetCache(): Promise<boolean> {
   try {
     const repo = getRepository();
-    if (repo.mode !== "live") return;
-    const since = datasetSince(await repo.getRules(), new Date());
-    await loadDataset(repo, since, since.toISOString());
+    if (repo.mode !== "live") return true;
+    const rules = await repo.getRules();
+    const since = datasetSince(rules, new Date());
+    const at = Date.now();
+    const entry: CacheEntry = { at, key: since.toISOString(), sig: snapshotSig(rules), data: await repo.getDataset(since) };
+    const cur = g.__hzDataset;
+    if (!cur || cur.key !== entry.key || cur.sig !== entry.sig || cur.at <= at) {
+      g.__hzDataset = entry;
+      delete g.__hzRequire;
+    }
+    return await share(entry);
   } catch (e) {
     console.error("Could not pre-load dashboard data:", e);
+    return false;
   }
 }
 
@@ -179,7 +281,7 @@ export const loadWorld = cache(async (): Promise<World> => {
   const asOf = new Date();
   const [rules, allReps, targets, sync] = await Promise.all([repo.getRules(), repo.getReps(), repo.getTargets(), syncStatus(repo)]);
   const since = datasetSince(rules, asOf);
-  const figures = await dataset(repo, since, sync);
+  const figures = await dataset(repo, since, snapshotSig(rules), sync);
   const ctx = contextFor(figures.data, allReps, rules, asOf);
   return {
     repo,

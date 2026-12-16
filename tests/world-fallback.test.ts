@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_BUSINESS_RULES } from "@/lib/config/business-rules";
 import type { SyncStatus } from "@/lib/data/repository";
 import type { Dataset } from "@/lib/domain/types";
+import { SNAPSHOT_VERSION, snapshotSig, type SnapshotMeta } from "@/lib/data/snapshot";
 import { dataset, et, lead, REP_A, REPS } from "./helpers";
 
 /**
@@ -21,7 +22,8 @@ const getDataset = vi.fn(() => {
   if (!next) throw new Error("unexpected load");
   return next();
 });
-const sync: SyncStatus = { sources: [], lastSuccessfulSync: null, checkedAt: new Date(0).toISOString() } as unknown as SyncStatus;
+const noSync = { sources: [], lastSuccessfulSync: null, checkedAt: new Date(0).toISOString() } as unknown as SyncStatus;
+let sync: SyncStatus = noSync;
 const repo = {
   mode: "live" as const,
   getRules: async () => DEFAULT_BUSINESS_RULES,
@@ -31,6 +33,29 @@ const repo = {
   getDataset,
 };
 vi.mock("@/lib/data", () => ({ getRepository: () => repo }));
+
+// The shared copy in Supabase Storage (snapshot-store.ts), kept in memory here.
+type Shared = { meta: SnapshotMeta; data: Dataset };
+const store = vi.hoisted(() => ({ copy: null as unknown, saved: [] as unknown[], metaReads: 0, copyReads: 0, down: false }));
+vi.mock("@/lib/data/supabase/snapshot-store", () => ({
+  readSharedMeta: async () => {
+    store.metaReads++;
+    if (store.down) throw new Error("storage unavailable");
+    return (store.copy as Shared | null)?.meta ?? null;
+  },
+  readSharedCopy: async () => {
+    store.copyReads++;
+    if (store.down) throw new Error("storage unavailable");
+    return store.copy ? structuredClone(store.copy as Shared) : null;
+  },
+  writeSharedCopy: async (meta: SnapshotMeta, data: Dataset) => {
+    store.saved.push({ meta, data });
+    const cur = store.copy as Shared | null;
+    if (cur && cur.meta.at >= meta.at) return "newer_exists";
+    store.copy = { meta, data };
+    return "saved";
+  },
+}));
 const builds = vi.hoisted(() => ({ count: 0 }));
 vi.mock("@/lib/metrics/context", async (orig) => {
   const real = (await orig()) as typeof import("@/lib/metrics/context");
@@ -43,7 +68,7 @@ vi.mock("@/lib/metrics/context", async (orig) => {
   };
 });
 
-const { loadWorld, clearDatasetCache, RELOAD_WAIT_MS } = await import("@/lib/services/world");
+const { loadWorld, clearDatasetCache, warmDatasetCache, RELOAD_WAIT_MS } = await import("@/lib/services/world");
 
 const copy = (name: string): Dataset => ({ ...dataset({ leads: [lead({ id: name, ownerId: REP_A, createdAt: et("2026-12-01") })] }), isDemo: false });
 const leadIds = (w: Awaited<ReturnType<typeof loadWorld>>) => w.ctx.dataset.leads.map((l) => l.id);
@@ -56,6 +81,12 @@ beforeEach(() => {
   getDataset.mockClear();
   builds.count = 0;
   repo.getSyncStatus.mockClear();
+  sync = noSync;
+  store.copy = null;
+  store.saved = [];
+  store.metaReads = 0;
+  store.copyReads = 0;
+  store.down = false;
 });
 afterEach(() => vi.useRealTimers());
 
@@ -147,5 +178,137 @@ describe("loading the records", () => {
     vi.setSystemTime(et("2026-12-15", "10:00").getTime() + 16_000);
     await loadWorld();
     expect(repo.getSyncStatus).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+const SINCE = "2025-01-01T05:00:00.000Z";
+const SIG = snapshotSig(DEFAULT_BUSINESS_RULES);
+const at = (t: string) => et("2026-12-15", t);
+const shareCopy = (name: string, t: string, over: Partial<SnapshotMeta> = {}) => {
+  store.copy = { meta: { v: SNAPSHOT_VERSION, at: at(t).getTime(), since: SINCE, sig: SIG, ...over }, data: copy(name) };
+};
+const synced = (attempt: string | null, success: string | null) => {
+  sync = {
+    sources: [{ source: "salesforce", label: "Salesforce", lastAttemptAt: attempt && at(attempt).toISOString(), lastSuccessAt: success && at(success).toISOString(), lastStatus: "success", schedule: "", state: "fresh", message: null }],
+    lastSuccessfulSync: success && at(success).toISOString(),
+    anyStale: false,
+  } as SyncStatus;
+};
+const runAfterJobs = async () => {
+  const jobs = afterJobs.splice(0);
+  await Promise.all(jobs.map((j) => j()));
+};
+
+describe("the shared copy of the records", () => {
+  it("a server starting up uses the shared copy instead of reading the database", async () => {
+    synced("09:50", "09:52");
+    shareCopy("shared", "09:53");
+    const w = await loadWorld();
+    expect(leadIds(w)).toEqual(["shared"]);
+    expect(getDataset).not.toHaveBeenCalled();
+    expect(w.figuresAt?.toISOString()).toBe(at("09:53").toISOString());
+  });
+
+  it("with no shared copy yet, reads the database and shares what it read", async () => {
+    loads.push(async () => copy("db"));
+    const w = await loadWorld();
+    expect(leadIds(w)).toEqual(["db"]);
+    await runAfterJobs();
+    expect(store.saved).toHaveLength(1);
+    expect((store.copy as Shared).meta).toMatchObject({ since: SINCE, sig: SIG, at: at("10:00").getTime() });
+  });
+
+  it("a shared copy that syncs have left behind is not used", async () => {
+    synced("09:55", "09:57");
+    shareCopy("stale", "09:20");
+    loads.push(async () => copy("db"));
+    expect(leadIds(await loadWorld())).toEqual(["db"]);
+  });
+
+  it("a shared copy made for other rules is not used", async () => {
+    shareCopy("other rules", "09:59", { sig: "different" });
+    loads.push(async () => copy("db"));
+    expect(leadIds(await loadWorld())).toEqual(["db"]);
+  });
+
+  it("while a sync's own copy is still being saved, the previous one is used", async () => {
+    synced("09:58", "09:45");
+    shareCopy("previous", "09:47");
+    expect(leadIds(await loadWorld())).toEqual(["previous"]);
+    expect(getDataset).not.toHaveBeenCalled();
+  });
+
+  it("after a sync, a server swaps in the newer shared copy in the background, without reading the database", async () => {
+    synced("09:50", "09:52");
+    shareCopy("before", "09:53");
+    await loadWorld();
+    vi.setSystemTime(at("10:07"));
+    synced("10:03", "10:05");
+    shareCopy("after", "10:05");
+    const w = await loadWorld();
+    expect(leadIds(w)).toEqual(["before"]);
+    await runAfterJobs();
+    expect(leadIds(await loadWorld())).toEqual(["after"]);
+    expect(getDataset).not.toHaveBeenCalled();
+  });
+
+  it("checks for a newer shared copy at most once a minute, with a small request", async () => {
+    shareCopy("one", "09:59");
+    await loadWorld();
+    vi.setSystemTime(at("10:06"));
+    await loadWorld();
+    await runAfterJobs();
+    expect(store.metaReads).toBe(1);
+    expect(store.copyReads).toBe(1);
+    vi.setSystemTime(at("10:06").getTime() + 30_000);
+    await loadWorld();
+    await runAfterJobs();
+    expect(store.metaReads).toBe(1);
+    vi.setSystemTime(at("10:06").getTime() + 61_000);
+    await loadWorld();
+    await runAfterJobs();
+    expect(store.metaReads).toBe(2);
+    expect(store.copyReads).toBe(1);
+    expect(getDataset).not.toHaveBeenCalled();
+  });
+
+  it("storage unavailable: reads the database instead", async () => {
+    store.down = true;
+    loads.push(async () => copy("db"));
+    expect(leadIds(await loadWorld())).toEqual(["db"]);
+  });
+
+  it("Refresh button: uses the shared copy only if it is as new as the latest sync", async () => {
+    synced("10:00", "09:58");
+    shareCopy("old", "09:50");
+    loads.push(async () => copy("db"));
+    clearDatasetCache();
+    expect(leadIds(await loadWorld())).toEqual(["db"]);
+
+    shareCopy("new", "09:59");
+    clearDatasetCache();
+    expect(leadIds(await loadWorld())).toEqual(["new"]);
+    expect(getDataset).toHaveBeenCalledTimes(1);
+  });
+
+  it("records changed outside a sync: the next load reads the database even if a shared copy exists", async () => {
+    shareCopy("shared", "09:59");
+    clearDatasetCache("database");
+    loads.push(async () => copy("db"));
+    expect(leadIds(await loadWorld())).toEqual(["db"]);
+    // Only once: later views use what was read.
+    expect(leadIds(await loadWorld())).toEqual(["db"]);
+    expect(getDataset).toHaveBeenCalledTimes(1);
+  });
+
+  it("after a sync, the server that ran it reads the database, keeps the copy and shares it", async () => {
+    shareCopy("previous", "09:00");
+    loads.push(async () => copy("synced"));
+    expect(await warmDatasetCache()).toBe(true);
+    expect((store.copy as Shared).data.leads.map((l) => l.id)).toEqual(["synced"]);
+    expect(leadIds(await loadWorld())).toEqual(["synced"]);
+    expect(getDataset).toHaveBeenCalledTimes(1);
   });
 });
