@@ -7,7 +7,7 @@ import { quickbooksConfigured, salesforceConfigured } from "@/lib/env";
 import { SYNC_SCHEDULE, isBehindSchedule } from "@/lib/integrations/schedule";
 import { fetchAll, supabaseAdmin } from "@/lib/supabase/admin";
 import { createLimiter, fetchAllAfterId, timeSlices } from "@/lib/supabase/paging";
-import { TABLES, emptyTables, isDeletedRow, mergeChanged, onOrAfter, planRead, rawStore, type RawTables, type Row, type TableName } from "./dataset-store";
+import { TABLES, emptyTables, isDeletedRow, mergeChanged, onOrAfter, planRead, rawStore, sequenceActivityFilter, type RawTables, type Row, type TableName } from "./dataset-store";
 import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
 import { isQuoteFileId } from "@/lib/integrations/salesforce/normalize";
 import type {
@@ -69,6 +69,10 @@ interface TableSpec {
   from: string;
   /** Extra PostgREST "or" filter for the full read. */
   extra?: string;
+  /** Extra PostgREST "or" filter for reading changes (deleted rows must still come through). */
+  changedExtra?: string;
+  /** Months per piece of a full read (pieces are read in parallel). Default 3. */
+  sliceMonths?: number;
   /** The same filters as the full read, for one row. */
   keep: (r: Row) => boolean;
 }
@@ -161,6 +165,8 @@ export class SupabaseRepository implements DataRepository {
     // The margin keeps conversations logged shortly before that date.
     const activitiesFrom = laterIso(recent, startOfDayInTz(addDaysToKey(rules.callDataAvailableFrom, -ACTIVITY_MARGIN_DAYS), rules.timezone).toISOString());
     const salesFrom = addDaysToKey(since.toISOString().slice(0, 10), -365);
+    // Sequences: only enrolments and messages that can reach a quote (see sequenceActivityFilter).
+    const sequences = sequenceActivityFilter(laterIso(leadsFrom, activitiesFrom));
 
     // The 3-D builder flag came with a later database update; read without
     // it (every record "not 3-D") until that update has been run.
@@ -204,7 +210,11 @@ export class SupabaseRepository implements DataRepository {
         columns: ACTIVITY_COLUMNS,
         timeColumn: "occurred_at",
         from: activitiesFrom,
-        keep: (r) => !isDeletedRow(r) && onOrAfter(r, "occurred_at", activitiesFrom),
+        extra: sequences.or,
+        changedExtra: `is_deleted.eq.true,${sequences.or}`,
+        // The busiest table: smaller pieces, read side by side.
+        sliceMonths: 1,
+        keep: (r) => !isDeletedRow(r) && onOrAfter(r, "occurred_at", activitiesFrom) && sequences.keep(r),
       },
       // QuickBooks dates have no time, so this one is read whole (it is small).
       sales: useQb
@@ -366,7 +376,7 @@ export class SupabaseRepository implements DataRepository {
     }
     const timeColumn = spec.timeColumn;
     const parts = await Promise.all(
-      timeSlices(spec.from, 3).map((slice) =>
+      timeSlices(spec.from, spec.sliceMonths ?? 3).map((slice) =>
         readLimiter(() =>
           fetchAllAfterId<Row>((after, size) => {
             let q = db.from(spec.table).select(spec.columns).eq("is_deleted", false).gte(timeColumn, slice.from);
@@ -387,6 +397,7 @@ export class SupabaseRepository implements DataRepository {
     return readLimiter(() =>
       fetchAllAfterId<Row>((after, size) => {
         let q = db.from(spec.table).select(columns).gte("synced_at", sinceIso);
+        if (spec.changedExtra) q = q.or(spec.changedExtra);
         if (after) q = q.gt("id", after);
         return q.order("id").limit(size).returns<Row[]>();
       }),

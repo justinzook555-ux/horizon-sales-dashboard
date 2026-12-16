@@ -28,6 +28,43 @@ const cmp = (a: unknown, b: unknown) => {
 
 type Result = { data: unknown; error: { message: string } | null };
 
+/** Split a PostgREST logic list at its top-level commas. */
+function split(list: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let cur = "";
+  for (const ch of list) {
+    if (ch === '"') quoted = !quoted;
+    if (!quoted && ch === "(") depth++;
+    if (!quoted && ch === ")") depth--;
+    if (!quoted && depth === 0 && ch === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+/** The PostgREST "or"/"and" forms the loader uses: eq, neq, gte, not.is.null, nested and(...)/or(...). */
+function logic(op: "or" | "and", list: string): (r: Row) => boolean {
+  const parts = split(list).map((p): ((r: Row) => boolean) => {
+    const nested = /^(and|or)\((.*)\)$/.exec(p);
+    if (nested) return logic(nested[1] as "and" | "or", nested[2]);
+    const m = /^(\w+)\.(eq|neq|gte|not\.is)\.(.*)$/.exec(p);
+    if (!m) throw new Error(`unsupported filter: ${p}`);
+    const [, col, how, raw] = m;
+    const v = raw.startsWith('"') ? raw.slice(1, -1) : raw === "true" ? true : raw === "false" ? false : raw === "null" ? null : raw;
+    if (how === "eq") return (r) => r[col] === v;
+    if (how === "neq") return (r) => r[col] !== null && r[col] !== undefined && r[col] !== v;
+    if (how === "gte") return (r) => r[col] !== null && r[col] !== undefined && cmp(r[col], v) >= 0;
+    if (v !== null) throw new Error(`unsupported filter: ${p}`);
+    return (r) => r[col] !== null && r[col] !== undefined;
+  });
+  return op === "or" ? (r) => parts.some((t) => t(r)) : (r) => parts.every((t) => t(r));
+}
+
 class FakeQuery {
   private tests: ((r: Row) => boolean)[] = [];
   private columns = "*";
@@ -62,11 +99,7 @@ class FakeQuery {
     return this;
   }
   or(expr: string) {
-    // Only the form the loader uses: created_at.gte."<iso>",is_converted.eq.true
-    const m = /^(\w+)\.gte\."([^"]+)",(\w+)\.eq\.true$/.exec(expr);
-    if (!m) throw new Error(`unsupported or(): ${expr}`);
-    const [, col, from, flag] = m;
-    this.tests.push((r) => cmp(r[col], from) >= 0 || r[flag] === true);
+    this.tests.push(logic("or", expr));
     return this;
   }
   order() {
@@ -203,6 +236,11 @@ function seed() {
     act("00T1", "2026-11-02T15:00:00Z"),
     act("00T2", "2025-03-01T15:00:00Z"), // an old email: before the activity window, left out
     act("00T3", "2026-07-01T15:00:00Z"), // inside the 90-day margin: kept
+    // Sequences: only enrolments and messages that can reach a quote, from the day before call data begins.
+    act("seqstart:00Q1:a0Y1:2026-11-02", "2026-11-02T16:00:00Z", { source: "salesforce_sequence", kind: "other" }), // enrolment: kept
+    act("a0X1", "2026-11-09T15:00:00Z", { source: "salesforce_sequence" }), // message on a lead only: left out
+    act("a0X2", "2026-11-09T15:00:00Z", { source: "salesforce_sequence", opportunity_id: "0062" }), // on an opportunity: kept
+    act("seqstart:00Q2:a0Y1:2026-08-01", "2026-08-01T16:00:00Z", { source: "salesforce_sequence", kind: "other" }), // before call data: left out
   ];
   db.sales_transactions = [sale("inv1", "2026-11-10", "rep1"), sale("inv2", "2026-11-11", null)];
 }
@@ -236,7 +274,7 @@ describe("dashboard data: first load", () => {
   it("reads only what the measures use", async () => {
     const ds = await new SupabaseRepository().getDataset(since);
     expect(ds.leads.map((l) => l.id).sort()).toEqual(["00Q1", "00Q3"]);
-    expect(ds.activities.map((a) => a.id).sort()).toEqual(["00T1", "00T3"]);
+    expect(ds.activities.map((a) => a.id).sort()).toEqual(["00T1", "00T3", "a0X2", "seqstart:00Q1:a0Y1:2026-11-02"]);
     expect(ds.opportunities).toHaveLength(2);
     expect(queries.every((q) => !q.changesOnly)).toBe(true);
   });
@@ -258,6 +296,9 @@ describe("dashboard data: refreshing only what changed", () => {
     db.sf_leads.push(lead("00Q5", "2026-12-15T15:06:00Z"));
     Object.assign(db.sales_transactions[1], { rep_id: "rep2", synced_at: stamp() }); // matched to a rep in Settings
     Object.assign(db.sales_transactions[0], { is_deleted: true, synced_at: stamp() }); // voided in QuickBooks
+    Object.assign(db.activities[4], { opportunity_id: "0062", synced_at: stamp() }); // its lead converted: linked, comes in
+    Object.assign(db.activities[5], { is_deleted: true, synced_at: stamp() }); // a message cancelled: goes
+    db.activities.push(act("a0X3", "2026-12-20T15:00:00Z", { source: "salesforce_sequence" })); // new, lead only: stays out
 
     queries.length = 0;
     const refreshed = await repo.getDataset(since);
@@ -268,7 +309,7 @@ describe("dashboard data: refreshing only what changed", () => {
     const full = await repo.getDataset(since);
     expect(norm(refreshed)).toEqual(norm(full));
 
-    expect(refreshed.activities.map((a) => a.id).sort()).toEqual(["00T3", "00T9"]);
+    expect(refreshed.activities.map((a) => a.id).sort()).toEqual(["00T3", "00T9", "a0X1", "seqstart:00Q1:a0Y1:2026-11-02"]);
     expect(refreshed.leads.map((l) => l.id).sort()).toEqual(["00Q1", "00Q2", "00Q3", "00Q5"]);
     expect(refreshed.opportunities.find((o) => o.id === "0062")).toMatchObject({ isWon: true, stage: "Order" });
     expect(refreshed.sales.map((s) => [s.id, s.repId])).toEqual([["inv2", "rep2"]]);

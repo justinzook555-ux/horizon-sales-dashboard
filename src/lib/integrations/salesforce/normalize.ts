@@ -324,6 +324,40 @@ export function sequenceCounted(r: SalesforceRecord, m: SalesforceMapping): bool
   return status !== null && lower(q.countedValues).has(status);
 }
 
+/** What a converted lead became, from sf_leads. */
+export interface Conversion {
+  opportunityId: string | null;
+  accountId: string | null;
+  contactId: string | null;
+}
+
+/** A sequence message linked to a lead only (no opportunity, account or contact). */
+export function needsConversionLink(row: Row): boolean {
+  return row.source === SEQUENCE_SOURCE && row.kind === "email_outbound" && !!row.lead_id && !row.opportunity_id && !row.account_id && !row.contact_id;
+}
+
+/**
+ * A sequence message on a lead that has converted, linked to the
+ * opportunity, account and contact the lead became. Follow-up is judged on
+ * the quotes there, and the dashboard reads only messages linked this way
+ * (sequenceActivityFilter). Anything else is returned unchanged.
+ */
+export function linkToConversion(row: Row, conversions: Map<string, Conversion>): Row {
+  if (!needsConversionLink(row)) return row;
+  const c = conversions.get(String(row.lead_id));
+  if (!c || !(c.opportunityId || c.accountId || c.contactId)) return row;
+  return { ...row, opportunity_id: c.opportunityId, account_id: c.accountId, contact_id: c.contactId };
+}
+
+/** sf_leads rows (converted ones) by id. */
+export function conversionsFrom(rows: Row[]): Map<string, Conversion> {
+  const out = new Map<string, Conversion>();
+  for (const r of rows) {
+    out.set(String(r.id), { opportunityId: str(r.converted_opportunity_id), accountId: str(r.converted_account_id), contactId: str(r.converted_contact_id) });
+  }
+  return out;
+}
+
 /**
  * A Scheduled Sequence record → up to two activity rows, both automated:
  * - the message, an outbound email dated when it is (or was) sent, which

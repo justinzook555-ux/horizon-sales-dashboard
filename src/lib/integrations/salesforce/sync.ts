@@ -6,9 +6,14 @@ import { acquireJob, finishRun, getWatermark, loadSalesforceMapping, setWatermar
 import { ApiLimitError, SalesforceClient, soqlDateTime, soqlString, type SalesforceRecord } from "./client";
 import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
 import { blockingReason, enabledSections, type SalesforceMapping } from "./mapping";
+import { fetchAllAfterId } from "@/lib/supabase/paging";
 import {
+  SEQUENCE_SOURCE,
+  conversionsFrom,
   leadFields,
   leadRow,
+  linkToConversion,
+  needsConversionLink,
   opportunityFields,
   opportunityRow,
   quoteFields,
@@ -145,6 +150,7 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
     let sequencesFailed = false;
     try {
       await syncSequences(ctx, rules.callDataAvailableFrom);
+      await linkConvertedLeads(ctx);
     } catch (e) {
       if (e instanceof OutOfTime || e instanceof ApiLimitError) throw e;
       sequencesFailed = true;
@@ -339,6 +345,12 @@ async function readInto(obj: SalesforceObject, state: string, soql: string, incl
       if (deletedIds.length) await markDeleted("activities", deletedIds);
     } else if (obj === "sequences") {
       rows = earliestById(page.flatMap((r) => sequenceRows(r, m, tz, ctx.sequenceOwners)));
+      // Messages on a lead that has converted belong with the opportunity it became.
+      const leadIds = [...new Set(rows.filter(needsConversionLink).map((r) => String(r.lead_id)))];
+      if (leadIds.length) {
+        const conversions = await convertedLeads(leadIds);
+        rows = rows.map((r) => linkToConversion(r, conversions));
+      }
       // A message imported earlier and since cancelled (or deleted) no longer counts.
       const dropped = page.filter((r) => r.IsDeleted === true || !sequenceCounted(r, m)).map((r) => r.Id);
       if (dropped.length) await markDeleted("activities", dropped);
@@ -434,6 +446,71 @@ async function syncSequences(ctx: SyncContext, callDataFrom: string) {
   const mark = stored && stored.getTime() > start.getTime() ? stored : start;
   const soql = `SELECT ${sequenceFields(ctx.m, ctx.sequenceOwners).join(", ")} FROM ${q.object} WHERE SystemModstamp >= ${soqlDateTime(mark)} ORDER BY SystemModstamp ASC, Id ASC`;
   await readInto("sequences", "sequences", soql, true, ctx);
+}
+
+/** Converted leads among these ids, read from sf_leads (saved earlier in the run). */
+async function convertedLeads(ids: string[]) {
+  const db = supabaseAdmin();
+  const rows: Record<string, unknown>[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data, error } = await db
+      .from("sf_leads")
+      .select("id, converted_opportunity_id, converted_account_id, converted_contact_id")
+      .in("id", ids.slice(i, i + 150))
+      .eq("is_converted", true);
+    if (error) throw new Error(`Reading converted leads failed: ${error.message}`);
+    rows.push(...(data ?? []));
+  }
+  return conversionsFrom(rows);
+}
+
+/**
+ * Sequence messages saved while their lead was still a lead: once it
+ * converts, link them to the opportunity it became (linkToConversion), so
+ * they reach its quotes and the dashboard reads them. Goes through the leads
+ * saved since the last pass (every converted lead the first time); repeating
+ * it changes nothing.
+ */
+async function linkConvertedLeads(ctx: SyncContext) {
+  if (!ctx.enabled.has("sequences") || !ctx.m.sequences.object) return;
+  const db = supabaseAdmin();
+  const started = Date.now();
+  const mark = await getWatermark("salesforce", "sequence_links");
+  const leads = await fetchAllAfterId<Record<string, unknown>>((after, size) => {
+    let q = db.from("sf_leads").select("id, converted_opportunity_id, converted_account_id, converted_contact_id").eq("is_converted", true);
+    if (mark) q = q.gte("synced_at", mark.toISOString());
+    if (after) q = q.gt("id", after);
+    return q.order("id").limit(size);
+  });
+  const conversions = conversionsFrom(leads);
+  const ids = [...conversions.keys()];
+  let linked = 0;
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    const rows = await fetchAllAfterId<Record<string, unknown>>((after, size) => {
+      let q = db
+        .from("activities")
+        .select("*")
+        .eq("source", SEQUENCE_SOURCE)
+        .eq("kind", "email_outbound")
+        .eq("is_deleted", false)
+        .in("lead_id", chunk)
+        .is("opportunity_id", null)
+        .is("account_id", null)
+        .is("contact_id", null);
+      if (after) q = q.gt("id", after);
+      return q.order("id").limit(size);
+    });
+    const changed = rows.map((r) => linkToConversion(r, conversions)).filter((r) => !needsConversionLink(r));
+    if (changed.length) linked += await upsertChunks("activities", changed.map((r) => ({ ...r, synced_at: new Date().toISOString() })));
+    if (Date.now() > ctx.deadline) {
+      ctx.run.details = { ...ctx.run.details, sequence_links: { leads: ids.length, linked, stoppedEarly: true } };
+      throw new OutOfTime();
+    }
+  }
+  // A little overlap, so a lead saved while this pass began is not missed.
+  await setWatermark("salesforce", "sequence_links", new Date(started - 5 * 60_000));
+  ctx.run.details = { ...ctx.run.details, sequence_links: { leads: ids.length, linked } };
 }
 
 /** Bookmark of a one-off pass that has finished. */

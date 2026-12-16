@@ -3,7 +3,8 @@ import { buildActionItems } from "@/lib/metrics/action-center";
 import { computeFollowUp } from "@/lib/metrics/follow-up";
 import { computeSpeedToContact } from "@/lib/metrics/speed-to-contact";
 import { DEFAULT_SALESFORCE_MAPPING, enabledSections, sectionProblems, type SalesforceMapping } from "@/lib/integrations/salesforce/mapping";
-import { SEQUENCE_SOURCE, sequenceFields, sequenceRows } from "@/lib/integrations/salesforce/normalize";
+import { SEQUENCE_SOURCE, conversionsFrom, linkToConversion, needsConversionLink, sequenceFields, sequenceRows } from "@/lib/integrations/salesforce/normalize";
+import { SEQUENCE_ACTIVITY_SOURCE, sequenceActivityFilter } from "@/lib/data/supabase/dataset-store";
 import { checkSequenceMapping, missingFields, sequenceOwnerPaths } from "@/lib/integrations/salesforce/sync";
 import type { ObjectDescribe } from "@/lib/integrations/salesforce/client";
 import type { Activity } from "@/lib/domain/types";
@@ -312,5 +313,74 @@ describe("sequences count as follow-up after a quote", () => {
     const o = opp({ ownerId: REP_A, leadId: l.id, is3d: true });
     const c = ctx({ leads: [l], opportunities: [o], quotes: [quote(o.id, et("2026-10-06", "10:00"))], activities: [seq({ ownerId: REP_A, occurredAt: et("2026-10-12", "00:00"), leadId: l.id })] }, asOf);
     expect(computeFollowUp(c, ONLY_A, R).passed.value).toBe(0);
+  });
+});
+
+describe("what the dashboard reads of sequences (keeps it loading)", () => {
+  const FROM = "2026-09-15T04:00:00.000Z";
+  const { or, keep } = sequenceActivityFilter(FROM);
+  const row = (p: Record<string, unknown>) => ({ id: "x", source: SEQUENCE_SOURCE, kind: "email_outbound", occurred_at: "2026-12-15T15:00:00.000Z", lead_id: "00Q1", opportunity_id: null, account_id: null, contact_id: null, ...p });
+
+  it("uses the sync's source name", () => {
+    expect(SEQUENCE_ACTIVITY_SOURCE).toBe(SEQUENCE_SOURCE);
+  });
+
+  it("keeps enrolments and messages linked to an opportunity, account or contact", () => {
+    expect(keep(row({ kind: "other", id: "seqstart:00Q1:a:2026-12-13" }))).toBe(true);
+    expect(keep(row({ opportunity_id: "0061" }))).toBe(true);
+    expect(keep(row({ account_id: "0011" }))).toBe(true);
+    expect(keep(row({ contact_id: "0031" }))).toBe(true);
+  });
+
+  it("leaves out messages on a lead only, and anything before call data begins", () => {
+    expect(keep(row({}))).toBe(false);
+    expect(keep(row({ opportunity_id: "" }))).toBe(false);
+    expect(keep(row({ kind: "other", occurred_at: "2026-09-01T15:00:00.000Z" }))).toBe(false);
+    expect(keep(row({ opportunity_id: "0061", occurred_at: "2026-09-01T15:00:00.000Z" }))).toBe(false);
+  });
+
+  it("passes every other activity unchanged", () => {
+    expect(keep({ id: "t", source: "salesforce_task", kind: "call", occurred_at: "2026-01-01T00:00:00.000Z", lead_id: "00Q1" })).toBe(true);
+    expect(keep({ id: "e", source: "salesforce_email", kind: "email_outbound", occurred_at: "2026-12-15T15:00:00.000Z" })).toBe(true);
+  });
+
+  it("asks the database for the same rows", () => {
+    expect(or).toBe(
+      `source.neq.salesforce_sequence,and(occurred_at.gte."${FROM}",or(kind.eq.other,opportunity_id.not.is.null,account_id.not.is.null,contact_id.not.is.null))`,
+    );
+  });
+});
+
+describe("linking a converted lead's sequence messages", () => {
+  const conversions = conversionsFrom([
+    { id: "00Q1", converted_opportunity_id: "0061", converted_account_id: "0011", converted_contact_id: "0031" },
+    { id: "00Q2", converted_opportunity_id: null, converted_account_id: null, converted_contact_id: null },
+  ]);
+  const msg = (p: Record<string, unknown>) => ({ id: "a0X1", source: SEQUENCE_SOURCE, kind: "email_outbound", lead_id: "00Q1", opportunity_id: null, account_id: null, contact_id: null, ...p });
+
+  it("links a message on a converted lead to what the lead became", () => {
+    expect(needsConversionLink(msg({}))).toBe(true);
+    const linked = linkToConversion(msg({}), conversions);
+    expect(linked).toMatchObject({ lead_id: "00Q1", opportunity_id: "0061", account_id: "0011", contact_id: "0031" });
+    expect(needsConversionLink(linked)).toBe(false);
+    expect(sequenceActivityFilter("2026-01-01T00:00:00.000Z").keep({ ...linked, occurred_at: "2026-12-15T15:00:00.000Z" })).toBe(true);
+  });
+
+  it("leaves alone leads not converted, enrolments, linked messages and other activities", () => {
+    expect(linkToConversion(msg({ lead_id: "00Q9" }), conversions).opportunity_id).toBeNull();
+    expect(linkToConversion(msg({ lead_id: "00Q2" }), conversions).opportunity_id).toBeNull();
+    expect(linkToConversion(msg({ kind: "other" }), conversions).opportunity_id).toBeNull();
+    expect(linkToConversion(msg({ opportunity_id: "0069" }), conversions)).toMatchObject({ opportunity_id: "0069", account_id: null });
+    expect(linkToConversion(msg({ source: "salesforce_task" }), conversions).opportunity_id).toBeNull();
+  });
+
+  it("a linked message still completes the quote's follow-up window", () => {
+    const asOf = et("2026-10-30", "12:00");
+    const R = range("2026-10-01", "2026-10-31");
+    const l = lead({ ownerId: REP_A, createdAt: et("2026-10-01", "09:00") });
+    const o = opp({ ownerId: REP_A, leadId: l.id });
+    const linked = seq({ ownerId: REP_A, occurredAt: et("2026-10-12", "00:00"), leadId: l.id, opportunityId: o.id });
+    const c = ctx({ leads: [l], opportunities: [o], quotes: [quote(o.id, et("2026-10-06", "10:00"))], activities: [linked] }, asOf);
+    expect(computeFollowUp(c, ONLY_A, R).passed.value).toBe(100);
   });
 });

@@ -120,7 +120,11 @@ unknown rather than understated.
   such as sequences* (on), including the messages in the lead's *Sequence
   History*, sent or scheduled, dated by *Scheduled Date (Time)*: a scheduled
   message counts once that time has come. Being put on a sequence is not a
-  follow-up by itself. The windows always run from the first quote: a
+  follow-up by itself. Only messages that can reach a quote are read: ones
+  Salesforce links to an opportunity, account or contact, and ones on a lead
+  that has converted (the sync links those to the opportunity it became).
+  Messages on leads that never converted are left out, which keeps the
+  dashboard fast. The windows always run from the first quote: a
   revision doesn't restart them.
 - **When only a phone call counts** (management decision, December 2026):
   on a *3-D builder quote* (its opportunity, or the lead it came from, is

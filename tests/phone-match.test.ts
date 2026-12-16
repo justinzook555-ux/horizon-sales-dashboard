@@ -223,7 +223,7 @@ describe("sequence emails", () => {
     expect(fu.rows[0]).toMatchObject({ passed: true });
     const check = computeDataChecks(c, range("2026-10-01", "2026-10-31")).checks.find((x) => x.key === "sequences")!;
     expect(check.level).toBe("ok");
-    expect(check.finding).toContain("1 sequence messages (a lead's Sequence History) were due in this period.");
+    expect(check.finding).toContain("1 sequence messages to leads that became opportunities (a lead's Sequence History) were due in this period.");
     expect(check.finding).toContain("earned the credit on 1 of 1 judged quotes, and were the only follow-up on 1");
   });
 

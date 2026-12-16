@@ -337,8 +337,10 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
   const sequencesContact = ctx.rules.firstContactCountsSequences;
   const sequenceText =
     sequenceMessages === 0
-      ? "No sequence messages (a lead's Sequence History) were imported for this period."
-      : `${int(sequenceMessages)} sequence messages (a lead's Sequence History) were due in this period${leadRows.length > 0 ? `; ${int(leadsOnSequence)} of ${int(leadRows.length)} new leads were put on a sequence${sequencesContact ? ", which counts as first contact" : " (that doesn't count as first contact under the current rules)"}` : ""}.`;
+      ? leadsOnSequence > 0
+        ? `No sequence messages to leads that became opportunities were due in this period; ${int(leadsOnSequence)} of ${int(leadRows.length)} new leads were put on a sequence${sequencesContact ? ", which counts as first contact" : " (that doesn't count as first contact under the current rules)"}.`
+        : "No sequence messages (a lead's Sequence History) were imported for this period."
+      : `${int(sequenceMessages)} sequence messages to leads that became opportunities (a lead's Sequence History) were due in this period${leadRows.length > 0 ? `; ${int(leadsOnSequence)} of ${int(leadRows.length)} new leads were put on a sequence${sequencesContact ? ", which counts as first contact" : " (that doesn't count as first contact under the current rules)"}` : ""}.`;
   const followUpText = !sequencesCount
     ? "Automated emails don't count as follow-up under the current rules."
     : automatedEmailsSent === 0
@@ -347,14 +349,14 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
   checks.push({
     key: "sequences",
     title: "Sequences and other automated emails",
-    level: !sequencesCount && !sequencesContact ? "info" : sequenceMessages === 0 ? "warning" : "ok",
+    level: !sequencesCount && !sequencesContact ? "info" : sequenceMessages === 0 && leadsOnSequence === 0 ? "warning" : "ok",
     finding: `${sequenceText} ${followUpText}`,
     advice:
-      sequenceMessages === 0 && (sequencesCount || sequencesContact)
+      sequenceMessages === 0 && leadsOnSequence === 0 && (sequencesCount || sequencesContact)
         ? "Sequence messages are read from each lead's Sequence History once Connections & data → Sequences is filled in and ticked Verified; then press Sync now. If the latest sync message says Sequence History could not be read, check the field names there."
         : null,
     figures: [
-      { label: "Sequence messages due", value: int(sequenceMessages) },
+      { label: "Sequence messages due (opportunities)", value: int(sequenceMessages) },
       { label: "New leads put on one", value: int(leadsOnSequence) },
       { label: "Automated emails sent", value: int(automatedEmailsSent) },
       { label: "Quotes credited by one", value: int(fuBySequence) },

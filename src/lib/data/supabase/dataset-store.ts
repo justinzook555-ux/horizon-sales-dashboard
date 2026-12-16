@@ -64,6 +64,32 @@ export const onOrAfter = (r: Row, column: string, fromIso: string) => {
   return typeof v === "string" && Date.parse(v) >= Date.parse(fromIso);
 };
 
+/** The Salesforce sync's source for sequence rows (SEQUENCE_SOURCE there). */
+export const SEQUENCE_ACTIVITY_SOURCE = "salesforce_sequence";
+
+const linked = (v: unknown) => typeof v === "string" && v.length > 0;
+
+/**
+ * The sequence rows the dashboard reads. Almost every lead is put on a
+ * sequence, each with several messages: about 100,000 rows in four months at
+ * Horizon, and reading them all stopped the dashboard loading (16 Dec 2026).
+ * Only these can count, from `fromIso` (the day before call data begins):
+ * - enrolments ("put on a sequence"), for first contact;
+ * - messages linked to an opportunity, account or contact, for follow-up:
+ *   follow-up is judged on quotes, and the sync links a converted lead's
+ *   messages to the opportunity it became.
+ * `or` is the database filter; `keep` the same test on one row (keep the two
+ * in step). Other activities pass both unchanged.
+ */
+export function sequenceActivityFilter(fromIso: string): { or: string; keep: (r: Row) => boolean } {
+  return {
+    or: `source.neq.${SEQUENCE_ACTIVITY_SOURCE},and(occurred_at.gte."${fromIso}",or(kind.eq.other,opportunity_id.not.is.null,account_id.not.is.null,contact_id.not.is.null))`,
+    keep: (r) =>
+      r.source !== SEQUENCE_ACTIVITY_SOURCE ||
+      (onOrAfter(r, "occurred_at", fromIso) && (r.kind === "other" || linked(r.opportunity_id) || linked(r.account_id) || linked(r.contact_id))),
+  };
+}
+
 const g = globalThis as unknown as { __hzRawStore?: RawStore };
 export const rawStore = {
   get: (): RawStore | undefined => g.__hzRawStore,

@@ -17,8 +17,8 @@ import type { Dataset } from "@/lib/domain/types";
  * its own; snapshot-store.ts does the saving and loading.
  */
 
-/** Bumped whenever the record format changes, so an older file is never misread. */
-export const SNAPSHOT_VERSION = 1;
+/** Bumped whenever the record format or what goes in it changes, so an older file is never used (2: fewer sequence rows, 16 Dec 2026). */
+export const SNAPSHOT_VERSION = 2;
 
 export interface SnapshotMeta {
   v: number;
