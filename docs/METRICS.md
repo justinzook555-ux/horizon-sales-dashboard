@@ -99,9 +99,10 @@ is the figure it was judged on.
   many new ones in a row (assuming no other misses). Once a period, or the
   quotes a category judges, can no longer change, it says so instead.
 - **Big score color:** green 80% and up, yellow 70–79%, red below 70%.
-- **Could earn a point** (Action Center): the salesperson's circle in that
-  category is red but can still turn green, and the item is still within
-  its deadline (a returned call always adds to outbound calls).
+- **Could earn a point** (salesperson pages' next actions): the
+  salesperson's circle in that category is red but can still turn green,
+  and the item is still within its deadline (a returned call always adds to
+  outbound calls). The Action Center shows the last touch instead (below).
 
 The team page, rep pages, TV mode, leaderboard and exports all read the
 same scores.
@@ -334,9 +335,30 @@ missed.
 - **Look-backs:** leads 30 days, quotes 60 days, missed calls 7 days (as
   before). Inside the 30-day window, an item already on someone's list
   stays until it is done, even after it passes the look-back.
-- **Order:** **Today's tasks** first (due by close of business today, plus
-  anything postponed to today), then Overdue, then Coming up. Today's
-  tasks always shows, with "Nothing due today" when it's empty.
+- **One line per customer** (the maintainer's decision, 17 December 2026).
+  A customer's open items (for example a quote follow-up and a check-in on
+  the same quote, or follow-ups on two quotes) share one line under the
+  customer's name, most pressing first, so no name is listed twice. Lines
+  are per salesperson; callers that couldn't be matched to a customer keep
+  a line each. One check-off covers the line: each item is still checked
+  against the data on its own, whatever the data proves is Verified
+  Complete, and one explanation covers the rest (each item then goes to
+  review, with its own history). Follow Up Later moves the whole line to
+  Scheduled. The counts on the tab and each section are lines (customers).
+- **Last touch** (in place of "Could earn a point" and "Late: won't change
+  the score"): the latest contact recorded with the customer on that
+  line's records, with its date and who did it, e.g. "You called · left a
+  voicemail", "Customer emailed: “Re: your quote”", "You logged a call:
+  “subject”", "Sequence email sent". If a quote went out after the last
+  contact, it shows "Quote sent". Under the customer's name: the
+  opportunity's Stage, or the lead's Status, from Salesforce. Call notes
+  and email text aren't brought in from Salesforce, so the subject line is
+  what is shown.
+- **Order:** **Today's tasks** first (due today, plus anything postponed to
+  today), then Overdue, then Coming up; a line goes where its most pressing
+  item belongs. Today's tasks always shows, with "Nothing due today" when
+  it's empty. A follow-up window that closes at midnight is today's work on
+  its last day ("By the end of today"), and its dates show that last day.
 - **Verified Complete.** The checkbox asks the data, using the same rules
   as the score: a first contact needs a logged outbound call, a personal
   email or a sequence; a follow-up needs qualifying follow-up dated inside
@@ -366,7 +388,7 @@ missed.
   left undone (taken off after 30 days);
   explanations are normal and aren't treated as misconduct.
 - **Follow Up Later**: tomorrow, 3 days, 1 week, 2 weeks, 30 days or a
-  chosen date (up to 90 days), with a reason. The item moves to Scheduled
+  chosen date (up to 90 days), with a reason. The customer's line moves to Scheduled
   and returns by itself on that day; the original due date is kept. The
   **third** postponement of the same item flags it for management (the
   maintainer's decision, 16 December 2026).

@@ -10,7 +10,7 @@ import { NativeSelect } from "@/components/ui/input";
 import { canExport } from "@/lib/auth/permissions";
 import { dayLabel } from "@/lib/checklist-text";
 import { requireViewer } from "@/lib/auth/session";
-import { getChecklistPage, type CompletedView, type RowView, type Tab } from "@/lib/services/checklist";
+import { getChecklistPage, type CompletedView, type CustomerRowView, type RowView, type Tab } from "@/lib/services/checklist";
 import type { SearchParams } from "@/lib/services/filters";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +20,7 @@ export const maxDuration = 300;
 export const metadata: Metadata = { title: "Action Center" };
 
 const GROUP_NOTE: Record<RowView["group"], string> = {
-  today: "Due by close of business today, plus anything postponed to today.",
+  today: "Due today, plus anything postponed to today. One line per customer.",
   overdue: "Past the deadline. Still worth doing now.",
   upcoming: "Can be done now; the deadline is a later day.",
 };
@@ -34,7 +34,7 @@ const COMPLETED_KINDS = [
   { id: "approved", label: "Management-approved" },
 ] as const;
 
-function groupRows(rows: RowView[]): RowGroup[] {
+function groupRows(rows: CustomerRowView[]): RowGroup[] {
   // Today's tasks always lead the list, even when there are none.
   return (["today", "overdue", "upcoming"] as const).map((g) => ({
     key: g,
@@ -154,7 +154,7 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
             </section>
           )}
           <ChecklistRows
-            groups={groupRows(d.actions)}
+            groups={groupRows(d.customers)}
             showRep={showRep}
             reasons={d.reasons}
             today={d.today}
@@ -191,7 +191,7 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
       {tab === "scheduled" && (
         <ChecklistRows
           mode="scheduled"
-          groups={[{ key: "scheduled", title: "Scheduled follow-ups", note: "Each comes back to the list by itself on the day shown. The original due date stays on record.", rows: d.scheduled }]}
+          groups={[{ key: "scheduled", title: "Scheduled follow-ups", note: "Each comes back to the list by itself on the day shown. The original due date stays on record.", rows: d.scheduledCustomers }]}
           showRep={showRep}
           reasons={d.reasons}
           today={d.today}

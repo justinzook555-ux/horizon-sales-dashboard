@@ -24,10 +24,9 @@ import {
   type TaskEventType,
 } from "@/lib/data/checklist-types";
 import { salesforceRecordUrl } from "@/lib/env";
-import { buildChecklist, checklistWindowStart, describeActivity, findTask, taskActivity, TASK_ACTION_LABEL, TASK_ACTIONS, type ChecklistTask, type Evidence, type TaskAction } from "@/lib/metrics/checklist";
-import { BOARD_LABEL } from "@/lib/scoreboard";
+import { buildChecklist, checklistWindowStart, describeActivity, describeTouch, findTask, isLoggedCall, taskActivity, TASK_ACTION_LABEL, TASK_ACTIONS, type ChecklistTask, type Evidence, type TaskAction } from "@/lib/metrics/checklist";
 import { addDaysToKey, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
-import { frame, recoverableCircles } from "./dashboard";
+import { frame } from "./dashboard";
 import { parseFilterState, resolveFilters, type SearchParams } from "./filters";
 import { loadWorld, type World } from "./world";
 
@@ -240,11 +239,11 @@ export interface RowView {
   group: "overdue" | "today" | "upcoming";
   dueLabel: string;
   daysOverdue: number | null;
-  /** "Late: won't change the score", or null. */
-  lateNote: string | null;
-  scoreLabel: string;
-  couldEarn: boolean;
   lastActivity: string;
+  /** The latest contact with the customer on this item's records, or the quote going out. */
+  lastTouch: TouchView | null;
+  /** Where it stands in Salesforce ("Stage: Quote Sent", "Status: Working"), or null. */
+  stage: string | null;
   url: string | null;
   state: StoredTaskState;
   managerNote: string | null;
@@ -258,6 +257,91 @@ export interface RowView {
   explanation: string | null;
   reason: string | null;
   verifiable: boolean;
+}
+
+export interface TouchView {
+  /** What it was ("You called · no answer", "Customer emailed: “Re: your quote”"). */
+  text: string;
+  /** When ("Dec 12, 2:15 PM"). */
+  when: string;
+  /** "Today", "Yesterday", "5 days ago". */
+  ago: string;
+  /** For picking the latest across a customer's items. */
+  at: number;
+}
+
+/**
+ * A customer's line on the checklist: everything open for that customer,
+ * shown once (the maintainer's decision, 17 December 2026: one name per
+ * customer, not one line per task). One check-off, one Follow Up Later and
+ * one explanation cover every item on the line; each item is still verified,
+ * recorded and reviewed on its own.
+ */
+export interface CustomerRowView {
+  key: string;
+  repId: string;
+  repName: string;
+  customerName: string;
+  recordLabel: string;
+  stage: string | null;
+  url: string | null;
+  /** The most pressing of the customer's items. */
+  group: RowView["group"];
+  dueLabel: string;
+  daysOverdue: number | null;
+  /** Most pressing first. */
+  items: RowView[];
+  lastTouch: TouchView | null;
+  canAct: boolean;
+  returned: boolean;
+  reopened: boolean;
+  managerNotes: string[];
+  snoozeCount: number;
+  snoozeUntil: string | null;
+  snoozeReason: string | null;
+}
+
+/** Same person, same salesperson: the line a customer's items share. Callers we couldn't match stay on their own lines. */
+function customerKey(r: RowView, extra = ""): string {
+  const name = r.customerName.trim().toLowerCase().replace(/\s+/g, " ");
+  const known = name && name !== "unknown caller";
+  return `c|${r.repId}|${known ? name : r.key}${extra ? `|${extra}` : ""}`;
+}
+
+/** Puts each customer's items on one line, keeping the order of the first (most pressing) item. */
+export function byCustomer(rows: RowView[], extra: (r: RowView) => string = () => ""): CustomerRowView[] {
+  const lines = new Map<string, RowView[]>();
+  for (const r of rows) {
+    const k = customerKey(r, extra(r));
+    lines.set(k, [...(lines.get(k) ?? []), r]);
+  }
+  return [...lines].map(([key, items]) => {
+    const first = items[0];
+    const touches = items.map((i) => i.lastTouch).filter((t): t is TouchView => t !== null);
+    const lastTouch = touches.reduce<TouchView | null>((best, t) => (!best || t.at > best.at ? t : best), null);
+    const backs = items.map((i) => i.snoozeUntil).filter((d): d is string => d !== null).sort();
+    return {
+      key,
+      repId: first.repId,
+      repName: first.repName,
+      customerName: first.customerName,
+      recordLabel: first.recordLabel,
+      stage: first.stage,
+      url: first.url,
+      group: first.group,
+      dueLabel: first.dueLabel,
+      daysOverdue: first.daysOverdue,
+      items,
+      lastTouch,
+      canAct: items.every((i) => i.canAct),
+      returned: items.some((i) => i.returned),
+      reopened: items.some((i) => i.state === "reopened"),
+      managerNotes: [...new Set(items.filter((i) => i.state === "reopened" && i.managerNote).map((i) => i.managerNote!))],
+      snoozeCount: Math.max(...items.map((i) => i.snoozeCount)),
+      snoozeUntil: backs[0] ?? null,
+      snoozeReason: items.find((i) => i.snoozeReason)?.snoozeReason ?? null,
+    };
+  });
 }
 
 export interface CompletedView {
@@ -358,6 +442,11 @@ function fmtWhen(d: Date | string, tz: string): string {
   return `${fmtDay(d, tz)}, ${fmtTime(d, tz)}`;
 }
 
+/** The last moment a deadline allows: a deadline at midnight ends the day before. */
+function lastDay(d: Date): Date {
+  return new Date(d.getTime() - 1);
+}
+
 function ago(d: Date | null, now: Date, tz: string): string {
   if (!d) return "No recorded contact";
   const days = Math.round((startOfDayInTz(dateKeyInTz(now, tz), tz).getTime() - startOfDayInTz(dateKeyInTz(d, tz), tz).getTime()) / 86_400_000);
@@ -390,10 +479,20 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
   const scopeRep = ownOnly ? viewer.repId : filters.repId && ctx.repById.has(filters.repId) ? filters.repId : null;
   const repIds = scopeRep ? [scopeRep] : ctx.reps.map((r) => r.id);
   const verifiedData = new Set<string>(w.rules.scorecard.scoredMetrics);
-  const active = new Set<string>(w.rules.scorecard.scoredMetrics);
   const today = dateKeyInTz(w.asOf, tz);
-  const red = recoverableCircles(w, repIds, filters.productLine, filters.range);
   const now = w.asOf;
+  const who = (ownerId: string) =>
+    viewer.repId && ownerId === viewer.repId ? "You" : (ctx.repById.get(ownerId)?.name ?? w.allReps.find((r) => r.id === ownerId)?.name ?? "A teammate");
+  /** The latest contact, or the quote going out if that came after it. */
+  const touchFor = (t: ChecklistTask): TouchView | null => {
+    const a = t.lastTouch;
+    if (t.lastQuoteAt && (!a || t.lastQuoteAt.getTime() > a.occurredAt.getTime())) {
+      return { text: "Quote sent", when: fmtWhen(t.lastQuoteAt, tz), ago: ago(t.lastQuoteAt, now, tz), at: t.lastQuoteAt.getTime() };
+    }
+    if (!a) return null;
+    // A call logged by hand has its day but no real time.
+    return { text: describeTouch(a, who), when: isLoggedCall(a) ? fmtDay(a.occurredAt, tz) : fmtWhen(a.occurredAt, tz), ago: ago(a.occurredAt, now, tz), at: a.occurredAt.getTime() };
+  };
 
   const toRow = (t: ChecklistTask, s: StoredTask | undefined): RowView => {
     const due = t.due;
@@ -408,11 +507,12 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
         ? "As soon as possible"
         : `Since ${fmtDay(t.openedAt, tz)}`
       : group === "today"
-        ? `By ${fmtTime(due, tz)} today`
+        ? fmtTime(due, tz) === "12:00 AM"
+          ? "By the end of today"
+          : `By ${fmtTime(due, tz)} today`
         : group === "upcoming"
-          ? `By ${fmtDay(due, tz, true)}`
-          : `Was due ${fmtDay(due, tz)}`;
-    const scored = t.category !== null && active.has(t.category);
+          ? `By ${fmtDay(lastDay(due), tz, true)}`
+          : `Was due ${fmtDay(lastDay(due), tz)}`;
     const snoozedBack = s?.state === "snoozed" && s.snoozeUntil !== null && s.snoozeUntil <= today;
     return {
       key: t.key,
@@ -428,10 +528,9 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
       group,
       dueLabel,
       daysOverdue,
-      lateNote: t.late && scored ? "Late: won't change the score" : null,
-      scoreLabel: scored ? BOARD_LABEL[t.category!] : "Not scored",
-      couldEarn: scored && !t.late && (t.timing !== "overdue" || t.category === "outbound_calls") && Boolean(red.get(t.repId)?.has(t.category!)),
       lastActivity: ago(t.lastActivityAt, now, tz),
+      lastTouch: touchFor(t),
+      stage: t.stage ? `${t.recordType === "Lead" ? "Status" : "Stage"}: ${t.stage}` : null,
       url: urlFor(t.recordType, t.recordId),
       state: snoozedBack ? "open" : (s?.state ?? "open"),
       managerNote: s?.managerNote ?? null,
@@ -457,6 +556,9 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
   const actions = listed.filter((r) => r.state === "open" || r.state === "reopened").sort(byDue);
   const clarifications = listed.filter((r) => r.state === "clarification");
   const scheduled = listed.filter((r) => r.state === "snoozed").sort((a, b) => (a.snoozeUntil ?? "").localeCompare(b.snoozeUntil ?? ""));
+  // One line per customer (and, when scheduled, per day it comes back).
+  const customers = byCustomer(actions);
+  const scheduledCustomers = byCustomer(scheduled, (r) => r.snoozeUntil ?? "");
   // Tasks resting on data management hasn't verified: kept off salespeople's lists.
   const unverified = admin || (!ownOnly && isManager(viewer)) ? rows.filter((r) => !r.verifiable && (r.state === "open" || r.state === "reopened")).sort(byDue) : [];
 
@@ -644,10 +746,12 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
     actor,
     ownOnly,
     today,
-    counts: { actions: actions.length, clarifications: clarifications.length, scheduled: scheduled.length, review: reviewBadge },
+    counts: { actions: customers.length, clarifications: clarifications.length, scheduled: scheduledCustomers.length, review: reviewBadge },
     actions,
+    customers,
     clarifications,
     scheduled,
+    scheduledCustomers,
     unverified,
     completed,
     kind,
@@ -733,7 +837,19 @@ async function markVerified(w: World, a: Actor, t: ChecklistTask, s: StoredTask)
 /** Checking the box: proved by the data straight away, or the salesperson is asked to explain. */
 export async function checkOff(viewer: Viewer, key: string): Promise<CheckResult> {
   const a = requireActor(viewer);
+  return checkOffIn(await loadWorld(), a, key);
+}
+
+/** Every item on a customer's line at once: each is still proved (or not) on its own. */
+export async function checkOffMany(viewer: Viewer, keys: string[]): Promise<{ key: string; result: CheckResult }[]> {
+  const a = requireActor(viewer);
   const w = await loadWorld();
+  const out: { key: string; result: CheckResult }[] = [];
+  for (const key of keys) out.push({ key, result: await checkOffIn(w, a, key) });
+  return out;
+}
+
+async function checkOffIn(w: World, a: Actor, key: string): Promise<CheckResult> {
   const found = await load(w, a, key);
   if (!found) return { kind: "gone" };
   const { t, s } = found;
@@ -751,11 +867,23 @@ export async function checkOff(viewer: Viewer, key: string): Promise<CheckResult
 
 /** Completing with an explanation when the data can't prove it. Goes to the administrator's review list. */
 export async function explainCompletion(viewer: Viewer, key: string, reason: string, text: string): Promise<CheckResult> {
+  return (await explainMany(viewer, [key], reason, text))[0].result;
+}
+
+/** One explanation for the items on a customer's line the data couldn't prove. Each goes to review on its own. */
+export async function explainMany(viewer: Viewer, keys: string[], reason: string, text: string): Promise<{ key: string; result: CheckResult }[]> {
   const a = requireActor(viewer);
-  if (!isCompletionReason(reason)) return { kind: "error", message: "Choose a reason from the list." };
+  const refuse = (message: string) => keys.map((key) => ({ key, result: { kind: "error" as const, message } }));
+  if (!isCompletionReason(reason)) return refuse("Choose a reason from the list.");
   const problem = explanationProblem(text);
-  if (problem) return { kind: "error", message: problem };
+  if (problem) return refuse(problem);
   const w = await loadWorld();
+  const out: { key: string; result: CheckResult }[] = [];
+  for (const key of keys) out.push({ key, result: await explainIn(w, a, key, reason, text) });
+  return out;
+}
+
+async function explainIn(w: World, a: Actor, key: string, reason: string, text: string): Promise<CheckResult> {
   const found = await load(w, a, key);
   if (!found) return { kind: "gone" };
   const { t, s } = found;
@@ -784,6 +912,11 @@ export async function explainCompletion(viewer: Viewer, key: string, reason: str
 
 /** Follow Up Later: off today's list until the chosen day. Never changes the original deadline or any score. */
 export async function postpone(viewer: Viewer, key: string, until: string, reason: string): Promise<{ ok: true; until: string } | { ok: false; message: string }> {
+  return postponeMany(viewer, [key], until, reason);
+}
+
+/** Follow Up Later for every item on a customer's line. */
+export async function postponeMany(viewer: Viewer, keys: string[], until: string, reason: string): Promise<{ ok: true; until: string } | { ok: false; message: string }> {
   const a = requireActor(viewer);
   const problem = postponeProblem(reason);
   if (problem) return { ok: false, message: problem };
@@ -791,6 +924,14 @@ export async function postpone(viewer: Viewer, key: string, until: string, reaso
   const today = dateKeyInTz(new Date(), w.rules.timezone);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(until) || until <= today) return { ok: false, message: "Choose a day after today." };
   if (until > addDaysToKey(today, MAX_POSTPONE_DAYS)) return { ok: false, message: `Choose a day within ${MAX_POSTPONE_DAYS} days.` };
+  for (const key of keys) {
+    const r = await postponeIn(w, a, key, until, reason);
+    if (!r.ok) return r;
+  }
+  return { ok: true, until };
+}
+
+async function postponeIn(w: World, a: Actor, key: string, until: string, reason: string): Promise<{ ok: true; until: string } | { ok: false; message: string }> {
   const found = await load(w, a, key);
   if (!found) return { ok: false, message: "This item is no longer on the Action Center." };
   const { s } = found;
@@ -802,8 +943,21 @@ export async function postpone(viewer: Viewer, key: string, until: string, reaso
 
 /** Undo an accidental check-off, shortly after. The history keeps both steps. */
 export async function undoCompletion(viewer: Viewer, key: string): Promise<{ ok: boolean; message?: string }> {
+  return undoMany(viewer, [key]);
+}
+
+/** Undo for a customer's line explained just now: every item on it. */
+export async function undoMany(viewer: Viewer, keys: string[]): Promise<{ ok: boolean; message?: string }> {
   const a = requireActor(viewer);
   const w = await loadWorld();
+  for (const key of keys) {
+    const r = await undoIn(w, a, key);
+    if (!r.ok) return r;
+  }
+  return { ok: true };
+}
+
+async function undoIn(w: World, a: Actor, key: string): Promise<{ ok: boolean; message?: string }> {
   const s = (await w.repo.getChecklistTasks({ keys: [key] }))[0];
   if (!s || s.state !== "done" || s.verification !== "manual") {
     return { ok: false, message: s?.verification === "verified" ? "The activity is in Salesforce, so this one stays complete." : "This item can't be undone." };

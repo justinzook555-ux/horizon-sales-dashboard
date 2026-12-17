@@ -94,6 +94,12 @@ export interface ChecklistTask {
   category: ScoreMetricKey | null;
   dependsOn: ScoreMetricKey;
   lastActivityAt: Date | null;
+  /** The latest genuine contact on the customer's records, for the "Last touch" line. */
+  lastTouch: Activity | null;
+  /** For quotes: when the latest version was sent. */
+  lastQuoteAt: Date | null;
+  /** Where it stands in Salesforce: the opportunity's stage or the lead's status. */
+  stage: string | null;
   status: TaskStatus;
   evidence: Evidence | null;
   /** When still open: why nothing found so far counts. */
@@ -169,6 +175,51 @@ export function describeActivity(a: Activity, fallback: Evidence["link"] = null)
   }
 }
 
+/** A subject worth showing: not empty, and not just "Call" or "Email". */
+function quoted(subject: string | null): string {
+  const t = subject?.replace(/\s+/g, " ").trim() ?? "";
+  if (!t || /^(call|logged call|log a call|outbound call|inbound call|email|phone call)$/i.test(t)) return "";
+  return `: “${t.length > 120 ? `${t.slice(0, 117).trimEnd()}…` : t}”`;
+}
+
+function talked(s: number | null): string {
+  if (s === null) return "answered";
+  return s < 60 ? `talked ${s} sec` : `talked ${Math.round(s / 60)} min`;
+}
+
+/** A call logged by hand in Salesforce: its day is known, its time and result aren't. */
+export function isLoggedCall(a: Activity): boolean {
+  return a.kind === "call" && a.result === "unknown" && a.durationSeconds === null;
+}
+
+/**
+ * The last touch point in plain words, for the checklist ("You called · no
+ * answer", "Customer emailed: “Re: your quote”"). `who` names the person
+ * behind an outgoing activity ("You" for the viewer's own).
+ */
+export function describeTouch(a: Activity, who: (ownerId: string) => string): string {
+  const me = who(a.ownerId);
+  switch (a.kind) {
+    case "call": {
+      if (a.direction === "inbound") {
+        const how = a.result === "connected" ? ` · ${talked(a.durationSeconds)}` : a.result === "voicemail" ? " · left a voicemail" : a.result === "missed" ? " · missed" : "";
+        return `Customer called${how}`;
+      }
+      if (isLoggedCall(a)) return `${me} logged a call${quoted(a.subject)}`;
+      const how = a.result === "connected" ? ` · ${talked(a.durationSeconds)}` : a.result === "voicemail" ? " · left a voicemail" : a.result === "missed" ? " · no answer" : "";
+      return `${me} called${how}`;
+    }
+    case "email_outbound":
+      return isFromSequence(a) ? `Sequence email sent${quoted(a.subject)}` : `${me} emailed${quoted(a.subject)}`;
+    case "email_inbound":
+      return `Customer emailed${quoted(a.subject)}`;
+    case "conversation":
+      return `${me} logged a conversation${quoted(a.subject)}`;
+    default:
+      return a.subject?.trim() || "Activity in Salesforce";
+  }
+}
+
 /** "2 emails and 1 inbound call" for the activities that didn't count. */
 function tally(acts: Activity[]): string {
   const n = new Map<string, { one: string; many: string; count: number }>();
@@ -206,7 +257,7 @@ function noProof(found: string, since: Date, tz: string, others: Activity[]): st
 // One task per record, action and milestone
 // ---------------------------------------------------------------------------
 
-type Base = Pick<ChecklistTask, "recordType" | "recordId" | "customerName" | "repId" | "productLine" | "quoteValue" | "lastActivityAt">;
+type Base = Pick<ChecklistTask, "recordType" | "recordId" | "customerName" | "repId" | "productLine" | "quoteValue" | "lastActivityAt" | "lastTouch" | "lastQuoteAt" | "stage">;
 
 function make(
   ctx: MetricContext,
@@ -270,6 +321,9 @@ export function leadTask(ctx: MetricContext, lead: Lead): ChecklistTask | null {
       productLine: leadProductLine(ctx, lead),
       quoteValue: null,
       lastActivityAt: last?.occurredAt ?? null,
+      lastTouch: last ?? null,
+      lastQuoteAt: null,
+      stage: lead.status,
     },
     { kind: "lead", id: lead.id, action: "first_contact", milestone: null },
     {
@@ -321,7 +375,10 @@ export function returnCallTask(ctx: MetricContext, c: Activity): ChecklistTask |
       repId: c.ownerId,
       productLine: opp?.productLine ?? (lead ? leadProductLine(ctx, lead) : null),
       quoteValue: null,
-      lastActivityAt: later.filter(genuine).at(-1)?.occurredAt ?? c.occurredAt,
+      lastActivityAt: (later.filter(genuine).at(-1) ?? c).occurredAt,
+      lastTouch: later.filter(genuine).at(-1) ?? c,
+      lastQuoteAt: null,
+      stage: opp?.stage ?? lead?.status ?? null,
     },
     { kind: "call", id: c.id, action: "return_call", milestone: null },
     {
@@ -339,6 +396,7 @@ export function returnCallTask(ctx: MetricContext, c: Activity): ChecklistTask |
 }
 
 function quoteBase(q: QuotedOpportunity, related: Activity[]): Base {
+  const last = related.filter(genuine).at(-1) ?? null;
   return {
     recordType: "Opportunity",
     recordId: q.opp.id,
@@ -346,7 +404,10 @@ function quoteBase(q: QuotedOpportunity, related: Activity[]): Base {
     repId: q.ownerId,
     productLine: q.productLine,
     quoteValue: q.amount,
-    lastActivityAt: related.filter(genuine).at(-1)?.occurredAt ?? null,
+    lastActivityAt: last?.occurredAt ?? null,
+    lastTouch: last,
+    lastQuoteAt: q.sentTimes.at(-1) ?? q.firstQuoteAt,
+    stage: q.opp.stage || null,
   };
 }
 
@@ -399,7 +460,8 @@ export function followUpTasks(ctx: MetricContext, q: QuotedOpportunity): Checkli
     if (closedAt !== null && closedAt < ws) return; // closed before this window opened
     const next = results[i + 1];
     const proof = `${what}, on or after ${day(w.start, tz)}.`;
-    const detail = `${w.label}: ${day(w.start, tz)} – ${day(w.end, tz)}`;
+    // A window that ends at midnight ends the day before.
+    const detail = `${w.label}: ${day(w.start, tz)} – ${day(new Date(w.end.getTime() - 1), tz)}`;
     let status: TaskStatus = "open";
     let evidence: Evidence | null = null;
     if (r.status === "completed" && r.activityAt) {

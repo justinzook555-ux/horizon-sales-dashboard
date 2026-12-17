@@ -127,7 +127,8 @@ export function timingFor(due: Date | null, flaggedAt: Date, ctx: MetricContext)
   const today = dateKeyInTz(ctx.asOf, ctx.rules.timezone);
   if (due === null) return dateKeyInTz(flaggedAt, ctx.rules.timezone) === today ? "today" : "overdue";
   if (due.getTime() < now) return "overdue";
-  return dateKeyInTz(due, ctx.rules.timezone) === today ? "today" : "upcoming";
+  // A deadline at midnight belongs to the day it ends.
+  return dateKeyInTz(new Date(due.getTime() - 1), ctx.rules.timezone) === today ? "today" : "upcoming";
 }
 
 /**

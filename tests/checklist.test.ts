@@ -20,7 +20,7 @@ const { ForbiddenError } = await import("@/lib/auth/permissions");
 const svc = await import("@/lib/services/checklist");
 const { loadWorld } = await import("@/lib/services/world");
 const { computeScorecard } = await import("@/lib/metrics/scorecard");
-const { buildChecklist, findTask, taskKey } = await import("@/lib/metrics/checklist");
+const { buildChecklist, describeTouch, findTask, taskKey } = await import("@/lib/metrics/checklist");
 const { rangeFromKeys } = await import("@/lib/time/ranges");
 
 const admin: Viewer = { userId: "admin", email: null, name: "Administrator", role: "admin", repId: null };
@@ -444,3 +444,126 @@ describe("Action Center checklist", () => {
     });
   });
 });
+
+describe("one line per customer, with the last touch point", () => {
+  /** A second quote for the same customer (Quote One), sent Monday 14 December: its day-2 window is due today. */
+  async function secondQuote(): Promise<Opportunity> {
+    const O2 = opp({ ownerId: REP_A, name: "Quote One, second building", accountName: "Quote One", createdAt: et("2026-12-14", "08:00"), productLine: "Sheds" });
+    data.opportunities.push(O2);
+    data.quotes.push(quote(O2.id, et("2026-12-14", "11:00"), 6000, { sentAt: et("2026-12-14", "11:00") }));
+    await install();
+    return O2;
+  }
+  const line = async (v: Viewer, name: string) => (await page(v)).customers.filter((c) => c.customerName === name);
+
+  it("each customer is listed once: all their open items sit on one line, most pressing first", async () => {
+    const O2 = await secondQuote();
+    const p = await page(repA);
+    const names = p.customers.map((c) => c.customerName);
+    expect(new Set(names).size).toBe(names.length);
+    const lines = p.customers.filter((c) => c.customerName === "Quote One");
+    expect(lines).toHaveLength(1);
+    expect(lines[0].items.map((i) => i.key)).toEqual([K.fu(O2, "day2"), K.fu(O1, "day7")]);
+    expect(lines[0]).toMatchObject({ group: "today", dueLabel: "By 5:00 PM today" });
+    // Underneath, still two separate items, each with its own record.
+    expect(p.actions.filter((r) => r.customerName === "Quote One")).toHaveLength(2);
+    expect(lines[0].items[0].recordLabel).toBe("Quote · Sheds · $6,000");
+    expect(p.counts.actions).toBe(p.customers.length);
+  });
+
+  it("callers we couldn't match to a customer keep a line each", async () => {
+    // Two different minutes: the same minute would be read as one call logged twice.
+    for (const [accountId, hm] of [["001000000000AAA", "08:15"], ["001000000000BBB", "08:40"]]) {
+      data.activities.push(call({ ownerId: REP_A, occurredAt: et("2026-12-16", hm), direction: "inbound", result: "missed", durationSeconds: 0, accountId, phoneNumber: null }));
+    }
+    await install();
+    expect(await line(repA, "Unknown caller")).toHaveLength(2);
+  });
+
+  it("one check-off covers the whole line: what the data proves is done, the rest is explained once", async () => {
+    const O2 = await secondQuote();
+    const [l] = await line(repA, "Quote One");
+    // The rep calls about the first quote; the call reaches the dashboard before they tick the line.
+    await add(call({ ownerId: REP_A, occurredAt: et("2026-12-16", "09:30"), direction: "outbound", opportunityId: O1.id }));
+    const results = await svc.checkOffMany(repA, l.items.map((i) => i.key));
+    expect(results.map((x) => [x.key, x.result.kind])).toEqual([
+      [K.fu(O2, "day2"), "unverified"],
+      [K.fu(O1, "day7"), "verified"],
+    ]);
+    expect(await line(repA, "Quote One")).toMatchObject([{ items: [{ key: K.fu(O2, "day2") }] }]);
+
+    const explained = await svc.explainMany(repA, [K.fu(O2, "day2")], "other_phone", GOOD);
+    expect(explained.map((x) => x.result.kind)).toEqual(["explained"]);
+    expect(await line(repA, "Quote One")).toEqual([]);
+    expect((await page(admin, { tab: "review" })).counts.review).toBe(1);
+    // Each item keeps its own history.
+    expect(await events(K.fu(O1, "day7"))).toEqual(["checked_verified"]);
+    expect(await events(K.fu(O2, "day2"))).toEqual(["explained"]);
+  });
+
+  it("Follow Up Later moves the whole line to Scheduled, as one line", async () => {
+    await secondQuote();
+    const [l] = await line(repA, "Quote One");
+    const keys = l.items.map((i) => i.key);
+    expect(await svc.postponeMany(repA, keys, "2026-12-18", "Customer is away until Friday and asked for a call then")).toEqual({ ok: true, until: "2026-12-18" });
+    const p = await page(repA);
+    expect(p.customers.map((c) => c.customerName)).not.toContain("Quote One");
+    const scheduled = p.scheduledCustomers.filter((c) => c.customerName === "Quote One");
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0]).toMatchObject({ snoozeUntil: "2026-12-18", snoozeCount: 1 });
+    expect(scheduled[0].items.map((i) => i.key).sort()).toEqual([...keys].sort());
+  });
+
+  it("a salesperson can't act on another salesperson's line", async () => {
+    await secondQuote();
+    const [l] = await line(repA, "Quote One");
+    await expect(svc.checkOffMany(repB, l.items.map((i) => i.key))).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(svc.postponeMany(repB, l.items.map((i) => i.key), "2026-12-18", "Customer is away until Friday and asked for a call then")).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("the last touch says what was last communicated, and who did it", async () => {
+    // The day-2 call (Thursday 10 December) is the latest contact on Quote One.
+    let [l] = await line(repA, "Quote One");
+    expect(l.lastTouch).toMatchObject({ text: "You called · talked 2 min", when: "Dec 10, 11:00 AM", ago: "6 days ago" });
+    expect(l.stage).toBe("Stage: Quoted");
+    [l] = await line(admin, "Quote One");
+    expect(l.lastTouch?.text).toBe("Rep A called · talked 2 min");
+
+    // The customer writes back: their words in the subject line are the last touch.
+    await add(email({ ownerId: REP_A, occurredAt: et("2026-12-15", "16:20"), kind: "email_inbound", opportunityId: O1.id, subject: "Re: your quote - can you do it in green?" }));
+    [l] = await line(repA, "Quote One");
+    expect(l.lastTouch).toMatchObject({ text: "Customer emailed: “Re: your quote - can you do it in green?”", ago: "Yesterday" });
+
+    // A newer quote going out is the last touch on a quote with nothing since.
+    const [three] = await line(repA, "Three D");
+    expect(three.lastTouch).toMatchObject({ text: "Quote sent", when: "Dec 14, 10:00 AM" });
+
+    // A new lead nobody has reached yet.
+    const [two] = await line(repA, "Lead Two");
+    expect(two.lastTouch).toBeNull();
+  });
+
+  it("describes each kind of contact in plain words", () => {
+    const who = (id: string) => (id === REP_A ? "You" : "Rep B");
+    const at = et("2026-12-15", "10:00");
+    const base = { ownerId: REP_A, occurredAt: at };
+    expect(describeTouch(call({ ...base, direction: "outbound", result: "voicemail", durationSeconds: 25 }), who)).toBe("You called · left a voicemail");
+    expect(describeTouch(call({ ...base, direction: "outbound", result: "missed", durationSeconds: 0 }), who)).toBe("You called · no answer");
+    expect(describeTouch(call({ ...base, ownerId: REP_B, direction: "outbound", result: "connected", durationSeconds: 40 }), who)).toBe("Rep B called · talked 40 sec");
+    expect(describeTouch(call({ ...base, direction: "outbound", result: "unknown", durationSeconds: null, source: "salesforce_task", subject: "Call" }), who)).toBe("You logged a call");
+    expect(describeTouch(call({ ...base, direction: "outbound", result: "unknown", durationSeconds: null, source: "salesforce_task", subject: "Wants delivery after New Year" }), who)).toBe("You logged a call: “Wants delivery after New Year”");
+    expect(describeTouch(call({ ...base, direction: "inbound", result: "missed", durationSeconds: 0 }), who)).toBe("Customer called · missed");
+    expect(describeTouch(email({ ...base, kind: "email_outbound", subject: "Your quote" }), who)).toBe("You emailed: “Your quote”");
+    expect(describeTouch(email({ ...base, kind: "email_outbound", source: "salesforce_sequence", subject: "Checking in" } as never), who)).toBe("Sequence email sent: “Checking in”");
+  });
+
+  it("a window that ends at midnight is today's work on its last day, and says so", async () => {
+    // Quote One's day-7 window covers Monday 14 to Friday 18 December (it closes at midnight).
+    at("2026-12-18T15:00:00Z"); // Friday 10:00 AM Eastern
+    await install();
+    const [l] = await line(repA, "Quote One");
+    const item = l.items.find((i) => i.key === K.fu(O1, "day7"))!;
+    expect(item).toMatchObject({ group: "today", dueLabel: "By the end of today", detail: "Around day 7: Dec 14 – Dec 18" });
+  });
+});
+

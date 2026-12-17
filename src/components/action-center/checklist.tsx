@@ -3,12 +3,12 @@
 import { AlertTriangle, CalendarClock, Check, ExternalLink, Loader2, MessageSquare, Undo2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
-import { answerAction, checkOffAction, decideAction, explainAction, postponeAction, undoAction } from "@/app/(app)/action-center/actions";
+import { answerAction, checkOffManyAction, decideAction, explainManyAction, postponeManyAction, undoAction, undoManyAction } from "@/app/(app)/action-center/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { POSTPONE_CHOICES, addDaysToDay as addDays, dayLabel, explanationProblem, postponeProblem } from "@/lib/checklist-text";
-import type { RowView } from "@/lib/services/checklist";
+import type { CheckResult, CustomerRowView, RowView, TouchView } from "@/lib/services/checklist";
 import { cn } from "@/lib/utils";
 
 /*
@@ -85,60 +85,76 @@ type ToastState = { message: string; action?: { label: string; run: () => void }
 // The explanation popup
 // ---------------------------------------------------------------------------
 
+type ExplainItem = { key: string; title: string; detail: string; why: string; proof: string };
+type ExplainTarget = { row: CustomerRowView; items: ExplainItem[] };
+
 function ExplainDialog({
-  row,
-  why,
-  proof,
+  target,
   reasons,
   onClose,
   onSubmitted,
 }: {
-  row: RowView | null;
-  why: string;
-  proof: string;
+  target: ExplainTarget | null;
   reasons: Option[];
   onClose: () => void;
-  onSubmitted: (key: string, status: string, verified: boolean) => void;
+  onSubmitted: (keys: string[], status: string, verified: boolean) => void;
 }) {
   const [reason, setReason] = useState("");
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const id = target ? target.items.map((i) => i.key).join(",") : "";
   useEffect(() => {
     setReason("");
     setText("");
     setError(null);
-  }, [row?.key]);
+  }, [id]);
 
   const submit = () => {
-    if (!row) return;
+    if (!target) return;
     if (!reason) return setError("Choose a reason from the list.");
     const problem = explanationProblem(text);
     if (problem) return setError(problem);
     start(async () => {
-      const r = await explainAction(row.key, reason, text);
-      if (r.kind === "error") return setError(r.message);
-      if (r.kind === "explained") onSubmitted(row.key, r.status, false);
-      else if (r.kind === "verified") onSubmitted(row.key, "Verified Complete", true);
-      else onSubmitted(row.key, r.kind === "already" ? "Already complete" : "No longer needed", true);
+      const results = await explainManyAction(
+        target.items.map((i) => i.key),
+        reason,
+        text,
+      );
+      const failed = results.find((x) => x.result.kind === "error");
+      if (failed && failed.result.kind === "error") return setError(failed.result.message);
+      const explained = results.filter((x) => x.result.kind === "explained");
+      const first = explained[0]?.result;
+      if (first && first.kind === "explained") onSubmitted(explained.map((x) => x.key), first.status, false);
+      else onSubmitted([], "Verified Complete", true);
     });
   };
 
+  const several = (target?.items.length ?? 0) > 1;
   return (
-    <Modal open={row !== null} onClose={onClose} labelledBy="explain-title" title="We couldn't automatically verify this action.">
-      <p className="mt-1 text-[15px] text-ink-2">Please explain how this was taken care of.</p>
-      {row && (
-        <div className="mt-4 rounded-lg bg-hover/70 px-3.5 py-2.5 text-[13px]">
-          <p className="font-medium text-ink">
-            {row.customerName} · {row.title}
-            {row.detail ? ` (${row.detail})` : ""}
-          </p>
-          <p className="mt-1 text-ink-2">
-            <span className="font-medium">What counts:</span> {proof}
-          </p>
-          <p className="mt-0.5 text-ink-2">
-            <span className="font-medium">What we found:</span> {why}
-          </p>
+    <Modal
+      open={target !== null}
+      onClose={onClose}
+      labelledBy="explain-title"
+      title={several ? "We couldn't automatically verify these actions." : "We couldn't automatically verify this action."}
+    >
+      <p className="mt-1 text-[15px] text-ink-2">Please explain how {several ? "they were" : "this was"} taken care of.</p>
+      {target && (
+        <div className="mt-4 space-y-2">
+          {target.items.map((i) => (
+            <div key={i.key} className="rounded-lg bg-hover/70 px-3.5 py-2.5 text-[13px]">
+              <p className="font-medium text-ink">
+                {target.row.customerName} · {i.title}
+                {i.detail ? ` (${i.detail})` : ""}
+              </p>
+              <p className="mt-1 text-ink-2">
+                <span className="font-medium">What counts:</span> {i.proof}
+              </p>
+              <p className="mt-0.5 text-ink-2">
+                <span className="font-medium">What we found:</span> {i.why}
+              </p>
+            </div>
+          ))}
         </div>
       )}
       <form
@@ -202,11 +218,11 @@ function PostponeDialog({
   onClose,
   onDone,
 }: {
-  row: RowView | null;
+  row: CustomerRowView | null;
   today: string;
   maxDays: number;
   onClose: () => void;
-  onDone: (key: string, until: string) => void;
+  onDone: (until: string) => void;
 }) {
   const [choice, setChoice] = useState<string>("1");
   const [custom, setCustom] = useState("");
@@ -228,19 +244,30 @@ function PostponeDialog({
     const problem = postponeProblem(reason);
     if (problem) return setError(problem);
     start(async () => {
-      const r = await postponeAction(row.key, until, reason);
+      const r = await postponeManyAction(
+        row.items.map((i) => i.key),
+        until,
+        reason,
+      );
       if (!r.ok) return setError(r.message ?? "That didn't save.");
-      onDone(row.key, until);
+      onDone(until);
     });
   };
 
   return (
     <Modal open={row !== null} onClose={onClose} labelledBy="later-title" title="Follow up later">
       {row && (
-        <p className="mt-1 text-[14px] text-ink-2">
-          {row.customerName} · {row.title}
-          {row.detail ? ` (${row.detail})` : ""}
-        </p>
+        <div className="mt-1 text-[14px] text-ink-2">
+          <p className="font-medium text-ink">{row.customerName}</p>
+          <ul className="mt-0.5">
+            {row.items.map((i) => (
+              <li key={i.key}>
+                {i.title}
+                {i.detail ? ` (${i.detail})` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <form
         className="mt-4 space-y-4"
@@ -307,7 +334,7 @@ function PostponeDialog({
 }
 
 // ---------------------------------------------------------------------------
-// The checklist rows
+// The checklist: one line per customer
 // ---------------------------------------------------------------------------
 
 type RowPhase = { kind: "checking" } | { kind: "done"; tone: "good" | "warn"; note: string } | { kind: "leaving"; tone: "good" | "warn"; note: string };
@@ -318,7 +345,38 @@ export interface RowGroup {
   note?: string;
   /** Shown in place of the rows when this section is empty but others aren't (e.g. "Nothing due today."). */
   emptyNote?: string;
-  rows: RowView[];
+  rows: CustomerRowView[];
+}
+
+/** A line's identity: the customer and the items on it, so a line that changes is a new line. */
+function lineId(r: CustomerRowView): string {
+  return `${r.key}#${r.items.map((i) => i.key).join(",")}`;
+}
+
+/** "Dec 12 – Dec 16" never breaks between a month and its day. */
+function keepDatesTogether(text: string): string {
+  return text.replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})\b/g, "$1\u00a0$2");
+}
+
+/** What was last communicated with the customer, in place of the old score notes. */
+function LastTouch({ touch }: { touch: TouchView | null }) {
+  return (
+    <p className="mt-1.5 text-[13px] leading-snug text-ink-2">
+      <span className="font-semibold text-ink">Last touch</span>
+      {touch ? (
+        <>
+          {" "}
+          · {touch.when} <span className="text-ink-3">({touch.ago.toLowerCase()})</span>: {touch.text}
+        </>
+      ) : (
+        " · No contact recorded yet"
+      )}
+    </p>
+  );
+}
+
+function isResult<K extends CheckResult["kind"]>(kind: K) {
+  return (x: { key: string; result: CheckResult }): x is { key: string; result: Extract<CheckResult, { kind: K }> } => x.result.kind === kind;
 }
 
 export function ChecklistRows({
@@ -341,87 +399,100 @@ export function ChecklistRows({
   const router = useRouter();
   const [phase, setPhase] = useState<Record<string, RowPhase>>({});
   const [gone, setGone] = useState<Set<string>>(new Set());
-  // A just-completed row stays on screen for its check mark and strike-through,
+  // A just-completed line stays on screen for its check mark and strike-through,
   // even though the refreshed list from the server no longer has it.
-  const [linger, setLinger] = useState<Record<string, { row: RowView; group: string; index: number }>>({});
-  const [explain, setExplain] = useState<{ row: RowView; why: string; proof: string } | null>(null);
-  const [later, setLater] = useState<RowView | null>(null);
+  const [linger, setLinger] = useState<Record<string, { row: CustomerRowView; group: string; index: number }>>({});
+  const [explain, setExplain] = useState<ExplainTarget | null>(null);
+  const [later, setLater] = useState<CustomerRowView | null>(null);
   const [toast, setToast] = useState<ToastState>(null);
   const [, startRefresh] = useTransition();
 
-  const rowsByKey = new Map(groups.flatMap((g) => g.rows).map((r) => [r.key, r]));
-  const set = (key: string, p: RowPhase | null) =>
+  const set = (id: string, p: RowPhase | null) =>
     setPhase((cur) => {
       const next = { ...cur };
-      if (p) next[key] = p;
-      else delete next[key];
+      if (p) next[id] = p;
+      else delete next[id];
       return next;
     });
 
-  /** Green check and strike-through, then the row slides away. */
-  const finish = (row: RowView, tone: "good" | "warn", note: string) => {
-    const key = row.key;
-    const g = groups.find((x) => x.rows.some((r) => r.key === key)) ?? groups[0];
-    const index = Math.max(0, g?.rows.findIndex((r) => r.key === key) ?? 0);
-    setLinger((cur) => ({ ...cur, [key]: { row, group: g?.key ?? "", index } }));
-    set(key, { kind: "done", tone, note });
-    setTimeout(() => set(key, { kind: "leaving", tone, note }), 1400);
+  /** Green check and strike-through, then the line slides away. */
+  const finish = (row: CustomerRowView, tone: "good" | "warn", note: string) => {
+    const id = lineId(row);
+    const g = groups.find((x) => x.rows.some((r) => lineId(r) === id)) ?? groups[0];
+    const index = Math.max(0, g?.rows.findIndex((r) => lineId(r) === id) ?? 0);
+    setLinger((cur) => ({ ...cur, [id]: { row, group: g?.key ?? "", index } }));
+    set(id, { kind: "done", tone, note });
+    setTimeout(() => set(id, { kind: "leaving", tone, note }), 1400);
     setTimeout(() => {
-      setGone((x) => new Set(x).add(key));
+      setGone((x) => new Set(x).add(id));
       setLinger((cur) => {
         const next = { ...cur };
-        delete next[key];
+        delete next[id];
         return next;
       });
-      set(key, null);
+      set(id, null);
       startRefresh(() => router.refresh());
     }, 1800);
   };
 
-  const undo = (key: string) => {
+  const undo = (id: string, keys: string[]) => {
     setToast(null);
     startRefresh(async () => {
-      const r = await undoAction(key);
+      const r = await undoManyAction(keys);
       if (!r.ok) return setToast({ message: r.message ?? "Couldn't undo." });
       setGone((g) => {
         const n = new Set(g);
-        n.delete(key);
+        n.delete(id);
         return n;
       });
-      setToast({ message: "Undone. The item is back on your list, and the history keeps both steps." });
+      setToast({ message: "Undone. It's back on your list, and the history keeps both steps." });
       router.refresh();
     });
   };
 
-  const check = async (row: RowView) => {
-    set(row.key, { kind: "checking" });
-    const r = await checkOffAction(row.key);
-    if (r.kind === "verified") {
-      finish(row, "good", `Verified Complete: ${r.evidence}${r.at ? `, ${r.at}` : ""}`);
-      setToast({ message: `${row.customerName}: Verified Complete.` });
-    } else if (r.kind === "unverified") {
-      set(row.key, null);
-      setExplain({ row, why: r.why, proof: r.proof });
-    } else if (r.kind === "superseded") {
-      finish(row, "good", "Replaced by the next follow-up window.");
-    } else if (r.kind === "already" || r.kind === "gone") {
-      finish(row, "good", r.kind === "already" ? "Already complete." : "No longer needed.");
-    } else if (r.kind === "explained") {
-      finish(row, "warn", r.status);
-    } else {
-      set(row.key, null);
-      setToast({ message: r.kind === "error" ? r.message : "Something went wrong. Refresh and try again." });
+  const check = async (row: CustomerRowView) => {
+    const id = lineId(row);
+    set(id, { kind: "checking" });
+    const results = await checkOffManyAction(row.items.map((i) => i.key));
+    const failed = results.find(isResult("error"));
+    const open = results.filter(isResult("unverified"));
+    const verified = results.filter(isResult("verified"));
+    if (failed) {
+      set(id, null);
+      setToast({ message: failed.result.message });
+      if (results.length > 1) startRefresh(() => router.refresh());
+      return;
     }
+    if (open.length) {
+      // Whatever the data proved is done; the rest needs a word from the salesperson.
+      set(id, null);
+      if (open.length < results.length) startRefresh(() => router.refresh());
+      const byKey = new Map(row.items.map((i) => [i.key, i]));
+      setExplain({
+        row,
+        items: open.map((x) => ({ key: x.key, title: byKey.get(x.key)?.title ?? "", detail: byKey.get(x.key)?.detail ?? "", why: x.result.why, proof: x.result.proof })),
+      });
+      return;
+    }
+    const first = verified[0]?.result;
+    const note = first
+      ? `Verified Complete: ${first.evidence}${first.at ? `, ${first.at}` : ""}`
+      : results.some((x) => x.result.kind === "superseded")
+        ? "Replaced by the next follow-up window."
+        : results.some((x) => x.result.kind === "already")
+          ? "Already complete."
+          : "No longer needed.";
+    finish(row, "good", results.length > 1 ? `${note} (${results.length} items)` : note);
+    if (first) setToast({ message: `${row.customerName}: Verified Complete.` });
   };
 
-  const visible = groups
-    .map((g) => {
-      const rows = g.rows.filter((r) => !gone.has(r.key));
-      for (const [key, l] of Object.entries(linger)) {
-        if (l.group === g.key && !rows.some((r) => r.key === key)) rows.splice(Math.min(l.index, rows.length), 0, l.row);
-      }
-      return { ...g, rows };
-    });
+  const visible = groups.map((g) => {
+    const rows = g.rows.filter((r) => !gone.has(lineId(r)));
+    for (const [id, l] of Object.entries(linger)) {
+      if (l.group === g.key && !rows.some((r) => lineId(r) === id)) rows.splice(Math.min(l.index, rows.length), 0, l.row);
+    }
+    return { ...g, rows };
+  });
   const anyRows = visible.some((g) => g.rows.length > 0);
   if (!anyRows) {
     return (
@@ -434,139 +505,153 @@ export function ChecklistRows({
 
   return (
     <div className="space-y-6">
-      {visible.filter((g) => g.rows.length > 0 || g.emptyNote).map((g) => (
-        <section key={g.key} aria-label={g.title}>
-          <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
-            <h2 className="text-[15px] font-semibold text-ink">
-              {g.title} <span className="font-normal text-ink-3">· {g.rows.length.toLocaleString()}</span>
-            </h2>
-            {g.note && <p className="text-[12px] text-ink-3">{g.note}</p>}
-          </div>
-          {g.rows.length === 0 && <p className="rounded-2xl border border-dashed border-line-strong bg-surface px-5 py-4 text-[14px] text-ink-3">{g.emptyNote}</p>}
-          <ul className={cn("divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface", g.rows.length === 0 && "hidden")}>
-            {g.rows.map((r) => {
-              const p = phase[r.key];
-              const done = p?.kind === "done" || p?.kind === "leaving";
-              return (
-                <li
-                  key={r.key}
-                  className={cn(
-                    "grid grid-cols-[2rem_1fr] gap-x-3 gap-y-2 px-4 py-3.5 transition-all duration-300 md:grid-cols-[2rem_minmax(0,1.1fr)_minmax(0,1.3fr)_9.5rem_7.5rem_auto] md:items-center",
-                    p?.kind === "leaving" && "-translate-x-2 opacity-0",
-                    done && (p.tone === "good" ? "bg-good-wash/60" : "bg-warn-wash/60"),
-                  )}
-                >
-                  <div className="row-span-3 pt-0.5 md:row-span-1 md:pt-0">
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={done}
-                      aria-label={`Mark done: ${r.customerName}, ${r.title}`}
-                      title={r.canAct ? "Check off" : "Sign in with your personal passcode to check items off."}
-                      disabled={!r.canAct || p !== undefined}
-                      onClick={() => check(r)}
-                      className={cn(
-                        "flex size-6 items-center justify-center rounded-md border-2 transition-colors focus-visible:ring-2 focus-visible:ring-series-1/40 focus-visible:outline-none",
-                        done ? (p.tone === "good" ? "border-good bg-good text-white" : "border-warn bg-warn text-navy") : "border-line-strong bg-surface hover:border-navy",
-                        !r.canAct && "cursor-not-allowed opacity-40",
-                      )}
-                    >
-                      {p?.kind === "checking" ? <Loader2 className="size-4 animate-spin text-ink-3" aria-hidden /> : done ? <Check className="size-4 stroke-[3]" aria-hidden /> : null}
-                    </button>
-                  </div>
-
-                  <div className={cn("min-w-0", done && "line-through decoration-2")}>
-                    <p className="truncate text-[15px] font-semibold text-ink">
-                      {r.url ? (
-                        <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">
-                          {r.customerName}
-                        </a>
-                      ) : (
-                        r.customerName
-                      )}
-                    </p>
-                    <p className="truncate text-[12px] text-ink-3">
-                      {r.recordLabel}
-                      {showRep ? ` · ${r.repName}` : ""}
-                    </p>
-                  </div>
-
-                  <div className="col-start-2 min-w-0 md:col-start-auto">
-                    <p className={cn("text-[14px] text-ink", done && "line-through decoration-2")}>
-                      <span className="font-medium">{r.title}</span>
-                      {r.detail && <span className="text-ink-2"> · {r.detail}</span>}
-                    </p>
-                    {done ? (
-                      <p className={cn("mt-0.5 text-[12px] font-medium", p.tone === "good" ? "text-good-ink" : "text-warn-ink")}>{p.note}</p>
-                    ) : (
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {r.couldEarn && <Badge variant="good">Could earn a point</Badge>}
-                        {r.lateNote && <Badge variant="neutral">{r.lateNote}</Badge>}
-                        {r.state === "reopened" && <Badge variant="critical">Reopened by management</Badge>}
-                        {r.returned && <Badge variant="info">Back from Follow Up Later</Badge>}
-                        {mode === "scheduled" && r.snoozeCount > 0 && <Badge variant={r.snoozeCount >= 3 ? "warning" : "outline"}>Postponed {times(r.snoozeCount)}</Badge>}
-                      </div>
+      {visible
+        .filter((g) => g.rows.length > 0 || g.emptyNote)
+        .map((g) => (
+          <section key={g.key} aria-label={g.title}>
+            <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
+              <h2 className="text-[15px] font-semibold text-ink">
+                {g.title} <span className="font-normal text-ink-3">· {g.rows.length.toLocaleString()}</span>
+              </h2>
+              {g.note && <p className="text-[12px] text-ink-3">{g.note}</p>}
+            </div>
+            {g.rows.length === 0 && <p className="rounded-2xl border border-dashed border-line-strong bg-surface px-5 py-4 text-[14px] text-ink-3">{g.emptyNote}</p>}
+            <ul className={cn("divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface", g.rows.length === 0 && "hidden")}>
+              {g.rows.map((r) => {
+                const id = lineId(r);
+                const p = phase[id];
+                const done = p?.kind === "done" || p?.kind === "leaving";
+                const several = r.items.length > 1;
+                return (
+                  <li
+                    key={id}
+                    className={cn(
+                      "grid grid-cols-[2rem_1fr] gap-x-3 gap-y-2 px-4 py-3.5 transition-all duration-300 md:grid-cols-[2rem_minmax(0,1fr)_minmax(0,1.8fr)_9.5rem_auto] md:items-start",
+                      p?.kind === "leaving" && "-translate-x-2 opacity-0",
+                      done && (p.tone === "good" ? "bg-good-wash/60" : "bg-warn-wash/60"),
                     )}
-                    {r.state === "reopened" && r.managerNote && !done && <p className="mt-1 text-[12px] text-bad-ink">Management: {r.managerNote}</p>}
-                    {mode === "scheduled" && r.snoozeReason && !done && <p className="mt-1 text-[12px] text-ink-2">Why later: {r.snoozeReason}</p>}
-                  </div>
-
-                  <div className="col-start-2 text-[13px] md:col-start-auto">
-                    {mode === "scheduled" && r.snoozeUntil ? (
-                      <>
-                        <p className="font-medium text-ink">Back {dayLabel(r.snoozeUntil)}</p>
-                        <p className="text-[12px] text-ink-3">Originally: {r.dueLabel.replace(/^Was due /, "")}</p>
-                      </>
-                    ) : (
-                      <>
-                        <p className={cn("font-medium", r.group === "overdue" ? "text-bad-ink" : "text-ink")}>{r.dueLabel}</p>
-                        {r.group === "overdue" && r.daysOverdue !== null && r.daysOverdue > 0 && (
-                          <p className="text-[12px] text-ink-3">{r.daysOverdue === 1 ? "1 day overdue" : `${r.daysOverdue} days overdue`}</p>
+                  >
+                    <div className="row-span-3 pt-0.5 md:row-span-1">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={done}
+                        aria-label={several ? `Mark done: ${r.customerName}, all ${r.items.length} items` : `Mark done: ${r.customerName}, ${r.items[0]?.title ?? ""}`}
+                        title={r.canAct ? (several ? "Check off everything for this customer" : "Check off") : "Sign in with your personal passcode to check items off."}
+                        disabled={!r.canAct || p !== undefined}
+                        onClick={() => check(r)}
+                        className={cn(
+                          "flex size-6 items-center justify-center rounded-md border-2 transition-colors focus-visible:ring-2 focus-visible:ring-series-1/40 focus-visible:outline-none",
+                          done ? (p.tone === "good" ? "border-good bg-good text-white" : "border-warn bg-warn text-navy") : "border-line-strong bg-surface hover:border-navy",
+                          !r.canAct && "cursor-not-allowed opacity-40",
                         )}
-                      </>
-                    )}
-                  </div>
+                      >
+                        {p?.kind === "checking" ? <Loader2 className="size-4 animate-spin text-ink-3" aria-hidden /> : done ? <Check className="size-4 stroke-[3]" aria-hidden /> : null}
+                      </button>
+                    </div>
 
-                  <div className="col-start-2 text-[13px] md:col-start-auto">
-                    <p className="text-[11px] tracking-wide text-ink-3 uppercase md:hidden">Last activity</p>
-                    <p className="text-ink-2">{r.lastActivity}</p>
-                  </div>
+                    <div className={cn("min-w-0", done && "line-through decoration-2")}>
+                      <p className="truncate text-[15px] font-semibold text-ink">
+                        {r.url ? (
+                          <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">
+                            {r.customerName}
+                          </a>
+                        ) : (
+                          r.customerName
+                        )}
+                      </p>
+                      <p className="truncate text-[12px] text-ink-3">
+                        {r.recordLabel}
+                        {showRep ? ` · ${r.repName}` : ""}
+                      </p>
+                      {r.stage && <p className="truncate text-[12px] text-ink-3">{r.stage}</p>}
+                    </div>
 
-                  <div className="col-start-2 flex flex-wrap items-center gap-1.5 md:col-start-auto md:justify-end">
-                    {r.canAct && !done && (
-                      <Button size="xs" variant="outline" onClick={() => setLater(r)} disabled={p !== undefined}>
-                        <CalendarClock aria-hidden />
-                        {mode === "scheduled" ? "Change date" : "Follow Up Later"}
-                      </Button>
-                    )}
-                    {r.url && (
-                      <Button size="xs" variant="ghost" asChild>
-                        <a href={r.url} target="_blank" rel="noreferrer" aria-label={`Open ${r.customerName} in Salesforce`}>
-                          Salesforce
-                          <ExternalLink aria-hidden />
-                        </a>
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+                    <div className="col-start-2 min-w-0 md:col-start-auto">
+                      <ul className={cn("space-y-0.5 text-[14px] text-ink", done && "line-through decoration-2")}>
+                        {r.items.map((i) => (
+                          <li key={i.key}>
+                            <span className="font-medium">{i.title}</span>
+                            {i.detail && <span className="text-ink-2"> · {keepDatesTogether(i.detail)}</span>}
+                            {(i.recordLabel !== r.recordLabel || i.url !== r.url) && <span className="text-[12px] whitespace-nowrap text-ink-3"> · {i.recordLabel}</span>}
+                            {several && mode === "actions" && i.dueLabel !== r.dueLabel && (
+                              <span className={cn("text-[12px] whitespace-nowrap", i.group === "overdue" ? "text-bad-ink" : "text-ink-3")}> · {i.dueLabel}</span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                      {done ? (
+                        <p className={cn("mt-1 text-[12px] font-medium", p.tone === "good" ? "text-good-ink" : "text-warn-ink")}>{p.note}</p>
+                      ) : (
+                        <>
+                          <LastTouch touch={r.lastTouch} />
+                          {(r.reopened || r.returned || (mode === "scheduled" && r.snoozeCount > 0)) && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {r.reopened && <Badge variant="critical">Reopened by management</Badge>}
+                              {r.returned && <Badge variant="info">Back from Follow Up Later</Badge>}
+                              {mode === "scheduled" && r.snoozeCount > 0 && <Badge variant={r.snoozeCount >= 3 ? "warning" : "outline"}>Postponed {times(r.snoozeCount)}</Badge>}
+                            </div>
+                          )}
+                        </>
+                      )}
+                      {!done && r.managerNotes.map((n) => (
+                        <p key={n} className="mt-1 text-[12px] text-bad-ink">
+                          Management: {n}
+                        </p>
+                      ))}
+                      {mode === "scheduled" && r.snoozeReason && !done && <p className="mt-1 text-[12px] text-ink-2">Why later: {r.snoozeReason}</p>}
+                    </div>
+
+                    <div className="col-start-2 text-[13px] md:col-start-auto">
+                      {mode === "scheduled" && r.snoozeUntil ? (
+                        <>
+                          <p className="font-medium text-ink">Back {dayLabel(r.snoozeUntil)}</p>
+                          <p className="text-[12px] text-ink-3">Originally: {r.dueLabel.replace(/^Was due /, "")}</p>
+                        </>
+                      ) : (
+                        <>
+                          <p className={cn("font-medium", r.group === "overdue" ? "text-bad-ink" : "text-ink")}>{r.dueLabel}</p>
+                          {r.group === "overdue" && r.daysOverdue !== null && r.daysOverdue > 0 && (
+                            <p className="text-[12px] text-ink-3">{r.daysOverdue === 1 ? "1 day overdue" : `${r.daysOverdue} days overdue`}</p>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    <div className="col-start-2 flex flex-wrap items-center gap-1.5 md:col-start-auto md:justify-end">
+                      {r.canAct && !done && (
+                        <Button size="xs" variant="outline" onClick={() => setLater(r)} disabled={p !== undefined}>
+                          <CalendarClock aria-hidden />
+                          {mode === "scheduled" ? "Change date" : "Follow Up Later"}
+                        </Button>
+                      )}
+                      {r.url && (
+                        <Button size="xs" variant="ghost" asChild>
+                          <a href={r.url} target="_blank" rel="noreferrer" aria-label={`Open ${r.customerName} in Salesforce`}>
+                            Salesforce
+                            <ExternalLink aria-hidden />
+                          </a>
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
 
       <ExplainDialog
-        row={explain?.row ?? null}
-        why={explain?.why ?? ""}
-        proof={explain?.proof ?? ""}
+        target={explain}
         reasons={reasons}
         onClose={() => setExplain(null)}
-        onSubmitted={(key, status, verified) => {
+        onSubmitted={(keys, status, verified) => {
           const row = explain?.row;
           const name = row?.customerName ?? "";
           setExplain(null);
           if (row) finish(row, verified ? "good" : "warn", status);
-          setToast(verified ? { message: `${name}: ${status}.` } : { message: `${name}: ${status}. Sent to management.`, action: { label: "Undo", run: () => undo(key) } });
+          const id = row ? lineId(row) : "";
+          setToast(verified || !keys.length ? { message: `${name}: ${status}.` } : { message: `${name}: ${status}. Sent to management.`, action: { label: "Undo", run: () => undo(id, keys) } });
         }}
       />
       <PostponeDialog
@@ -574,8 +659,8 @@ export function ChecklistRows({
         today={today}
         maxDays={maxPostponeDays}
         onClose={() => setLater(null)}
-        onDone={(key, until) => {
-          const row = later ?? rowsByKey.get(key);
+        onDone={(until) => {
+          const row = later;
           setLater(null);
           if (row) finish(row, "good", `Scheduled for ${dayLabel(until)}`);
           setToast({ message: `${row?.customerName ?? "Item"}: moved to Scheduled until ${dayLabel(until)}.` });
