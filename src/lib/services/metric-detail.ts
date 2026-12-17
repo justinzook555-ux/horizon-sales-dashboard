@@ -1,6 +1,6 @@
 import "server-only";
 import { KPI_LABELS, KPI_ORDER, type KpiKey } from "@/lib/config/metrics";
-import { canCompareReps, canViewRep, visibleRepIds, type Viewer } from "@/lib/auth/permissions";
+import { canCompareReps, canViewRep, visibleRepIds, type Viewer, isAdmin } from "@/lib/auth/permissions";
 import { salesforceRecordUrl } from "@/lib/env";
 import { NA, dateOnly, dateTime, hours, minutes, money, num, num1, pct, seconds } from "@/lib/format";
 import { callsInScope, computeCalls } from "@/lib/metrics/calls";
@@ -107,6 +107,7 @@ function frameOf(w: World, viewer: Viewer, filters: PageFrame["filters"]): PageF
     callDataFrom: w.rules.callDataAvailableFrom,
     figuresAt: w.figuresAt?.toISOString() ?? null,
     figuresBehind: w.figuresBehind,
+    load: isAdmin(viewer) && !w.isDemo ? w.load : null,
   };
 }
 

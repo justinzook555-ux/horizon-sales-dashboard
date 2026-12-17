@@ -40,7 +40,7 @@ export function OtherMetrics({ metrics, rows, hrefFor }: { metrics: OtherMetric[
               return (
                 <tr key={m.key} className="border-t border-line">
                   <th scope="row" className="py-2 pr-4 text-left font-medium whitespace-nowrap text-ink">
-                    <Link href={hrefFor(m.key)} className="hover:underline hover:underline-offset-4">
+                    <Link href={hrefFor(m.key)} prefetch={false} className="hover:underline hover:underline-offset-4">
                       {m.label}
                     </Link>
                     {m.target !== "No target" && <span className="ml-2 text-[11px] font-normal text-ink-3">Target {m.target}</span>}

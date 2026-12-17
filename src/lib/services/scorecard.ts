@@ -1,6 +1,6 @@
 import "server-only";
 import { notFound } from "next/navigation";
-import { ForbiddenError, canCompareReps, canViewRep, isManager, visibleRepIds, type Viewer } from "@/lib/auth/permissions";
+import { ForbiddenError, canCompareReps, canViewRep, isManager, visibleRepIds, type Viewer, isAdmin } from "@/lib/auth/permissions";
 import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, scoreBand, type ScoreBand, type ScoreMetricKey } from "@/lib/config/scorecard";
 import {
   UNSCORED_HELP,
@@ -141,6 +141,7 @@ function frameOf(w: World, viewer: Viewer, filters: Filters): PageFrame {
     callDataFrom: w.rules.callDataAvailableFrom,
     figuresAt: w.figuresAt?.toISOString() ?? null,
     figuresBehind: w.figuresBehind,
+    load: isAdmin(viewer) && !w.isDemo ? w.load : null,
   };
 }
 

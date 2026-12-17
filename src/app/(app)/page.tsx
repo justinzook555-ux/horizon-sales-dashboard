@@ -34,6 +34,7 @@ export default async function TeamDashboardPage({ searchParams }: { searchParams
         <div className="flex flex-wrap items-center gap-2">
           <Toolbar frame={frame} exportReport={canExport(viewer) ? "scorecard" : null} printReport={canExport(viewer) ? "team_summary" : null} />
           <Link
+            prefetch={false}
             href={`/tv${q}`}
             className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink hover:bg-hover"
           >

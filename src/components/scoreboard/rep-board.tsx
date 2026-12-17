@@ -38,7 +38,7 @@ export function RepHeader({ name, row, columns }: { name: string; row: BoardRow 
             if (!cell) return null;
             return (
               <li key={c.key} className="flex flex-col items-center rounded-xl border border-line px-2 pt-3 pb-2 text-center">
-                <Link href={c.href} className="text-[13px] leading-tight font-bold text-ink hover:underline">
+                <Link href={c.href} prefetch={false} className="text-[13px] leading-tight font-bold text-ink hover:underline">
                   {c.label}
                 </Link>
                 <span className="mt-0.5 text-[11px] font-semibold tracking-wide text-ink-3 uppercase">
@@ -84,7 +84,7 @@ export function NextPoints({ next, settled }: { next: RepScorecardData["nextPoin
                 )}
                 {n.note && <p className="mt-0.5 text-[12px] text-ink-3">{n.note}</p>}
               </div>
-              <Link href={n.href} className="self-center text-[13px] font-semibold whitespace-nowrap text-navy hover:underline">
+              <Link href={n.href} prefetch={false} className="self-center text-[13px] font-semibold whitespace-nowrap text-navy hover:underline">
                 Records <ArrowRight className="inline size-3.5" aria-hidden />
               </Link>
             </li>
@@ -102,7 +102,7 @@ export function NextPoints({ next, settled }: { next: RepScorecardData["nextPoin
               <li key={s.key} className="flex items-start gap-2 text-[13px]">
                 <Circle color="red" size="sm" className="mt-px" />
                 <span className="min-w-0">
-                  <Link href={s.href} className="font-semibold text-ink hover:underline">
+                  <Link href={s.href} prefetch={false} className="font-semibold text-ink hover:underline">
                     {s.label}
                   </Link>{" "}
                   <span className="text-ink-2 tabular-nums">{s.number}</span>

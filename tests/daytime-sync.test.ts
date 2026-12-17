@@ -62,6 +62,8 @@ vi.mock("@/lib/integrations/salesforce/sync", () => ({ runSalesforceSync: (o: un
 vi.mock("@/lib/integrations/quickbooks/sync", () => ({ runQuickBooksSync: (o: unknown) => runQuickBooksSync(o) }));
 const warmDatasetCache = vi.fn(async () => {});
 vi.mock("@/lib/services/world", () => ({ warmDatasetCache: () => warmDatasetCache() }));
+const wakePageServer = vi.fn(async (_origin: string) => true);
+vi.mock("@/lib/services/warm", () => ({ siteOrigin: (u: string) => new URL(u).origin, wakePageServer: (o: string) => wakePageServer(o) }));
 const pending: Promise<unknown>[] = [];
 vi.mock("next/server", async (original) => ({
   ...(await original<typeof import("next/server")>()),
@@ -81,6 +83,7 @@ beforeEach(() => {
   runSalesforceSync.mockClear();
   runQuickBooksSync.mockClear();
   warmDatasetCache.mockClear();
+  wakePageServer.mockClear();
 });
 
 describe("daytime refresh: when a sync may start", () => {
@@ -136,8 +139,10 @@ describe("daytime refresh address", () => {
     expect(runSalesforceSync).toHaveBeenCalledTimes(1);
     expect(runSalesforceSync.mock.calls[0][0]).toMatchObject({ job: "scheduled" });
     expect(runQuickBooksSync).not.toHaveBeenCalled();
-    // Then pre-loads the new figures so the next page view doesn't wait.
+    // Then saves the new records for every server and wakes the page server
+    // to load them, so the next page view doesn't wait.
     expect(warmDatasetCache).toHaveBeenCalledTimes(1);
+    expect(wakePageServer).toHaveBeenCalledWith("https://dashboard.example");
   });
 
   it("does nothing when called again straight away", async () => {
@@ -146,6 +151,8 @@ describe("daytime refresh address", () => {
     expect(await res.json()).toMatchObject({ status: "not_due" });
     await Promise.all(pending);
     expect(runQuickBooksSync).toHaveBeenCalledTimes(1);
+    // Only a sync that ran wakes the page server.
+    expect(wakePageServer).toHaveBeenCalledTimes(1);
   });
 
   it("refuses unknown sources", async () => {

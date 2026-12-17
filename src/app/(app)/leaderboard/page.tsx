@@ -138,7 +138,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                     <td className="px-6 py-3 text-[22px] font-bold text-ink-2 tabular-nums">{e.rank}</td>
                     <th scope="row" className="px-3 py-3 text-[16px] font-semibold text-ink">
                       {d.canCompare ? (
-                        <Link href={`/reps/${e.repId}${frameQuery(frame, {}, false)}`} className="hover:underline">
+                        <Link href={`/reps/${e.repId}${frameQuery(frame, {}, false)}`} prefetch={false} className="hover:underline">
                           {e.name}
                         </Link>
                       ) : (

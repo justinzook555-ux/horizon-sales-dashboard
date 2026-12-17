@@ -51,7 +51,7 @@ export function ScoreHeader({ team, subtitle, scoringHref }: { team: BoardTeam; 
         <div className="flex flex-col items-end gap-1 self-start text-right text-[12.5px] text-ink-3">
           <span>{subtitle}</span>
           {scoringHref && (
-            <Link href={scoringHref} className="no-print font-medium underline-offset-4 hover:text-ink hover:underline">
+            <Link href={scoringHref} prefetch={false} className="no-print font-medium underline-offset-4 hover:text-ink hover:underline">
               How scoring works
             </Link>
           )}

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { SourceFreshness } from "@/lib/data/repository";
+import type { LoadInfo } from "@/lib/services/world";
 import { cn } from "@/lib/utils";
 
 const STATE: Record<SourceFreshness["state"], { dot: string; text: string }> = {
@@ -23,6 +24,7 @@ export function Freshness({
   timezone,
   figuresAt = null,
   figuresBehind = false,
+  load = null,
 }: {
   sources: SourceFreshness[];
   lastSuccessfulSync: string | null;
@@ -32,6 +34,8 @@ export function Freshness({
   figuresAt?: string | null;
   /** Older figures are shown because a refresh was slow or failed. */
   figuresBehind?: boolean;
+  /** How this page got its records (administrators only). */
+  load?: LoadInfo | null;
 }) {
   const worst = sources.find((s) => s.state === "failing") ?? sources.find((s) => s.state === "stale") ?? null;
   const fmt = (iso: string | null) =>
@@ -67,6 +71,7 @@ export function Freshness({
               : `Figures on this page were read at ${fmt(figuresAt)}.`}
           </p>
         )}
+        {load && <p className="mb-2.5 text-[12px] text-ink-3">{loadText(load)}</p>}
         <ul className="space-y-2.5">
           {sources.map((s) => (
             <li key={s.source} className="flex gap-2.5">
@@ -86,6 +91,14 @@ export function Freshness({
       </PopoverContent>
     </Popover>
   );
+}
+
+/** For administrators: where this page's records came from and how long it waited, to see where time goes. */
+export function loadText(l: LoadInfo): string {
+  const secs = `${(l.ms / 1000).toFixed(1)} s`;
+  const server = l.newServer ? "A server that had just started" : "A running server";
+  if (l.from === "memory") return `Speed: ${server} already had the records in memory; this page waited ${secs} for them.`;
+  return `Speed: ${server} read the records from ${l.from === "shared" ? "the shared copy" : "the database"}; this page waited ${secs}.`;
 }
 
 export function RefreshButton() {
