@@ -6,7 +6,7 @@ import type { TargetRecord } from "@/lib/metrics/targets";
 import { quickbooksConfigured, salesforceConfigured } from "@/lib/env";
 import { SYNC_SCHEDULE, isBehindSchedule } from "@/lib/integrations/schedule";
 import { fetchAll, supabaseAdmin } from "@/lib/supabase/admin";
-import { createLimiter, fetchAllAfterId, timeSlices } from "@/lib/supabase/paging";
+import { createLimiter, fetchAllAfterId, fetchAllByTime, timeSlices } from "@/lib/supabase/paging";
 import { TABLES, emptyTables, isDeletedRow, mergeChanged, onOrAfter, planRead, rawStore, sequenceActivityFilter, type RawTables, type Row, type TableName } from "./dataset-store";
 import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
 import { isQuoteFileId } from "@/lib/integrations/salesforce/normalize";
@@ -181,6 +181,12 @@ interface TableSpec {
   changedExtra?: string;
   /** Months per piece of a full read (pieces are read in parallel). Default 3. */
   sliceMonths?: number;
+  /**
+   * The date column has no index of its own (opportunities): read in one
+   * pass in Id order instead of date pieces, so the database walks the table
+   * once rather than sorting it for every page.
+   */
+  oneIdPass?: true;
   /** The same filters as the full read, for one row. */
   keep: (r: Row) => boolean;
 }
@@ -304,6 +310,7 @@ export class SupabaseRepository implements DataRepository {
         columns: withColumns(OPPORTUNITY_COLUMNS, [[opps3d, "is_3d"], [oppPhones, "phones"]]),
         timeColumn: "created_at",
         from: wide,
+        oneIdPass: true,
         keep: (r) => !isDeletedRow(r) && onOrAfter(r, "created_at", wide),
       },
       quotes: {
@@ -483,15 +490,32 @@ export class SupabaseRepository implements DataRepository {
       });
     }
     const timeColumn = spec.timeColumn;
+    if (spec.oneIdPass) {
+      return readLimiter(() =>
+        fetchAllAfterId<Row>((after, size) => {
+          let q = db.from(spec.table).select(spec.columns).eq("is_deleted", false).gte(timeColumn, spec.from);
+          if (spec.extra) q = q.or(spec.extra);
+          if (after) q = q.gt("id", after);
+          return q.order("id").limit(size).returns<Row[]>();
+        }),
+      );
+    }
+    // In date order, so each page is a short step along the date index
+    // (see fetchAllByTime); Id order made pages time out at Horizon.
     const parts = await Promise.all(
       timeSlices(spec.from, spec.sliceMonths ?? 3).map((slice) =>
         readLimiter(() =>
-          fetchAllAfterId<Row>((after, size) => {
+          fetchAllByTime<Row>(timeColumn, (step, size) => {
             let q = db.from(spec.table).select(spec.columns).eq("is_deleted", false).gte(timeColumn, slice.from);
             if (slice.to) q = q.lt(timeColumn, slice.to);
             if (spec.extra) q = q.or(spec.extra);
-            if (after) q = q.gt("id", after);
-            return q.order("id").limit(size).returns<Row[]>();
+            if (step && "gte" in step) q = q.gte(timeColumn, step.gte);
+            if (step && "gt" in step) q = q.gt(timeColumn, step.gt);
+            if (step && "eq" in step) {
+              q = q.eq(timeColumn, step.eq);
+              if (step.afterId) q = q.gt("id", step.afterId);
+            }
+            return q.order(timeColumn).order("id").limit(size).returns<Row[]>();
           }),
         ),
       ),

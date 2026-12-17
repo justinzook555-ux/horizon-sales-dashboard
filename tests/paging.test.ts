@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createLimiter, fetchAllAfterId, timeSlices } from "@/lib/supabase/paging";
+import { createLimiter, fetchAllAfterId, fetchAllByTime, timeSlices, type TimeStep } from "@/lib/supabase/paging";
 import { cachePlan, lastDataChange } from "@/lib/services/cache-plan";
 
 describe("timeSlices", () => {
@@ -41,6 +41,60 @@ describe("fetchAllAfterId", () => {
 
   it("reports a database error", async () => {
     await expect(fetchAllAfterId(() => Promise.resolve({ data: null, error: { message: "boom" } }))).rejects.toThrow("boom");
+  });
+});
+
+describe("fetchAllByTime", () => {
+  type R = { id: string; at: string | null };
+  const order = (rows: R[]) => [...rows].sort((a, b) => (a.at === b.at ? (a.id < b.id ? -1 : 1) : (a.at as string) < (b.at as string) ? -1 : 1));
+  // What the database does with each step, in date then Id order.
+  const db = (rows: R[], calls: (TimeStep | null)[] = []) => (step: TimeStep | null, size: number) => {
+    calls.push(step);
+    const ok = (r: R) =>
+      step === null ||
+      ("gte" in step && (r.at as string) >= step.gte) ||
+      ("gt" in step && (r.at as string) > step.gt) ||
+      ("eq" in step && r.at === step.eq && (step.afterId === null || r.id > step.afterId));
+    return Promise.resolve({ data: order(rows).filter(ok).slice(0, size), error: null });
+  };
+  const at = (day: number) => `2026-11-${String(day).padStart(2, "0")}T10:00:00+00:00`;
+
+  it("reads every row once, in order, when pages end in the middle of rows that share a date", async () => {
+    // 2,500 rows on 5 dates (500 each), Ids out of date order.
+    const rows = Array.from({ length: 2500 }, (_, i) => ({ id: `R${String((i * 7919) % 2500).padStart(4, "0")}`, at: at(1 + Math.floor(i / 500)) }));
+    for (const size of [1000, 7, 499, 500, 501]) {
+      expect(await fetchAllByTime("at", db(rows), size)).toEqual(order(rows));
+    }
+  });
+
+  it("asks only for rows on or after the last page's latest date", async () => {
+    const rows = Array.from({ length: 2500 }, (_, i) => ({ id: `R${String(i).padStart(4, "0")}`, at: at(1 + Math.floor(i / 300)) }));
+    const calls: (TimeStep | null)[] = [];
+    await fetchAllByTime("at", db(rows, calls), 1000);
+    // Pages: rows 0-999 (keeps up to day 3), 900-1899 (keeps days 4-6), then 1800-2499 (the last, 700 rows).
+    expect(calls).toEqual([null, { gte: at(4) }, { gte: at(7) }]);
+  });
+
+  it("a date with more rows than a page: reads that date by Id, then goes on after it", async () => {
+    const rows = [
+      { id: "A1", at: at(1) },
+      ...Array.from({ length: 25 }, (_, i) => ({ id: `B${String(i).padStart(2, "0")}`, at: at(2) })),
+      { id: "C1", at: at(3) },
+    ];
+    const calls: (TimeStep | null)[] = [];
+    expect(await fetchAllByTime("at", db(rows, calls), 10)).toEqual(order(rows));
+    expect(calls).toEqual([null, { gte: at(2) }, { eq: at(2), afterId: "B09" }, { eq: at(2), afterId: "B19" }, { gt: at(2) }]);
+  });
+
+  it("an exactly full last page, and an empty window", async () => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({ id: `R${String(i).padStart(2, "0")}`, at: at(1 + (i % 4)) }));
+    expect(await fetchAllByTime("at", db(rows), 10)).toEqual(order(rows));
+    expect(await fetchAllByTime("at", db([]), 10)).toEqual([]);
+  });
+
+  it("reports a database error, and refuses a row without a date", async () => {
+    await expect(fetchAllByTime("at", () => Promise.resolve({ data: null, error: { message: "boom" } }))).rejects.toThrow("boom");
+    await expect(fetchAllByTime("at", db([{ id: "1", at: null }, { id: "2", at: at(1) }]), 2)).rejects.toThrow(/without at/);
   });
 });
 

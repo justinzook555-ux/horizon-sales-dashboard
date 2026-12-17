@@ -258,6 +258,50 @@ describe("the shared copy of the records", () => {
     expect(leadIds(await loadWorld())).toEqual(["db"]);
   });
 
+  it("database doesn't answer and syncs have left the shared copy behind: shows that copy, marked as older, instead of an error", async () => {
+    synced("09:55", "09:57");
+    shareCopy("saved", "09:20");
+    loads.push(async () => {
+      throw new Error("canceling statement due to statement timeout");
+    });
+    const w = await loadWorld();
+    expect(leadIds(w)).toEqual(["saved"]);
+    expect(w.figuresBehind).toBe(true);
+    expect(w.figuresAt?.toISOString()).toBe(at("09:20").toISOString());
+    // Nothing new to share: the copy shown is the saved one.
+    await runAfterJobs();
+    expect(store.saved).toHaveLength(0);
+    // The next view tries the database again (the copy is old), and shows what it reads.
+    loads.push(async () => copy("db"));
+    vi.setSystemTime(at("10:01"));
+    const next = await loadWorld();
+    expect(leadIds(next)).toEqual(["db"]);
+    expect(next.figuresBehind).toBe(false);
+  });
+
+  it("database doesn't answer and there is no saved copy (or one for other rules): the error reaches the page", async () => {
+    loads.push(async () => {
+      throw new Error("canceling statement due to statement timeout");
+    });
+    await expect(loadWorld()).rejects.toThrow(/statement timeout/);
+    clearDatasetCache();
+    shareCopy("other rules", "09:20", { sig: "different" });
+    synced("09:55", "09:57");
+    loads.push(async () => {
+      throw new Error("canceling statement due to statement timeout");
+    });
+    await expect(loadWorld()).rejects.toThrow(/statement timeout/);
+  });
+
+  it("records changed outside a sync and the database doesn't answer: the error reaches the page, not the saved copy", async () => {
+    shareCopy("saved", "09:59");
+    clearDatasetCache("database");
+    loads.push(async () => {
+      throw new Error("canceling statement due to statement timeout");
+    });
+    await expect(loadWorld()).rejects.toThrow(/statement timeout/);
+  });
+
   it("a shared copy made for other rules is not used", async () => {
     shareCopy("other rules", "09:59", { sig: "different" });
     loads.push(async () => copy("db"));

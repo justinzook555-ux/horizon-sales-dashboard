@@ -52,6 +52,8 @@ interface CacheEntry {
   /** The rules the records were read with (snapshotSig). */
   sig: string;
   data: Dataset;
+  /** The last saved copy, shown because the database didn't answer (see lastSavedCopy). */
+  fallback?: true;
 }
 /** What the next load must use: the database (records changed outside a sync), or a copy at least as new as the latest sync (Refresh). */
 type Requirement = "database" | "latest";
@@ -164,6 +166,17 @@ async function fromSharedCopy(key: string, sig: string, sync: SyncStatus, latest
   }
 }
 
+/** The shared copy whatever its age (same window and rules), or null. Never throws. */
+async function lastSavedCopy(key: string, sig: string): Promise<CacheEntry | null> {
+  try {
+    const shared = await readSharedCopy();
+    if (!shared || shared.meta.since !== key || shared.meta.sig !== sig) return null;
+    return { at: shared.meta.at, key, sig, data: shared.data, fallback: true };
+  } catch {
+    return null;
+  }
+}
+
 /** Start a load, or join the one already running for the same key. */
 function loadDataset(repo: DataRepository, since: Date, key: string, sig: string, sync: SyncStatus): Promise<CacheEntry> {
   if (g.__hzLoading?.key === key) return g.__hzLoading.promise;
@@ -174,7 +187,20 @@ function loadDataset(repo: DataRepository, since: Date, key: string, sig: string
       if (shared) return shared;
     }
     const at = Date.now();
-    const entry: CacheEntry = { at, key, sig, data: await repo.getDataset(since) };
+    let data: Dataset;
+    try {
+      data = await repo.getDataset(since);
+    } catch (e) {
+      // The database didn't answer (at Horizon: its time limit on a busy
+      // moment). Rather than an error page, show the last saved copy; the
+      // page then says "Figures from <its time> · Updating". Not when the
+      // records changed outside a sync, where only the database is right.
+      const saved = require === "database" ? null : await lastSavedCopy(key, sig);
+      if (!saved) throw e;
+      console.error("Reading the dashboard records from the database failed; showing the last saved copy:", e);
+      return saved;
+    }
+    const entry: CacheEntry = { at, key, sig, data };
     afterReply(() => share(entry));
     return entry;
   })().then((entry) => {
@@ -183,7 +209,7 @@ function loadDataset(repo: DataRepository, since: Date, key: string, sig: string
     if (g.__hzLoading?.promise === promise) {
       const cur = g.__hzDataset;
       if (!cur || cur.key !== entry.key || cur.sig !== entry.sig || entry.at >= cur.at) g.__hzDataset = entry;
-      if (g.__hzRequire === require) delete g.__hzRequire;
+      if (g.__hzRequire === require && !entry.fallback) delete g.__hzRequire;
     }
     return g.__hzDataset && g.__hzDataset.key === entry.key && g.__hzDataset.sig === entry.sig && g.__hzDataset.at > entry.at ? g.__hzDataset : entry;
   });
@@ -240,7 +266,9 @@ async function dataset(repo: DataRepository, since: Date, sig: string, sync: Syn
     return { data: hit.data, at: hit.at, behind: true };
   }
   const got = await loadDataset(repo, since, key, sig, sync);
-  return { data: got.data, at: got.at, behind: false };
+  // Older than the latest sync only when the database didn't answer and the last saved copy is shown.
+  const latest = lastSyncSuccess(sync);
+  return { data: got.data, at: got.at, behind: latest !== null && latest > got.at };
 }
 
 /**

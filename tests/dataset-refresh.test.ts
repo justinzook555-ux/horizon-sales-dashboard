@@ -47,18 +47,19 @@ function split(list: string): string[] {
   return out;
 }
 
-/** The PostgREST "or"/"and" forms the loader uses: eq, neq, gte, not.is.null, nested and(...)/or(...). */
+/** The PostgREST "or"/"and" forms the loader uses: eq, neq, gte, gt, not.is.null, nested and(...)/or(...). */
 function logic(op: "or" | "and", list: string): (r: Row) => boolean {
   const parts = split(list).map((p): ((r: Row) => boolean) => {
     const nested = /^(and|or)\((.*)\)$/.exec(p);
     if (nested) return logic(nested[1] as "and" | "or", nested[2]);
-    const m = /^(\w+)\.(eq|neq|gte|not\.is)\.(.*)$/.exec(p);
+    const m = /^(\w+)\.(eq|neq|gte|gt|not\.is)\.(.*)$/.exec(p);
     if (!m) throw new Error(`unsupported filter: ${p}`);
     const [, col, how, raw] = m;
     const v = raw.startsWith('"') ? raw.slice(1, -1) : raw === "true" ? true : raw === "false" ? false : raw === "null" ? null : raw;
-    if (how === "eq") return (r) => r[col] === v;
+    if (how === "eq") return (r) => (typeof v === "string" ? r[col] !== null && r[col] !== undefined && cmp(r[col], v) === 0 : r[col] === v);
     if (how === "neq") return (r) => r[col] !== null && r[col] !== undefined && r[col] !== v;
     if (how === "gte") return (r) => r[col] !== null && r[col] !== undefined && cmp(r[col], v) >= 0;
+    if (how === "gt") return (r) => r[col] !== null && r[col] !== undefined && cmp(r[col], v) > 0;
     if (v !== null) throw new Error(`unsupported filter: ${p}`);
     return (r) => r[col] !== null && r[col] !== undefined;
   });
@@ -71,6 +72,7 @@ class FakeQuery {
   private max = Infinity;
   private single = false;
   private changesOnly = false;
+  private orderBy: string[] = [];
   constructor(private table: string) {}
   select(columns: string) {
     this.columns = columns;
@@ -102,7 +104,8 @@ class FakeQuery {
     this.tests.push(logic("or", expr));
     return this;
   }
-  order() {
+  order(c: string) {
+    this.orderBy.push(c);
     return this;
   }
   limit(n: number) {
@@ -124,7 +127,16 @@ class FakeQuery {
     if (this.columns === "is_3d") return { data: null, error: { message: "column does not exist" } };
     if (this.table === "business_rules") return { data: { rules: {} }, error: null }; // defaults
     if (this.table === "integration_settings") return { data: { value: useQuickBooks }, error: null };
-    const rows = (db[this.table] ?? []).filter((r) => this.tests.every((t) => t(r))).sort((a, b) => cmp(a.id, b.id));
+    // In the order asked for (Id when none), as the database would.
+    const keys = this.orderBy.length ? this.orderBy : ["id"];
+    const byKeys = (a: Row, b: Row) => {
+      for (const k of keys) {
+        const d = cmp(a[k], b[k]);
+        if (d !== 0) return d;
+      }
+      return 0;
+    };
+    const rows = (db[this.table] ?? []).filter((r) => this.tests.every((t) => t(r))).sort(byKeys);
     if (["sf_leads", "sf_opportunities", "sf_quotes", "activities", "sales_transactions"].includes(this.table) && this.max > 1) {
       queries.push({ table: this.table, changesOnly: this.changesOnly });
     }
@@ -277,6 +289,23 @@ describe("dashboard data: first load", () => {
     expect(ds.activities.map((a) => a.id).sort()).toEqual(["00T1", "00T3", "a0X2", "seqstart:00Q1:a0Y1:2026-11-02"]);
     expect(ds.opportunities).toHaveLength(2);
     expect(queries.every((q) => !q.changesOnly)).toBe(true);
+  });
+});
+
+describe("dashboard data: busy months", () => {
+  it("reads a month with more rows than one page, in date order, missing and repeating nothing", async () => {
+    // 2,600 emails in one month, many sent in the same second (as a sequence
+    // batch is), so pages split in the middle of a run of equal times.
+    for (let i = 0; i < 2600; i++) {
+      const at = `2026-11-${String(3 + Math.floor(i / 400)).padStart(2, "0")}T15:00:0${i % 3}Z`;
+      db.activities.push(act(`00TB${String((i * 7919) % 2600).padStart(4, "0")}`, at));
+    }
+    db.sf_leads.push(...Array.from({ length: 1500 }, (_, i) => lead(`00QB${String(i).padStart(4, "0")}`, "2026-12-02T10:00:00Z")));
+    const ds = await new SupabaseRepository().getDataset(since);
+    const acts = ds.activities.map((a) => a.id);
+    expect(acts.filter((id) => id.startsWith("00TB"))).toHaveLength(2600);
+    expect(new Set(acts).size).toBe(acts.length);
+    expect(ds.leads.filter((l) => l.id.startsWith("00QB"))).toHaveLength(1500);
   });
 });
 

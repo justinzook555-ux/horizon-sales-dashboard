@@ -27,6 +27,72 @@ export async function fetchAllAfterId<T extends { id?: unknown }>(
   return out;
 }
 
+/**
+ * Where the next page of a date-ordered read starts (see fetchAllByTime):
+ * on or after a date, after a date, or, for a run of rows that share one
+ * date, at that date after an Id.
+ */
+export type TimeStep = { gte: string } | { gt: string } | { eq: string; afterId: string | null };
+
+/**
+ * Fetch every row of a date window in date order, 1,000 at a time.
+ *
+ * Each page asks only for rows on or after the last page's latest date, a
+ * plain filter the database can estimate and answer by walking its date
+ * index for about one page of rows. (Pages in Id order alone could make it
+ * look through the whole window, or the whole table, for every page, which
+ * made reads hit the database's time limit at Horizon.) Rows sharing the
+ * page's latest date are read again with the next page, and kept once. If a
+ * whole page shares one date, that date's rows are read by Id, then the
+ * read carries on after it.
+ *
+ * `build(step)` must apply the step to the date column (and, for `eq` with
+ * an `afterId`, id > afterId), order by the date column then id, and limit
+ * to `pageSize`. Dates are passed back exactly as the database sent them.
+ */
+export async function fetchAllByTime<T extends Record<string, unknown>>(
+  timeColumn: string,
+  build: (step: TimeStep | null, pageSize: number) => Page<T>,
+  pageSize = 1000,
+): Promise<T[]> {
+  const out: T[] = [];
+  const at = (r: T) => {
+    const v = r[timeColumn];
+    if (v === null || v === undefined) throw new Error(`A row without ${timeColumn} can't be paged by date.`);
+    return String(v);
+  };
+  const page = async (step: TimeStep | null) => {
+    const { data, error } = await build(step, pageSize);
+    if (error) throw new Error(error.message);
+    return data ?? [];
+  };
+  let step: TimeStep | null = null;
+  for (;;) {
+    const rows = await page(step);
+    if (rows.length < pageSize) {
+      out.push(...rows);
+      return out;
+    }
+    const last = at(rows[rows.length - 1]);
+    if (at(rows[0]) !== last) {
+      // Keep everything before the latest date; its rows come with the next page.
+      for (const r of rows) if (at(r) !== last) out.push(r);
+      step = { gte: last };
+      continue;
+    }
+    // A whole page on one date: read that date's rows by Id, then go on after it.
+    out.push(...rows);
+    let afterId = String(rows[rows.length - 1].id);
+    for (;;) {
+      const more = await page({ eq: last, afterId });
+      out.push(...more);
+      if (more.length < pageSize) break;
+      afterId = String(more[more.length - 1].id);
+    }
+    step = { gt: last };
+  }
+}
+
 export interface TimeSlice {
   /** Inclusive start (ISO instant). */
   from: string;
