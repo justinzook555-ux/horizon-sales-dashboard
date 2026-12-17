@@ -28,7 +28,7 @@ export function PasscodeButton({
         <p className="text-[12px] text-ink-2">{result.name}&apos;s personal passcode (shown only now):</p>
         <p className="font-mono text-[20px] font-semibold tracking-wider text-ink">{result.code}</p>
         <p className="text-[12px] text-ink-2">
-          Give it to {result.name.split(" ")[0]} in person. They type it once on each device they use. Capitals and dashes don&apos;t matter.
+          Give it to {result.name.split(" ")[0]} in person. They type it once on each device they use.
         </p>
       </div>
     );

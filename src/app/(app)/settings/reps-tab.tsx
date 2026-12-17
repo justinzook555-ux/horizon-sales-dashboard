@@ -121,7 +121,7 @@ export async function RepsTab({ viewer }: { viewer: Viewer }) {
       {admin && (
         <Section
           title="Personal passcodes"
-          description="Each salesperson can sign in with their own passcode, so the Action Center knows who checked an item off. They see the same dashboard as the team passcode. The team passcode keeps working for the TV and shared screens, but it can't check items off."
+          description="Each salesperson can sign in with their own six-digit passcode, so the Action Center knows who checked an item off. They see the same dashboard as the team passcode. The team passcode keeps working for the TV and shared screens, but it can't check items off. After 10 wrong tries in an hour, personal passcodes pause until the hour is up."
         >
           <Card>
             <CardContent className="divide-y divide-line pt-1">

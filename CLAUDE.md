@@ -64,6 +64,12 @@ a minute). Always show a plain-English summary of the change and get a clear
    lets the Action Center record who checked an item off. Still no
    accounts or passwords. The team passcode stays view-only (TV, shared
    screens) and can't check items off.
+   Later that day the maintainer asked for **six-digit** personal
+   passcodes. Because the sign-in screen has no name field, a guess is
+   checked against every salesperson's code, so the team shares a limit of
+   10 wrong tries per hour (`sign_in_guard` and `sign_in_try()`,
+   `src/lib/auth/personal-sign-in.ts`). Don't remove or loosen that limit,
+   and keep personal passcodes closed when the counter can't be reached.
 6. **Don't publish demo mode.** It has no passcode. The live site must run
    with `DATA_MODE=live`.
 7. **Excluded people** (Mark Zook, Nicole Bucala) never appear anywhere.

@@ -4,8 +4,9 @@
  * Horizon Structures design tokens.
  * Brand accent (rust) matches the existing Horizon shipping calculator.
  * To change brand colors, edit the --color-brand-* values only.
- * Status colors are reserved for performance state and always appear with
- * an icon and a label, never color alone.
+ * Status colors are reserved for performance state. Scoreboard circles are
+ * solid color (explained by the legend and the hover text); everywhere else
+ * status comes with a word.
  */
 @theme {
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -39,6 +40,12 @@
   --color-none: #9aa2ae;
   --color-none-ink: #5d6573;
   --color-none-wash: #f0f1f3;
+
+  /* Scoreboard circles are solid color with nothing inside, so these two
+     shades are set apart in lightness as well as hue: red-green colorblind
+     viewers can still tell a met target from a missed one. */
+  --color-met: #0a8a2e;
+  --color-missed: #e5484d;
 
   /* Chart roles (validated reference palette, slot order fixed) */
   --color-series-1: #257de0;

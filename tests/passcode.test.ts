@@ -77,13 +77,32 @@ describe("the remembered-device cookie", () => {
 });
 
 describe("personal passcodes", () => {
-  it("are easy to type and different every time", async () => {
-    const { generateRepPasscode } = await import("@/lib/auth/passcode");
-    const codes = new Set(Array.from({ length: 200 }, () => generateRepPasscode()));
-    expect(codes.size).toBe(200);
-    for (const c of codes) expect(c).toMatch(/^[a-z2-9]{3}-[a-z2-9]{3}-[a-z2-9]{3}$/);
+  it("are six random digits, never an obvious one like 123456 or 111111", async () => {
+    const { generateRepPasscode, isObviousCode } = await import("@/lib/auth/passcode");
+    const codes = Array.from({ length: 2000 }, () => generateRepPasscode());
+    for (const c of codes) {
+      expect(c).toMatch(/^\d{6}$/);
+      expect(isObviousCode(c)).toBe(false);
+    }
+    expect(new Set(codes).size).toBeGreaterThan(1990);
+    // Every digit turns up in every position.
+    for (let pos = 0; pos < 6; pos++) expect(new Set(codes.map((c) => c[pos])).size).toBe(10);
+    for (const bad of ["000000", "999999", "123456", "234567", "567890", "654321", "098765", "012345"]) expect(isObviousCode(bad)).toBe(true);
+    for (const ok of ["482913", "120456", "135790"]) expect(isObviousCode(ok)).toBe(false);
   });
 
+  it("match six-digit codes typed with or without a space or dash", async () => {
+    const { hashRepPasscode, matchRepPasscode, newSalt } = await import("@/lib/auth/passcode");
+    const salt = newSalt();
+    const entries = [{ repId: "005A00000000001AAA", salt, hash: await hashRepPasscode("482913", salt) }];
+    expect(await matchRepPasscode("482913", entries)).toBe("005A00000000001AAA");
+    expect(await matchRepPasscode("482 913", entries)).toBe("005A00000000001AAA");
+    expect(await matchRepPasscode("482-913", entries)).toBe("005A00000000001AAA");
+    expect(await matchRepPasscode("482914", entries)).toBeNull();
+    expect(await matchRepPasscode("48291", entries)).toBeNull();
+  });
+
+  // Letter codes made before passcodes became numbers keep working until they are reset.
   it("are stored only as a salted hash and match the right salesperson, ignoring capitals, spaces and dashes", async () => {
     const { hashRepPasscode, matchRepPasscode, newSalt } = await import("@/lib/auth/passcode");
     const a = { repId: "005A00000000001AAA", salt: newSalt(), code: "k7m-q4x-9tp" };
@@ -119,5 +138,55 @@ describe("personal passcodes", () => {
     const changed = passcodeSettings({ TEAM_PASSCODE: "blue barn sunrise", ADMIN_PASSCODE: "new admin words" });
     expect(await readRepCookie(v, changed)).toBeNull();
     expect(await verifyAccessCookie(v, changed)).toBeNull();
+  });
+});
+
+describe("wrong personal-passcode tries", () => {
+  type Code = { repId: string; salt: string; hash: string; version: number; setAt: string; setBy: string };
+  async function fakeRepo(opts: { counterFails?: boolean } = {}) {
+    const { hashRepPasscode, newSalt } = await import("@/lib/auth/passcode");
+    const salt = newSalt();
+    const codes: Code[] = [{ repId: "005A00000000001AAA", salt, hash: await hashRepPasscode("482913", salt), version: 7, setAt: "", setBy: "admin" }];
+    const reps = [{ id: "005A00000000001AAA", name: "Pat Rep", active: true, excluded: false }];
+    const repo = {
+      tries: 0,
+      async signInTry(delta: 1 | -1) {
+        if (opts.counterFails) throw new Error("function sign_in_try does not exist");
+        repo.tries = Math.max(0, repo.tries + delta);
+        return repo.tries;
+      },
+      getRepPasscodes: async () => codes,
+      getReps: async () => reps,
+    };
+    return repo as typeof repo & Parameters<typeof import("@/lib/auth/personal-sign-in").checkPersonalPasscode>[1];
+  }
+
+  it("let the right passcode in without using up a try", async () => {
+    const { checkPersonalPasscode } = await import("@/lib/auth/personal-sign-in");
+    const repo = await fakeRepo();
+    expect(await checkPersonalPasscode("482 913", repo)).toEqual({ kind: "ok", repId: "005A00000000001AAA", version: 7 });
+    expect(repo.tries).toBe(0);
+  });
+
+  it("pause personal passcodes after 10 wrong tries, even for the right one", async () => {
+    const { checkPersonalPasscode, PERSONAL_TRIES_PER_HOUR } = await import("@/lib/auth/personal-sign-in");
+    expect(PERSONAL_TRIES_PER_HOUR).toBe(10);
+    const repo = await fakeRepo();
+    for (let i = 0; i < 10; i++) expect((await checkPersonalPasscode(String(100000 + i), repo)).kind).toBe("wrong");
+    expect((await checkPersonalPasscode("100010", repo)).kind).toBe("paused");
+    expect((await checkPersonalPasscode("482913", repo)).kind).toBe("paused");
+  });
+
+  it("count tries sent all at once", async () => {
+    const { checkPersonalPasscode } = await import("@/lib/auth/personal-sign-in");
+    const repo = await fakeRepo();
+    const results = await Promise.all(Array.from({ length: 40 }, (_, i) => checkPersonalPasscode(String(200000 + i), repo)));
+    expect(results.filter((r) => r.kind === "wrong")).toHaveLength(10);
+    expect(results.filter((r) => r.kind === "paused")).toHaveLength(30);
+  });
+
+  it("stay closed if the try counter can't be reached", async () => {
+    const { checkPersonalPasscode } = await import("@/lib/auth/personal-sign-in");
+    expect((await checkPersonalPasscode("482913", await fakeRepo({ counterFails: true }))).kind).toBe("unavailable");
   });
 });

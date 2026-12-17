@@ -45,6 +45,8 @@ publishable) key, or Supabase's own sign-in.
    5. `20261216000001_phone_matching.sql`
    6. `20261217000001_action_checklist.sql` (the Action Center checklist
       and personal passcodes)
+   7. `20261217000002_sign_in_guard.sql` (the limit on wrong
+      personal-passcode tries)
 
    If Supabase warns about a "potential issue" or Row Level Security on the
    first file, run it anyway: the second file turns those protections on.
@@ -77,8 +79,11 @@ All of these go in Vercel → Project → **Settings → Environment Variables**
 - **Personal passcodes** (no setting in Vercel): so the Action Center
   knows which salesperson checked an item off, the administrator creates
   one passcode per salesperson in **Settings → Representatives → Personal
-  passcodes**. It is shown once, on that screen; give it to the
-  salesperson in person. They type it instead of the team passcode, once
+  passcodes**. It is a random six-digit number, shown once, on that
+  screen; give it to the salesperson in person. Because six digits are
+  easy to guess, the whole team gets 10 wrong tries per hour; after that,
+  personal passcodes pause until the hour is up (the team and admin
+  passcodes still work). They type it instead of the team passcode, once
   per device. It opens exactly what the team passcode opens; the only
   difference is that their Action Center checklist works. **Reset** signs
   out every device that used the old one; **Turn off** removes it.

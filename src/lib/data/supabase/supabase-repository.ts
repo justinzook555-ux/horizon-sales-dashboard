@@ -742,6 +742,14 @@ export class SupabaseRepository implements DataRepository {
     }));
   }
 
+  async signInTry(delta: 1 | -1): Promise<number> {
+    const { data, error } = await this.db.rpc("sign_in_try", { delta });
+    if (error) throw new Error(error.message);
+    const n = Number(data);
+    if (!Number.isFinite(n)) throw new Error("Sign-in guard isn't set up.");
+    return n;
+  }
+
   async setRepPasscode(p: RepPasscode, actor: string) {
     const { error } = await this.db
       .from("rep_passcodes")

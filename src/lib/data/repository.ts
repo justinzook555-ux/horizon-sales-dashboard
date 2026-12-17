@@ -122,6 +122,13 @@ export interface DataRepository {
   getRepPasscodes(): Promise<RepPasscode[]>;
   setRepPasscode(p: RepPasscode, actor: string): Promise<void>;
   removeRepPasscode(repId: string, actor: string): Promise<void>;
+  /**
+   * Personal-passcode sign-in tries in the current hour, team-wide. +1 takes
+   * a try before a passcode is checked; -1 gives it back when it was right.
+   * Returns the count after the change. Tries sent at the same moment are
+   * each counted.
+   */
+  signInTry(delta: 1 | -1): Promise<number>;
 }
 
 /** Switches an administrator can flip in Settings → Integrations. */

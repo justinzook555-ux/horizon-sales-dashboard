@@ -111,7 +111,6 @@ export async function verifyAccessCookie(value: string | null | undefined, s: Pa
 // devices out. Changing ADMIN_PASSCODE signs out every salesperson too.
 // ---------------------------------------------------------------------------
 
-const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 const HASH_ITERATIONS = 120_000;
 
 function b64url(bytes: Uint8Array): string {
@@ -120,14 +119,28 @@ function b64url(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** A new personal passcode, e.g. "k7m-q4x-9tp": easy to type, hard to guess. */
-export function generateRepPasscode(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(9));
-  const chars = [...bytes].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]);
-  return `${chars.slice(0, 3).join("")}-${chars.slice(3, 6).join("")}-${chars.slice(6).join("")}`;
+/** Codes nobody should get: one digit repeated, or a straight run like 123456 or 654321. */
+export function isObviousCode(code: string): boolean {
+  return /^(\d)\1+$/.test(code) || "01234567890".includes(code) || "09876543210".includes(code);
 }
 
-/** Personal passcodes ignore capitals, spaces and dashes. */
+/**
+ * A new personal passcode: six random digits, e.g. "482913". Only a million
+ * exist, so sign-in limits wrong tries (see lib/auth/personal-sign-in.ts).
+ */
+export function generateRepPasscode(): string {
+  // Draw below the largest multiple of a million so every code is equally likely.
+  const limit = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000;
+  const n = new Uint32Array(1);
+  for (;;) {
+    crypto.getRandomValues(n);
+    if (n[0] >= limit) continue;
+    const code = String(n[0] % 1_000_000).padStart(6, "0");
+    if (!isObviousCode(code)) return code;
+  }
+}
+
+/** Personal passcodes ignore spaces and dashes (and capitals, for codes made before they were numbers). */
 export function normalizeRepPasscode(typed: string): string {
   return typed.toLowerCase().replace(/[\s-]+/g, "");
 }

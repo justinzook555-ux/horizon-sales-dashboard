@@ -1,46 +1,37 @@
-import { AlertTriangle, CheckCircle2, MinusCircle, XCircle } from "lucide-react";
 import type { ScoreColor } from "@/lib/metrics/scorecard";
 import { cn } from "@/lib/utils";
 import { Circle, CircleLegend } from "@/components/scoreboard/circle";
 
 /**
  * One look for scorecard status everywhere. A category is pass or fail:
- * green ✓ = target met (1 point), red ✗ = missed (0 points), gray = not
- * counted (with the reason). Yellow only tints an overall score in the
- * "Needs improvement" band. Always paired with an icon or a word, never color alone.
+ * solid green = target met (1 point), solid red = missed (0 points), gray =
+ * not counted (with the reason). Yellow only tints an overall score in the
+ * "Needs improvement" band. Tags carry a word; circles are explained by the
+ * legend and their hover text.
  */
-export const SCORE_STYLE: Record<ScoreColor, { cell: string; bar: string; ink: string; icon: typeof CheckCircle2; iconCls: string; label: string }> = {
-  green: { cell: "bg-good-wash text-good-ink", bar: "bg-good", ink: "text-good-ink", icon: CheckCircle2, iconCls: "text-good", label: "Met target (1 point)" },
-  yellow: { cell: "bg-warn-wash text-warn-ink", bar: "bg-warn", ink: "text-warn-ink", icon: AlertTriangle, iconCls: "text-[#c98a00]", label: "Needs improvement" },
-  red: { cell: "bg-bad-wash text-bad-ink", bar: "bg-bad", ink: "text-bad-ink", icon: XCircle, iconCls: "text-bad", label: "Missed target (0 points)" },
-  gray: { cell: "bg-none-wash text-none-ink", bar: "bg-none", ink: "text-none-ink", icon: MinusCircle, iconCls: "text-none", label: "Not counted" },
+export const SCORE_STYLE: Record<ScoreColor, { cell: string; bar: string; ink: string; label: string }> = {
+  green: { cell: "bg-good-wash text-good-ink", bar: "bg-good", ink: "text-good-ink", label: "Met target (1 point)" },
+  yellow: { cell: "bg-warn-wash text-warn-ink", bar: "bg-warn", ink: "text-warn-ink", label: "Needs improvement" },
+  red: { cell: "bg-bad-wash text-bad-ink", bar: "bg-bad", ink: "text-bad-ink", label: "Missed target (0 points)" },
+  gray: { cell: "bg-none-wash text-none-ink", bar: "bg-none", ink: "text-none-ink", label: "Not counted" },
 };
 
-/** The scoreboard circle at icon size (yellow, used only for an overall score band, keeps its warning icon). */
+/** The scoreboard circle at small size (yellow, used only for an overall score band, is a plain yellow dot). */
 export function ScoreMark({ color, label, className }: { color: ScoreColor; label?: string; className?: string }) {
-  const s = SCORE_STYLE[color];
-  const text = label ?? s.label;
+  const text = label ?? SCORE_STYLE[color].label;
   if (color === "yellow") {
-    const Icon = s.icon;
-    return (
-      <span title={text} aria-label={text} role="img" className={cn("inline-flex shrink-0", className)}>
-        <Icon className={cn("size-3.5", s.iconCls)} aria-hidden />
-      </span>
-    );
+    return <span title={text} aria-label={text} role="img" className={cn("inline-block size-3.5 shrink-0 rounded-full bg-warn", className)} />;
   }
   return (
-    <span title={text} className={cn("inline-flex shrink-0", className)}>
+    <span className={cn("inline-flex shrink-0", className)}>
       <Circle color={color} size="sm" label={text} />
     </span>
   );
 }
 
 export function ScorePill({ color, children, className }: { color: ScoreColor; children: React.ReactNode; className?: string }) {
-  const s = SCORE_STYLE[color];
-  const Icon = s.icon;
   return (
-    <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap", s.cell, className)}>
-      <Icon className={cn("size-3.5", s.iconCls)} aria-hidden />
+    <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap", SCORE_STYLE[color].cell, className)}>
       {children}
     </span>
   );

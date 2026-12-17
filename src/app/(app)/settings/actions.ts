@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { canConfigureIntegrations, canManageGoals, canManageReps, type Viewer } from "@/lib/auth/permissions";
 import { forgetPersonalPasscodes, requireViewer } from "@/lib/auth/session";
-import { generateRepPasscode, hashRepPasscode, newSalt } from "@/lib/auth/passcode";
+import { generateRepPasscode, hashRepPasscode, matchRepPasscode, newSalt } from "@/lib/auth/passcode";
 import { RULE_GROUPS, businessRulesSchema, type BusinessRules, type FollowUpMilestone } from "@/lib/config/business-rules";
 import { MEASURES, type MeasureKey } from "@/lib/config/metrics";
 import { PRODUCT_LINES, isPermanentlyExcludedName } from "@/lib/config/roster";
@@ -141,8 +141,15 @@ export async function createRepPasscodeAction(repId: string): Promise<PasscodeRe
   const rep = (await repo.getReps()).find((r) => r.id === repId);
   if (!rep || rep.excluded) return { ok: false, message: "Rep not found." };
   if (!rep.active) return { ok: false, message: `${rep.name} is inactive. Activate them first.` };
-  const existing = (await repo.getRepPasscodes()).find((c) => c.repId === repId);
-  const code = generateRepPasscode();
+  const codes = await repo.getRepPasscodes();
+  const existing = codes.find((c) => c.repId === repId);
+  // Six digits can repeat; make sure nobody else already has this one.
+  const others = codes.filter((c) => c.repId !== repId);
+  let code = generateRepPasscode();
+  for (let i = 0; (await matchRepPasscode(code, others)) !== null; i++) {
+    if (i >= 20) return { ok: false, message: "Couldn't find an unused passcode. Try again." };
+    code = generateRepPasscode();
+  }
   const salt = newSalt();
   try {
     await repo.setRepPasscode(

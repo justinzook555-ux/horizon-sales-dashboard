@@ -43,6 +43,16 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
               That passcode isn&apos;t right. Check it and try again.
             </p>
           )}
+          {sp.error === "paused" && (
+            <p role="alert" className="text-[13px] text-bad-ink">
+              Too many wrong passcodes were tried, so personal passcodes are paused for up to an hour. The team passcode still works.
+            </p>
+          )}
+          {sp.error === "unavailable" && (
+            <p role="alert" className="text-[13px] text-bad-ink">
+              Personal passcodes can&apos;t be checked right now. Try again in a few minutes, or use the team passcode.
+            </p>
+          )}
           <p className="text-[12px] text-ink-3">
             Use the team passcode, or your personal passcode so the Action Center knows it&apos;s you. You only need to enter it once on this device.
           </p>

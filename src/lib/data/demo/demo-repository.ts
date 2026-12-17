@@ -240,6 +240,13 @@ export class DemoRepository implements DataRepository {
     this.s.passcodes.delete(repId);
     audit(this.s, actor, "remove_rep_passcode", this.s.reps.find((r) => r.id === repId)?.name ?? repId);
   }
+  async signInTry(delta: 1 | -1) {
+    const now = Date.now();
+    if (now - this.signInWindow.start >= 60 * 60 * 1000) this.signInWindow = { start: now, tries: 0 };
+    this.signInWindow.tries = Math.max(0, this.signInWindow.tries + delta);
+    return this.signInWindow.tries;
+  }
+  private signInWindow = { start: 0, tries: 0 };
 }
 
 export function resetDemoState() {
