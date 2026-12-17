@@ -24,7 +24,6 @@ import {
   type TaskEventType,
 } from "@/lib/data/checklist-types";
 import { salesforceRecordUrl } from "@/lib/env";
-import { formatInTz } from "@/lib/format";
 import { buildChecklist, checklistWindowStart, describeActivity, describeTouch, findTask, isLoggedCall, taskActivity, TASK_ACTION_LABEL, TASK_ACTIONS, type ChecklistTask, type Evidence, type TaskAction } from "@/lib/metrics/checklist";
 import { addDaysToKey, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { frame } from "./dashboard";
@@ -138,13 +137,9 @@ export async function reconcileChecklist(w: World): Promise<Checklist> {
   const ctx = w.ctx;
   const open = buildChecklist(ctx, { repIds: ctx.reps.map((r) => r.id), productLine: null });
   const openByKey = new Map(open.map((t) => [t.key, t]));
-  // Everything on someone's list, then only the open tasks that aren't (new ones,
-  // and ones already completed or closed): usually a handful instead of every key.
-  const active = await repo.getChecklistTasks({ active: true });
+  const [active, known] = await Promise.all([repo.getChecklistTasks({ active: true }), repo.getChecklistTasks({ keys: [...openByKey.keys()] })]);
   const stored = new Map<string, StoredTask>();
-  for (const s of active) stored.set(s.key, s);
-  const unknown = [...openByKey.keys()].filter((k) => !stored.has(k));
-  if (unknown.length) for (const s of await repo.getChecklistTasks({ keys: unknown })) stored.set(s.key, s);
+  for (const s of [...active, ...known]) stored.set(s.key, s);
 
   const fresh = open.filter((t) => !stored.has(t.key)).map((t) => newStored(t));
   if (fresh.length) {
@@ -306,73 +301,6 @@ export interface CustomerRowView {
   snoozeReason: string | null;
 }
 
-/** One item on a line, as the browser gets it: only what the page shows. */
-export interface LineItemView {
-  key: string;
-  title: string;
-  detail: string;
-  dueLabel: string;
-  overdue: boolean;
-  /** The item's own record ("Quote · Sheds · $6,000") when it isn't the line's main one. */
-  otherRecord: string | null;
-}
-
-/**
- * A customer's line as the browser gets it. Kept small on purpose: the
- * Action Center can list hundreds of lines, and everything here is sent to
- * the browser twice (as the page and as the data behind it).
- */
-export interface LineView {
-  key: string;
-  repName: string;
-  customerName: string;
-  recordLabel: string;
-  stage: string | null;
-  url: string | null;
-  group: RowView["group"];
-  dueLabel: string;
-  daysOverdue: number | null;
-  items: LineItemView[];
-  lastTouch: { text: string; when: string; ago: string } | null;
-  canAct: boolean;
-  returned: boolean;
-  reopened: boolean;
-  managerNotes: string[];
-  snoozeCount: number;
-  snoozeUntil: string | null;
-  snoozeReason: string | null;
-}
-
-export function toLineView(c: CustomerRowView): LineView {
-  return {
-    key: c.key,
-    repName: c.repName,
-    customerName: c.customerName,
-    recordLabel: c.recordLabel,
-    stage: c.stage,
-    url: c.url,
-    group: c.group,
-    dueLabel: c.dueLabel,
-    daysOverdue: c.daysOverdue,
-    items: c.items.map((i) => ({
-      key: i.key,
-      title: i.title,
-      detail: i.detail,
-      dueLabel: i.dueLabel,
-      overdue: i.group === "overdue",
-      otherRecord: i.recordLabel !== c.recordLabel || i.url !== c.url ? i.recordLabel : null,
-    })),
-    lastTouch: c.lastTouch ? { text: c.lastTouch.text, when: c.lastTouch.when, ago: c.lastTouch.ago } : null,
-    canAct: c.canAct,
-    returned: c.returned,
-    reopened: c.reopened,
-    managerNotes: c.managerNotes,
-    snoozeCount: c.snoozeCount,
-    snoozeUntil: c.snoozeUntil,
-    snoozeReason: c.snoozeReason,
-  };
-}
-
 /** Same person, same salesperson: the line a customer's items share. Callers we couldn't match stay on their own lines. */
 function customerKey(r: RowView, extra = ""): string {
   const name = r.customerName.trim().toLowerCase().replace(/\s+/g, " ");
@@ -503,11 +431,11 @@ function one(sp: SearchParams, k: string): string | null {
 }
 
 function fmtDay(d: Date | string, tz: string, weekday = false): string {
-  return formatInTz(d, tz, weekday ? { weekday: "short", month: "short", day: "numeric" } : { month: "short", day: "numeric" });
+  return new Date(d).toLocaleDateString("en-US", { timeZone: tz, ...(weekday ? { weekday: "short" } : {}), month: "short", day: "numeric" });
 }
 
 function fmtTime(d: Date | string, tz: string): string {
-  return formatInTz(d, tz, { hour: "numeric", minute: "2-digit" });
+  return new Date(d).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
 }
 
 function fmtWhen(d: Date | string, tz: string): string {

@@ -359,11 +359,6 @@ missed.
   item belongs. Today's tasks always shows, with "Nothing due today" when
   it's empty. A follow-up window that closes at midnight is today's work on
   its last day ("By the end of today"), and its dates show that last day.
-- **First 50 lines per section.** Each section (and Scheduled) shows its
-  first 50 lines, most pressing first, so the page stays quick when the
-  whole team's work is listed. The section's count is still the full
-  number, and "Show more" at the bottom adds 100 at a time. Nothing is
-  dropped from anyone's list; the rest just waits further down.
 - **Verified Complete.** The checkbox asks the data, using the same rules
   as the score: a first contact needs a logged outbound call, a personal
   email or a sequence; a follow-up needs qualifying follow-up dated inside

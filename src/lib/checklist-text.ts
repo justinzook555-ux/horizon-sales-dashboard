@@ -95,10 +95,6 @@ export function postponeProblem(text: string): string | null {
   return null;
 }
 
-/** The Action Center shows this many lines per section at first, so the page stays quick; "Show more" adds MORE_STEP. */
-export const LINES_SHOWN = 50;
-export const MORE_STEP = 100;
-
 /** Choices for "Follow Up Later" (days from today). */
 export const POSTPONE_CHOICES = [
   { id: "1", label: "Tomorrow", days: 1 },
