@@ -213,8 +213,23 @@ describe("what earns a point: outbound calls and talk time", () => {
     expect(a.lines[2]).toEqual({ label: "Gap", value: "5 calls a week" });
     // 40 calls in 10 days = 20 a week.
     expect(a.action).toBe("Make 10 more outbound calls today to earn this point.");
-    // 20 a week over 22 days = 88 calls.
-    expect(a.more).toBe("To finish the period at 20/week: 58 more calls by Thu, Dec 31.");
+    // 20 a week over 22 days = 88 calls: 58 more, over the 13 working days left (today included) = 4.5, so 5 a day.
+    expect(a.more).toBe(
+      "To finish the period on target: average 5 outbound calls per remaining working day (58 more calls by Thu, Dec 31, 13 working days left counting today).",
+    );
+  });
+
+  it("talk time gets the same plan, in minutes per remaining working day", () => {
+    // 300 minutes in 12 working days; target 2 h a week over a 22-day period = 528 minutes, so 228 more over 11 days.
+    const d = week(300, { workDays: 12, periodWorkDays: 22, periodEndKey: "2026-12-31" });
+    const a = adviseCircle(scored("talk_time", d, 125, 150), CTX);
+    expect(a.more).toMatch(/^To finish the period on target: average \d+ min of talk time on connected calls per remaining working day \(.+ more by Thu, Dec 31, 11 working days left counting today\)\.$/);
+  });
+
+  it("on a day off the plan counts only the working days still to come", () => {
+    const d = week(30, { workDays: 10, periodWorkDays: 22, periodEndKey: "2026-12-31", todayIsWorkDay: false, nextWorkDayKey: "2026-12-21" });
+    const a = adviseCircle(scored("outbound_calls", d, 15, 20), CTX);
+    expect(a.more).toContain("12 working days left).");
   });
 
   it("the promised amount really turns the circle green, and one less doesn't", () => {

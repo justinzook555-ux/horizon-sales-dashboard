@@ -636,3 +636,87 @@ describe("dates on the Action Center", () => {
     expect(formatInTz("not a date", tz, { hour: "numeric" })).toBe("Invalid Date");
   });
 });
+
+describe("a salesperson's page and their Action Center agree", () => {
+  /** The Action Center's own split: one line per customer, in its most pressing part. */
+  function acCounts(customers: { group: string; items: unknown[] }[]) {
+    const out: Record<string, { customers: number; actions: number }> = { today: { customers: 0, actions: 0 }, overdue: { customers: 0, actions: 0 }, upcoming: { customers: 0, actions: 0 } };
+    for (const c of customers) {
+      out[c.group].customers++;
+      out[c.group].actions += c.items.length;
+    }
+    return out;
+  }
+
+  async function busyDay() {
+    // Overdue work and a second quote for an existing customer, so customers and actions differ.
+    data.leads.push(lead({ ownerId: REP_A, createdAt: et("2026-12-14", "09:00"), name: "Monday Lead" }));
+    const O2 = opp({ ownerId: REP_A, name: "Quote One, second building", accountName: "Quote One", createdAt: et("2026-12-14", "08:00") });
+    data.opportunities.push(O2);
+    data.quotes.push(quote(O2.id, et("2026-12-14", "11:00"), 6000, { sentAt: et("2026-12-14", "11:00") }));
+    await install();
+  }
+
+  it("shows the same customers and the same counts, for every salesperson", async () => {
+    await busyDay();
+    for (const [repId, v] of [[REP_A, repA], [REP_B, repB]] as const) {
+      const ac = await page(v);
+      const mine = await svc.getRepWork(admin, repId, null);
+      expect(mine.counts).toEqual(acCounts(ac.customers));
+      expect(mine.lines.map((l) => l.key)).toEqual(ac.customers.map((c) => c.key));
+      expect(mine.total.customers).toBe(ac.counts.actions);
+      // And as the administrator sees that person in the Action Center.
+      const forAdmin = await page(admin, { rep: repId });
+      expect(mine.counts).toEqual(acCounts(forAdmin.customers));
+    }
+    const a = await svc.getRepWork(admin, REP_A, null);
+    expect(a.total.actions).toBeGreaterThan(a.total.customers); // Quote One has two items on one line
+  });
+
+  it("reads without saving anything, and agrees before the Action Center has ever been opened", async () => {
+    await busyDay();
+    const before = await svc.getRepWork(admin, REP_A, null);
+    expect(await getRepository().getChecklistTasks({})).toHaveLength(0);
+    expect(before.counts).toEqual(acCounts((await page(repA)).customers));
+  });
+
+  it("an item postponed, explained or completed leaves both lists together", async () => {
+    await busyDay();
+    const first = (await page(repA)).customers;
+    await svc.postpone(repA, K.lead(L2), "2026-12-17", "Customer asked for a call tomorrow morning");
+    expect(await svc.explainCompletion(repA, K.lead(L3), "in_person", GOOD)).toMatchObject({ kind: "explained" });
+    const after = await page(repA);
+    const mine = await svc.getRepWork(admin, REP_A, null);
+    expect(mine.counts).toEqual(acCounts(after.customers));
+    expect(mine.total.actions).toBe(first.reduce((n, c) => n + c.items.length, 0) - 2);
+  });
+
+  it("follows the product line picked", async () => {
+    await busyDay();
+    const ac = await page(repB, { pl: "Kennels" });
+    const mine = await svc.getRepWork(admin, REP_B, "Kennels");
+    expect(mine.counts).toEqual(acCounts(ac.customers));
+    expect((await svc.getRepWork(admin, REP_B, "Sheds")).total.customers).toBe(0);
+  });
+
+  it("says customers and actions apart", () => {
+    expect(svc.workCountText({ customers: 29, actions: 40 })).toBe("29 customers • 40 actions");
+    expect(svc.workCountText({ customers: 1, actions: 1 })).toBe("1 customer • 1 action");
+  });
+});
+
+describe("the review count in the administrator's menu", () => {
+  it("counts explanations waiting for a decision, for the administrator only, and drops when one is decided", async () => {
+    await page(repA);
+    expect(await svc.pendingReviewCount(admin)).toBe(0);
+    await svc.explainCompletion(repA, K.lead(L2), "in_person", GOOD);
+    await svc.explainCompletion(repA, K.lead(L3), "in_person", GOOD);
+    expect(await svc.pendingReviewCount(admin)).toBe(2);
+    expect(await svc.pendingReviewCount(team)).toBe(0);
+    expect(await svc.pendingReviewCount(repA)).toBe(0);
+    // The same number the Needs My Review tab shows.
+    expect((await page(admin)).counts.review).toBe(2);
+    await svc.decide(admin, K.lead(L2), "approve", "");
+    expect(await svc.pendingReviewCount(admin)).toBe(1);
+  });
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -90,7 +90,7 @@ export function CircleCell({ cell, size = "md" }: { cell: BoardCell; size?: "md"
           ref={anchor}
           href={cell.href}
           aria-label={cell.label}
-          className="group inline-flex flex-col items-center gap-1 rounded-lg px-2 py-1 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-navy/40"
+          className="group inline-flex flex-col items-center gap-1 rounded-lg px-2 py-0.5 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-navy/40"
           onPointerDown={(e) => {
             touch.current = e.pointerType !== "mouse";
             // Whether the details were already showing before this tap (a tap also focuses the link).
@@ -112,9 +112,9 @@ export function CircleCell({ cell, size = "md" }: { cell: BoardCell; size?: "md"
           onBlur={hide}
         >
           <Circle color={cell.color} size={size} />
-          <span className="text-[15px] leading-none font-semibold whitespace-nowrap text-ink tabular-nums">
+          <span className="text-[18px] leading-none font-bold whitespace-nowrap text-ink tabular-nums">
             {cell.number}
-            {cell.target && <span className="text-[12px] font-medium text-ink-3"> / {cell.target}</span>}
+            {cell.target && <span className="text-[13px] font-medium text-ink-3"> / {cell.target}</span>}
           </span>
         </Link>
       </PopoverAnchor>
@@ -136,7 +136,7 @@ export function CircleCell({ cell, size = "md" }: { cell: BoardCell; size?: "md"
   );
 }
 
-function Points({ row, size = "md" }: { row: BoardRow; size?: "md" | "tv" }) {
+function Points({ row }: { row: BoardRow }) {
   if (row.percent === null)
     return (
       <span className="text-[20px] font-semibold text-ink-3" aria-label="No points can be counted yet">
@@ -145,44 +145,49 @@ function Points({ row, size = "md" }: { row: BoardRow; size?: "md" | "tv" }) {
     );
   return (
     <span className="inline-flex flex-col items-center leading-none" aria-label={`${row.points} of ${row.eligible} points, ${Math.round(row.percent)}%`}>
-      <span className={cn("font-bold text-ink tabular-nums", size === "tv" ? "text-[28px]" : "text-[20px]")}>
-        <span className={size === "tv" ? "text-[36px]" : "text-[26px]"}>{row.points}</span>
+      <span className="text-[20px] font-bold text-ink tabular-nums">
+        <span className="text-[26px]">{row.points}</span>
         <span className="text-ink-3">/{row.eligible}</span>
       </span>
-      <span className={cn("mt-1 font-semibold tabular-nums", SCORE_INK[row.color], size === "tv" ? "text-[16px]" : "text-[12px]")}>{Math.round(row.percent)}%</span>
+      <span className={cn("mt-1 text-[12px] font-semibold tabular-nums", SCORE_INK[row.color])}>{Math.round(row.percent)}%</span>
     </span>
   );
 }
 
+/** The small arrow beside a heading: up-and-down when not in use, the direction when it is. */
+function SortArrow({ active, desc }: { active: boolean; desc: boolean }) {
+  const Icon = !active ? ArrowUpDown : desc ? ArrowDown : ArrowUp;
+  return <Icon className={cn("size-3 shrink-0", active ? "text-ink" : "text-ink-3/50 group-hover/sort:text-ink-2")} aria-hidden />;
+}
+
 function SortButton({ label, active, desc, onClick, className }: { label: string; active: boolean; desc: boolean; onClick: () => void; className?: string }) {
-  const Icon = desc ? ArrowDown : ArrowUp;
   return (
-    <button type="button" onClick={onClick} className={cn("inline-flex items-center gap-1 rounded px-1 py-0.5 font-semibold tracking-wide uppercase hover:text-ink", active ? "text-ink" : "text-ink-3", className)}>
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn("group/sort inline-flex items-center gap-1 rounded px-1 py-0.5 font-semibold tracking-wide uppercase hover:text-ink", active ? "text-ink" : "text-ink-3", className)}
+      aria-label={`Sort by ${label.toLowerCase()}`}
+    >
       {label}
-      {active && <Icon className="size-3" aria-hidden />}
+      <SortArrow active={active} desc={desc} />
     </button>
   );
 }
 
-function ColumnHead({ col, tv, onSort, active, desc }: { col: BoardColumn; tv: boolean; onSort?: () => void; active?: boolean; desc?: boolean }) {
-  const label = tv ? (
-    <span className="block text-[20px] leading-tight font-bold text-ink">{col.label}</span>
-  ) : (
-    <Link href={col.href} className="block text-[13px] leading-tight font-bold text-ink hover:underline hover:underline-offset-4">
-      {col.label}
-    </Link>
-  );
+function ColumnHead({ col, onSort, active, desc }: { col: BoardColumn; onSort: () => void; active: boolean; desc: boolean }) {
   return (
-    <div className="flex flex-col items-center gap-1">
-      {label}
-      <span className={cn("leading-tight font-semibold tracking-wide whitespace-nowrap text-ink-3 uppercase", tv ? "text-[15px]" : "text-[10.5px]")}>
+    <div className="flex flex-col items-center gap-0.5">
+      <span className="inline-flex items-center gap-1">
+        <Link href={col.href} className="text-[13px] leading-tight font-bold text-ink hover:underline hover:underline-offset-4">
+          {col.label}
+        </Link>
+        <button type="button" onClick={onSort} className="group/sort no-print -m-1 rounded p-1 hover:bg-hover" aria-label={`Sort by ${col.label}`} title={`Sort by ${col.label.toLowerCase()}`}>
+          <SortArrow active={active} desc={desc} />
+        </button>
+      </span>
+      <span className="text-[10.5px] leading-tight font-semibold tracking-wide whitespace-nowrap text-ink-3 uppercase">
         Target <span className="text-ink-2 normal-case">{col.target}</span>
       </span>
-      {onSort && (
-        <button type="button" onClick={onSort} className={cn("no-print mt-0.5 inline-flex items-center gap-0.5 rounded px-1 text-[10px] font-medium", active ? "text-ink" : "text-ink-3/70 hover:text-ink-2")} aria-label={`Sort by ${col.label}`}>
-          Sort{active && (desc ? <ArrowDown className="size-3" aria-hidden /> : <ArrowUp className="size-3" aria-hidden />)}
-        </button>
-      )}
     </div>
   );
 }
@@ -192,7 +197,7 @@ function ColumnHead({ col, tv, onSort, active, desc }: { col: BoardColumn; tv: b
  * the number it was judged on underneath, and the team totals at the
  * bottom. Every green circle earns one point.
  */
-export function Scoreboard({ board, linkReps, tv = false }: { board: Board; linkReps: boolean; tv?: boolean }) {
+export function Scoreboard({ board, linkReps }: { board: Board; linkReps: boolean }) {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "score", desc: true });
   const rows = useMemo(() => sortRows(board.rows, sort.key, sort.desc), [board.rows, sort]);
   const toggle = (key: SortKey) => setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key !== "name" }));
@@ -206,24 +211,20 @@ export function Scoreboard({ board, linkReps, tv = false }: { board: Board; link
     );
 
   return (
-    <div className={cn("rounded-2xl border border-line bg-surface", !tv && "overflow-x-auto xl:overflow-visible")}>
+    <div className="overflow-x-auto rounded-2xl border border-line bg-surface xl:overflow-visible">
       <table className="w-full border-separate border-spacing-0">
         <caption className="sr-only">Scoreboard: one circle per target; every green circle earns one point.</caption>
         <thead>
           <tr>
-            <th scope="col" className={cn("sticky left-0 z-20 rounded-tl-2xl border-b border-line bg-surface text-left align-bottom", tv ? "px-6 py-2 text-[16px]" : "top-0 px-5 py-3 text-[11px]")}>
-              {tv ? <span className="font-semibold tracking-wide text-ink-3 uppercase">Salesperson</span> : <SortButton label="Salesperson" active={sort.key === "name"} desc={sort.desc} onClick={() => toggle("name")} />}
+            <th scope="col" className="sticky top-0 left-0 z-20 rounded-tl-2xl border-b border-line bg-surface px-5 py-2.5 text-left align-bottom text-[11px]">
+              <SortButton label="Salesperson" active={sort.key === "name"} desc={sort.desc} onClick={() => toggle("name")} />
             </th>
-            <th scope="col" className={cn("z-10 border-b border-line bg-surface text-center align-bottom", tv ? "px-4 py-2 text-[16px]" : "sticky top-0 px-3 py-3 text-[11px]")}>
-              {tv ? <span className="font-semibold tracking-wide text-ink-3 uppercase">Points</span> : <SortButton label="Points" active={sort.key === "score"} desc={sort.desc} onClick={() => toggle("score")} />}
+            <th scope="col" className="sticky top-0 z-10 border-b border-line bg-surface px-3 py-2.5 text-center align-bottom text-[11px]">
+              <SortButton label="Points" active={sort.key === "score"} desc={sort.desc} onClick={() => toggle("score")} />
             </th>
             {columns.map((c, i) => (
-              <th
-                key={c.key}
-                scope="col"
-                className={cn("z-10 border-b border-line bg-surface text-center align-bottom", tv ? "px-3 py-2" : "sticky top-0 min-w-[112px] px-2 py-3", i === columns.length - 1 && "rounded-tr-2xl")}
-              >
-                <ColumnHead col={c} tv={tv} onSort={tv ? undefined : () => toggle(c.key)} active={sort.key === c.key} desc={sort.desc} />
+              <th key={c.key} scope="col" className={cn("sticky top-0 z-10 min-w-[112px] border-b border-line bg-surface px-2 py-2.5 text-center align-bottom", i === columns.length - 1 && "rounded-tr-2xl")}>
+                <ColumnHead col={c} onSort={() => toggle(c.key)} active={sort.key === c.key} desc={sort.desc} />
               </th>
             ))}
           </tr>
@@ -231,24 +232,24 @@ export function Scoreboard({ board, linkReps, tv = false }: { board: Board; link
         <tbody>
           {rows.map((r) => (
             <tr key={r.repId} className={cn(r.perfect && "bg-good-wash/60")}>
-              <th scope="row" className={cn("sticky left-0 z-[5] border-b border-line text-left font-semibold whitespace-nowrap text-ink", r.perfect ? "bg-[#f3faf4]" : "bg-surface", tv ? "px-6 py-0.5 text-[28px]" : "px-5 py-2.5 text-[16px]")}>
-                {linkReps && !tv ? (
+              <th scope="row" className={cn("sticky left-0 z-[5] border-b border-line px-5 py-1.5 text-left text-[16px] font-semibold whitespace-nowrap text-ink", r.perfect ? "bg-[#f3faf4]" : "bg-surface")}>
+                {linkReps ? (
                   <Link href={r.href} className="hover:underline hover:underline-offset-4" title={r.fullName}>
                     {r.name}
                   </Link>
                 ) : (
                   <span title={r.fullName}>{r.name}</span>
                 )}
-                {r.perfect && <span className={cn("ml-2 align-middle font-semibold tracking-wide text-good-ink uppercase", tv ? "text-[14px]" : "text-[10px]")}>Perfect</span>}
+                {r.perfect && <span className="ml-2 align-middle text-[10px] font-semibold tracking-wide text-good-ink uppercase">Perfect</span>}
               </th>
-              <td className={cn("border-b border-line text-center", tv ? "px-4 py-0.5" : "px-3 py-2")}>
-                <Points row={r} size={tv ? "tv" : "md"} />
+              <td className="border-b border-line px-3 py-1 text-center">
+                <Points row={r} />
               </td>
               {columns.map((c) => {
                 const cell = r.cells[c.key];
                 return (
-                  <td key={c.key} className={cn("border-b border-line text-center", tv ? "px-2 py-0.5" : "px-1 py-1.5")}>
-                    {cell ? tv ? <TvCell cell={cell} /> : <CircleCell cell={cell} /> : null}
+                  <td key={c.key} className="border-b border-line px-1 py-0.5 text-center">
+                    {cell ? <CircleCell cell={cell} /> : null}
                   </td>
                 );
               })}
@@ -257,26 +258,26 @@ export function Scoreboard({ board, linkReps, tv = false }: { board: Board; link
         </tbody>
         <tfoot>
           <tr className="bg-[#f2f4f8]">
-            <th scope="row" className={cn("sticky left-0 z-[5] rounded-bl-2xl bg-[#f2f4f8] text-left font-extrabold tracking-[0.12em] text-ink uppercase", tv ? "px-6 py-2 text-[26px]" : "px-5 py-3.5 text-[15px]")}>
+            <th scope="row" className="sticky left-0 z-[5] rounded-bl-2xl bg-[#f2f4f8] px-5 py-3 text-left text-[15px] font-extrabold tracking-[0.12em] text-ink uppercase">
               Team
             </th>
-            <td className={cn("text-center", tv ? "px-4 py-2" : "px-3 py-3")}>
+            <td className="px-3 py-3 text-center">
               {team.eligible ? (
                 <span className="inline-flex flex-col items-center leading-none" aria-label={`Team: ${team.earned} of ${team.eligible} points, ${team.percentText}`}>
-                  <span className={cn("font-extrabold text-ink tabular-nums", tv ? "text-[34px]" : "text-[22px]")}>
+                  <span className="text-[22px] font-extrabold text-ink tabular-nums">
                     {team.earned}
                     <span className="text-ink-3">/{team.eligible}</span>
                   </span>
-                  <span className={cn("mt-1 font-bold tabular-nums", SCORE_INK[team.color], tv ? "text-[18px]" : "text-[12px]")}>{team.percentText}</span>
+                  <span className={cn("mt-1 text-[12px] font-bold tabular-nums", SCORE_INK[team.color])}>{team.percentText}</span>
                 </span>
               ) : (
                 <span className="text-[20px] font-semibold text-ink-3">—</span>
               )}
             </td>
             {columns.map((c, i) => (
-              <td key={c.key} className={cn("text-center", tv ? "px-2 py-2" : "px-2 py-3", i === columns.length - 1 && "rounded-br-2xl")}>
+              <td key={c.key} className={cn("px-2 py-3 text-center", i === columns.length - 1 && "rounded-br-2xl")}>
                 {c.scored ? (
-                  <span className={cn("font-extrabold tabular-nums", SCORE_INK[c.color], tv ? "text-[30px]" : "text-[19px]")} aria-label={`${c.label}: ${c.met} of ${c.scored} points`}>
+                  <span className={cn("text-[19px] font-extrabold tabular-nums", SCORE_INK[c.color])} aria-label={`${c.label}: ${c.met} of ${c.scored} points`}>
                     {c.met}
                     <span className="font-bold text-ink-3">/{c.scored}</span>
                   </span>
@@ -288,26 +289,11 @@ export function Scoreboard({ board, linkReps, tv = false }: { board: Board; link
           </tr>
         </tfoot>
       </table>
-      {!tv && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
-          <CircleLegend />
-          <span className="hidden text-[12px] text-ink-3 md:inline">Hover a circle for the details · click it for the records</span>
-          <span className="text-[12px] text-ink-3 md:hidden">Swipe sideways for every target · tap a circle for the details</span>
-        </div>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-2.5">
+        <CircleLegend />
+        <span className="hidden text-[12px] text-ink-3 md:inline">Hover a circle for the details · click it for the records</span>
+        <span className="text-[12px] text-ink-3 md:hidden">Swipe sideways for every target · tap a circle for the details</span>
+      </div>
     </div>
-  );
-}
-
-/** TV: no pop-ups or links, bigger circles and numbers. */
-function TvCell({ cell }: { cell: BoardCell }) {
-  return (
-    <span className="inline-flex flex-col items-center gap-0.5" aria-label={cell.label}>
-      <Circle color={cell.color} size="tv" />
-      <span className="text-[21px] leading-tight font-semibold whitespace-nowrap text-ink tabular-nums">
-        {cell.number}
-        {cell.target && <span className="text-[16px] font-medium text-ink-3"> / {cell.target}</span>}
-      </span>
-    </span>
   );
 }

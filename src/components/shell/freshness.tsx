@@ -63,7 +63,7 @@ export function Freshness({
         {!isDemo && figuresAt && (
           <p className="mb-2.5 text-[12px] text-ink-2">
             {figuresBehind
-              ? `These figures were read at ${fmt(figuresAt)}. Loading newer ones is taking longer than usual; they will appear on a later page view, or press Refresh.`
+              ? `These figures were read at ${fmt(figuresAt)}, before the latest sync (${fmt(lastSuccessfulSync)}). Newer ones are loading and appear on a later page view, or press Refresh.`
               : `Figures on this page were read at ${fmt(figuresAt)}.`}
           </p>
         )}

@@ -312,7 +312,7 @@ function PostponeDialog({
           <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} required placeholder="For example: customer asked me to call after they talk to their spouse on Friday." />
         </label>
         <p className="text-[12px] text-ink-3">
-          The original due date stays on record. Postponing isn&apos;t the same as completing, and it doesn&apos;t change any score.
+          The original due date stays on record. Postponing isn&apos;t the same as completing: the item still has to be done, and it counts toward Action items done on the new date.
           {row && row.snoozeCount >= 2 ? " Postponing the same item a third time flags it for management." : ""}
         </p>
         {error && (
@@ -340,6 +340,12 @@ function PostponeDialog({
 
 type RowPhase = { kind: "checking" } | { kind: "done"; tone: "good" | "warn"; note: string } | { kind: "leaving"; tone: "good" | "warn"; note: string };
 
+/** "29 customers • 40 actions" for the to-do sections; a plain number where items aren't counted separately. */
+function countText(lines: number, actions: number | undefined): string {
+  if (actions === undefined) return lines.toLocaleString();
+  return `${lines.toLocaleString()} ${lines === 1 ? "customer" : "customers"} • ${actions.toLocaleString()} ${actions === 1 ? "action" : "actions"}`;
+}
+
 export interface RowGroup {
   key: string;
   title: string;
@@ -347,6 +353,8 @@ export interface RowGroup {
   /** Shown in place of the rows when this section is empty but others aren't (e.g. "Nothing due today."). */
   emptyNote?: string;
   rows: LineView[];
+  /** Individual items on all of this section's lines (a line is one customer). */
+  actions?: number;
   /** Lines in this section not sent to the page (it shows the first few), and where to see more. */
   hidden?: number;
   moreHref?: string;
@@ -503,7 +511,7 @@ export function ChecklistRows({
           <section key={g.key} aria-label={g.title}>
             <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
               <h2 className="text-[15px] font-semibold text-ink">
-                {g.title} <span className="font-normal text-ink-3">· {(g.rows.length + (g.hidden ?? 0)).toLocaleString()}</span>
+                {g.title} <span className="font-normal text-ink-3">· {countText(g.rows.length + (g.hidden ?? 0), g.actions)}</span>
               </h2>
               {g.note && <p className="text-[12px] text-ink-3">{g.note}</p>}
             </div>

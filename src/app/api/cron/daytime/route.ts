@@ -3,6 +3,7 @@ import { env } from "@/lib/env";
 import { DAYTIME_SOURCES, claimDaytimeRun, type DaytimeSource } from "@/lib/integrations/daytime";
 import { runQuickBooksSync } from "@/lib/integrations/quickbooks/sync";
 import { runSalesforceSync } from "@/lib/integrations/salesforce/sync";
+import { ensureTvSnapshot } from "@/lib/services/tv";
 import { warmDatasetCache } from "@/lib/services/world";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,10 @@ export const maxDuration = 300;
  * src/lib/integrations/daytime.ts) and never returns any data. It answers
  * straight away and the sync carries on after the reply, so the scheduler
  * doesn't wait. Results are in Settings → Connections & data → Sync history.
+ *
+ * Each call also builds the office TV's scheduled update when one is due
+ * (8, 10, 12, 2 and 4 Eastern), after this call's sync has finished, so the
+ * TV never needs a sync of its own (see lib/services/tv.ts).
  */
 export async function GET(req: Request) {
   const source = new URL(req.url).searchParams.get("source") as DaytimeSource | null;
@@ -25,7 +30,10 @@ export async function GET(req: Request) {
   if (env.dataMode !== "live") return NextResponse.json({ status: "skipped", message: "Demo mode: nothing to sync." });
 
   const claim = await claimDaytimeRun(source, new Date());
-  if (!claim.ok) return NextResponse.json({ status: "not_due", message: claim.reason });
+  if (!claim.ok) {
+    if (source === "salesforce") after(() => ensureTvSnapshot().then(() => undefined));
+    return NextResponse.json({ status: "not_due", message: claim.reason });
+  }
 
   after(async () => {
     try {
@@ -36,6 +44,7 @@ export async function GET(req: Request) {
     }
     // Pre-load the new figures so the next page view doesn't wait for them.
     await warmDatasetCache();
+    if (source === "salesforce") await ensureTvSnapshot();
   });
   return NextResponse.json({ status: "started" }, { status: 202 });
 }

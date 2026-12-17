@@ -5,7 +5,7 @@ import { salesforceRecordUrl } from "@/lib/env";
 import { NA, dateOnly, dateTime, hours, minutes, money, num, num1, pct, seconds } from "@/lib/format";
 import { callsInScope, computeCalls } from "@/lib/metrics/calls";
 import { returnCallTask } from "@/lib/metrics/checklist";
-import { cohortMaturityDays, cohortRange } from "@/lib/metrics/cohort";
+import { cohortMaturityDays, cohortRange, lastMatureKey } from "@/lib/metrics/cohort";
 import type { Scope } from "@/lib/metrics/common";
 import { computeEngagement } from "@/lib/metrics/engagement";
 import { computeFollowUp, type PhoneOnly } from "@/lib/metrics/follow-up";
@@ -270,12 +270,12 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
         total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
       };
-      const cutoff = w.asOf.getTime() - w.rules.quoteCohortMaturityDays * 86_400_000;
+      const lastMature = lastMatureKey(w.ctx, w.rules.quoteCohortMaturityDays);
       if (opts.uncohorted) {
         trend = months.map((b) => ({ label: b.label, value: computeWinRate(w.ctx, teamOr(scope, teamScope), b).all.quoted }));
         trendTitle = "Quotes created by month (revisions count once)";
       } else {
-        trend = months.map((b) => ({ label: b.label, value: b.end.getTime() <= cutoff ? computeWinRate(w.ctx, teamOr(scope, teamScope), b).countRate.value : null }));
+        trend = months.map((b) => ({ label: b.label, value: b.endKey <= lastMature ? computeWinRate(w.ctx, teamOr(scope, teamScope), b).countRate.value : null }));
         trendTitle = "Win rate by month quoted (only months old enough to judge)";
       }
       // The list follows the selected dates; the quotes the score judged are one click away.

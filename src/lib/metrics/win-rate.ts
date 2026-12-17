@@ -1,6 +1,6 @@
 import type { DateRange } from "@/lib/time/ranges";
-import { cohortRange, type CohortRange } from "./cohort";
-import { DAY_MS, inRange, ratio, type Ratio, type Scope } from "./common";
+import { cohortRange, matureBefore, type CohortRange } from "./cohort";
+import { inRange, ratio, type Ratio, type Scope } from "./common";
 import { matchesProductLine, scopeHasRep, type MetricContext, type QuotedOpportunity } from "./context";
 
 /**
@@ -99,7 +99,8 @@ export function countQuotesSent(ctx: MetricContext, scope: Scope, range: DateRan
 }
 
 export function computeWinRate(ctx: MetricContext, scope: Scope, range: DateRange): WinRateResult {
-  const cutoff = new Date(ctx.asOf.getTime() - ctx.rules.quoteCohortMaturityDays * DAY_MS);
+  // Whole days (see lastMatureKey): the same quotes are judged all day long.
+  const tooRecent = matureBefore(ctx, ctx.rules.quoteCohortMaturityDays);
   const mature = emptyCounts();
   const immature = emptyCounts();
   const all = emptyCounts();
@@ -108,7 +109,7 @@ export function computeWinRate(ctx: MetricContext, scope: Scope, range: DateRang
 
   for (const q of quotedOppsInScope(ctx, scope, range)) {
     const outcome = outcomeOf(q);
-    const isMature = q.firstQuoteAt.getTime() <= cutoff.getTime();
+    const isMature = q.firstQuoteAt.getTime() < tooRecent;
     add(isMature ? mature : immature, q, outcome);
     add(all, q, outcome);
     revisions += q.quotes.length;
@@ -133,7 +134,7 @@ export function computeWinRate(ctx: MetricContext, scope: Scope, range: DateRang
     immature,
     all,
     quoteRevisions: revisions,
-    maturityCutoff: cutoff,
+    maturityCutoff: new Date(tooRecent),
     rows,
   };
 }

@@ -9,7 +9,7 @@ import type { Dataset, SalesRep } from "@/lib/domain/types";
 import { buildContext, type MetricContext } from "@/lib/metrics/context";
 import { SNAPSHOT_VERSION, snapshotSig } from "@/lib/data/snapshot";
 import { readSharedCopy, readSharedMeta, writeSharedCopy } from "@/lib/data/supabase/snapshot-store";
-import { MAX_AGE_MS, cachePlan, lastDataChange, sharedCopyUsable } from "./cache-plan";
+import { MAX_AGE_MS, cachePlan, lastDataChange, lastSyncSuccess, sharedCopyUsable } from "./cache-plan";
 import type { TargetRecord } from "@/lib/metrics/targets";
 import { dateKeyInTz, makeKey, parseKey, startOfDayInTz } from "@/lib/time/calendar";
 
@@ -213,14 +213,20 @@ async function dataset(repo: DataRepository, since: Date, sig: string, sync: Syn
   const hit = g.__hzDataset;
   if (hit && hit.key === key && hit.sig === sig) {
     const plan = cachePlan(hit.at, Date.now(), lastDataChange(sync));
-    if (plan === "use") return { data: hit.data, at: hit.at, behind: false };
+    // A copy read before the latest sync finished is still shown (a fresh one
+    // loads after the reply), but labelled with its own time rather than
+    // "Last sync", so two pages showing different figures never claim the
+    // same sync time.
+    const sync0 = lastSyncSuccess(sync);
+    const missesSync = sync0 !== null && sync0 > hit.at;
+    if (plan === "use") return { data: hit.data, at: hit.at, behind: missesSync };
     if (plan === "use_and_refresh") {
       // Runs after the page has been sent.
       after(() => loadDataset(repo, since, key, sig, sync).then(
         () => undefined,
         (e) => console.error("Background refresh of dashboard data failed:", e),
       ));
-      return { data: hit.data, at: hit.at, behind: false };
+      return { data: hit.data, at: hit.at, behind: missesSync };
     }
     // Overdue: reload, but don't keep anyone waiting long, and never turn a
     // slow or failed reload into an error page while older figures exist.

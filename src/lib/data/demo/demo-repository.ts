@@ -10,13 +10,14 @@ import type {
   AuditEntry,
   DataRepository,
   IntegrationSettingKey,
+  StoredValueKey,
   NewTargetInput,
   SalesforceUser,
   SyncRun,
   SyncStatus,
 } from "../repository";
 import { demoReps, generateDemoWorld } from "./generator";
-import { isActiveStored, toOutcome, type ChecklistOutcome, type EventQuery, type NewTaskEvent, type RepPasscode, type StoredTask, type TaskEvent, type TaskQuery } from "../checklist-types";
+import { AWAITING_REVIEW, isActiveStored, toOutcome, type ChecklistOutcome, type EventQuery, type NewTaskEvent, type RepPasscode, type StoredTask, type TaskEvent, type TaskQuery } from "../checklist-types";
 import type { ActivitySummary, SummaryClaim } from "../summary-types";
 
 /**
@@ -33,6 +34,8 @@ interface DemoState {
   users: AppUser[];
   audit: AuditEntry[];
   settings: Record<string, boolean>;
+  stored?: Record<string, unknown>;
+  jobs?: Record<string, number>;
   bootedAt: string;
   tasks: Map<string, StoredTask>;
   events: TaskEvent[];
@@ -203,6 +206,23 @@ export class DemoRepository implements DataRepository {
     audit(this.s, actor, "integration_setting", `${key} = ${value}`);
   }
 
+  async getStoredValue(key: StoredValueKey) {
+    return structuredClone(this.s.stored?.[key] ?? null);
+  }
+  async setStoredValue(key: StoredValueKey, value: unknown, actor: string, opts: { audit?: boolean } = {}) {
+    this.s.stored = { ...this.s.stored, [key]: structuredClone(value) };
+    if (opts.audit !== false) audit(this.s, actor, "stored_value", key);
+  }
+  async claimJob(name: string, now: Date, holdMinutes: number) {
+    const jobs = (this.s.jobs ??= {});
+    if ((jobs[name] ?? 0) > now.getTime() - holdMinutes * 60_000) return false;
+    jobs[name] = now.getTime();
+    return true;
+  }
+  async releaseJob(name: string) {
+    if (this.s.jobs) delete this.s.jobs[name];
+  }
+
   // --- Action Center checklist (kept in memory; preview only) ---
   async getChecklistTasks(q: TaskQuery): Promise<StoredTask[]> {
     const keys = q.keys ? new Set(q.keys) : null;
@@ -212,6 +232,14 @@ export class DemoRepository implements DataRepository {
       .filter((t) => !q.completedFrom || (t.completedAt !== null && t.completedAt >= q.completedFrom))
       .filter((t) => !q.completedTo || (t.completedAt !== null && t.completedAt <= q.completedTo))
       .map((t) => structuredClone(t));
+  }
+  async countChecklistReview(flagAt: number): Promise<number> {
+    let n = 0;
+    for (const t of this.s.tasks.values()) {
+      if (t.state === "done" && t.review !== null && AWAITING_REVIEW.includes(t.review)) n++;
+      else if (t.state !== "done" && t.state !== "closed" && t.snoozeCount >= flagAt && t.snoozeCount > t.snoozeAcknowledged) n++;
+    }
+    return n;
   }
   async getChecklistOutcomes(since: Date): Promise<ChecklistOutcome[]> {
     const from = since.toISOString();

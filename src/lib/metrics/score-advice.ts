@@ -259,7 +259,15 @@ function weeklyAdvice(m: MetricScore, d: Extract<MeasureDetail, { kind: "weekly"
   let more: string | null = null;
   if (d.periodWorkDays > days) {
     const whole = smallestNear((target * d.periodWorkDays) / 5 - d.total, (x) => meets((d.total + x) / (d.periodWorkDays / 5)));
-    if (whole !== null) more = `To finish the period at ${pace}: ${calls ? plural(whole, "more call") : `${durationText(whole)} more`} by ${dayText(d.periodEndKey)}.`;
+    if (whole !== null && whole > 0) {
+      // Working days still to come, counting today when it is one. Spread evenly, rounded up so the
+      // daily figure is always enough.
+      const left = d.periodWorkDays - d.workDays + (d.todayIsWorkDay ? 1 : 0);
+      const daily = Math.ceil(whole / left - 1e-9);
+      const each = calls ? plural(daily, "outbound call") : `${durationText(daily)} of talk time on connected calls`;
+      const total = calls ? plural(whole, "more call") : `${durationText(whole)} more`;
+      more = `To finish the period on target: average ${each} per remaining working day (${total} by ${dayText(d.periodEndKey)}, ${plural(left, "working day")} left${d.todayIsWorkDay ? " counting today" : ""}).`;
+    }
   }
   return {
     ...out,

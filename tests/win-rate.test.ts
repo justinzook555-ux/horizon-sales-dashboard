@@ -57,6 +57,23 @@ describe("quote win rate (cohort based)", () => {
     expect(r.all.quoted).toBe(3);
   });
 
+  it("judges by whole days, so the same records give the same rate all day (17 December 2026)", () => {
+    // Sent late on Sep 12 and early on Sep 13; 90 days later is Dec 11 and Dec 12.
+    const late = opp({ ownerId: REP_A });
+    const early = opp({ ownerId: REP_A });
+    const data = { opportunities: [won(late, et("2026-10-01")), lost(early, et("2026-10-01"))], quotes: [quote(late.id, et("2026-09-12", "17:30")), quote(early.id, et("2026-09-13", "08:00"))] };
+    const sep = range("2026-09-01", "2026-09-30");
+    const morning = computeWinRate(ctx(data, et("2026-12-11", "08:00")), ONLY_A, sep);
+    const evening = computeWinRate(ctx(data, et("2026-12-11", "18:00")), ONLY_A, sep);
+    // Dec 11: the Sep 12 quote is judged from the start of the day, even though it was sent at 5:30 PM.
+    expect(morning.mature.quoted).toBe(1);
+    expect(morning.countRate.value).toBe(100);
+    expect(evening.mature).toEqual(morning.mature);
+    expect(evening.immature).toEqual(morning.immature);
+    // Dec 12: the Sep 13 quote joins.
+    expect(computeWinRate(ctx(data, et("2026-12-12", "07:00")), ONLY_A, sep).mature.quoted).toBe(2);
+  });
+
   it("returns no rate (not 0%) when every quote is still immature", () => {
     const o = opp({ ownerId: REP_A });
     const c = ctx({ opportunities: [o], quotes: [quote(o.id, et("2026-12-01"))] }, asOf);

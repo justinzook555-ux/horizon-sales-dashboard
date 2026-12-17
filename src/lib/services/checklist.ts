@@ -24,6 +24,7 @@ import {
   type TaskEvent,
   type TaskEventType,
 } from "@/lib/data/checklist-types";
+import { getRepository } from "@/lib/data";
 import { salesforceRecordUrl } from "@/lib/env";
 import { formatInTz } from "@/lib/format";
 import { buildChecklist, checklistWindowStart, describeActivity, describeTouch, findTask, isLoggedCall, taskActivity, TASK_ACTION_LABEL, TASK_ACTIONS, type ChecklistTask, type Evidence, type TaskAction } from "@/lib/metrics/checklist";
@@ -136,27 +137,33 @@ export interface Checklist {
  * to Verified Complete when their activity arrives; closes follow-up
  * windows replaced by the next one. Every change is in the history.
  */
-export async function reconcileChecklist(w: World): Promise<Checklist> {
-  const repo = w.repo;
-  const ctx = w.ctx;
-  const open = buildChecklist(ctx, { repIds: ctx.reps.map((r) => r.id), productLine: null });
-  const openByKey = new Map(open.map((t) => [t.key, t]));
+/** The stored rows behind a set of open tasks: everything still in play (one salesperson's, or everyone's), plus any open task not among them. */
+async function loadStored(repo: World["repo"], open: ChecklistTask[], repId?: string): Promise<Map<string, StoredTask>> {
   // Everything on someone's list, then only the open tasks that aren't (new ones,
   // and ones already completed or closed): usually a handful instead of every key.
-  const active = await repo.getChecklistTasks({ active: true });
+  const active = await repo.getChecklistTasks(repId ? { active: true, repId } : { active: true });
   const stored = new Map<string, StoredTask>();
   for (const s of active) stored.set(s.key, s);
-  const unknown = [...openByKey.keys()].filter((k) => !stored.has(k));
+  const unknown = open.map((t) => t.key).filter((k) => !stored.has(k));
   if (unknown.length) for (const s of await repo.getChecklistTasks({ keys: unknown })) stored.set(s.key, s);
+  return stored;
+}
 
+interface ChecklistPlan {
+  tasks: ChecklistTask[];
+  /** Tasks seen for the first time (already added to `stored`). */
+  fresh: StoredTask[];
+  changes: { next: StoredTask; prev: StoredTask; event: NewTaskEvent | null }[];
+}
+
+/** What reconciling would do, without saving anything. Adds the new tasks to `stored`. */
+function planChecklist(ctx: World["ctx"], open: ChecklistTask[], stored: Map<string, StoredTask>): ChecklistPlan {
+  const openByKey = new Map(open.map((t) => [t.key, t]));
   const fresh = open.filter((t) => !stored.has(t.key)).map((t) => newStored(t));
-  if (fresh.length) {
-    await repo.insertChecklistTasks(fresh);
-    for (const f of fresh) stored.set(f.key, f);
-  }
+  for (const f of fresh) stored.set(f.key, f);
 
   const tasks = [...open];
-  const changes: { next: StoredTask; prev: StoredTask; event: NewTaskEvent | null }[] = [];
+  const changes: ChecklistPlan["changes"] = [];
   const nowIso = new Date().toISOString();
   const tz = ctx.cal.timezone;
   const windowStart = checklistWindowStart(ctx.rules, dateKeyInTz(ctx.asOf, tz));
@@ -215,6 +222,32 @@ export async function reconcileChecklist(w: World): Promise<Checklist> {
     }
   }
 
+  return { tasks, fresh, changes };
+}
+
+/**
+ * Brings the stored checklist in step with the latest data: records tasks
+ * the first time they appear; marks tasks the data now shows done as
+ * Verified Complete (no check-off needed); upgrades explained completions
+ * to Verified Complete when their activity arrives; closes follow-up
+ * windows replaced by the next one. Every change is in the history.
+ */
+export async function reconcileChecklist(w: World): Promise<Checklist> {
+  const repo = w.repo;
+  const ctx = w.ctx;
+  const open = buildChecklist(ctx, { repIds: ctx.reps.map((r) => r.id), productLine: null });
+  const stored = await loadStored(repo, open);
+  const known = new Set(stored.keys());
+  const { tasks, fresh, changes } = planChecklist(ctx, open, stored);
+  if (fresh.length) {
+    try {
+      await repo.insertChecklistTasks(fresh);
+    } catch (e) {
+      for (const f of fresh) if (!known.has(f.key)) stored.delete(f.key);
+      throw e;
+    }
+  }
+
   const events: NewTaskEvent[] = [];
   for (let i = 0; i < changes.length; i += 10) {
     const done = await Promise.all(changes.slice(i, i + 10).map((c) => repo.updateChecklistTask(c.next, c.prev.version)));
@@ -229,6 +262,20 @@ export async function reconcileChecklist(w: World): Promise<Checklist> {
   noteChecklistReconciled();
   // The score's "Action items done" reads these items: re-read them on the next view.
   if (fresh.length || events.length) forgetChecklistOutcomes();
+  return { tasks, stored };
+}
+
+/**
+ * The checklist as the Action Center would show it right now, for some
+ * salespeople, without saving anything: the same tasks and states as
+ * reconcileChecklist, so pages that only count or list work (a
+ * salesperson's page) agree with the Action Center to the item.
+ */
+export async function readChecklist(w: World, repId?: string): Promise<Checklist> {
+  const open = buildChecklist(w.ctx, { repIds: repId ? [repId] : w.ctx.reps.map((r) => r.id), productLine: null });
+  const stored = await loadStored(w.repo, open, repId);
+  const { tasks, changes } = planChecklist(w.ctx, open, stored);
+  for (const c of changes) stored.set(c.next.key, c.next);
   return { tasks, stored };
 }
 
@@ -593,22 +640,19 @@ function statusOf(s: StoredTask): { status: string; tone: CompletedView["tone"] 
   return { status: "Completed", tone: "neutral" };
 }
 
-export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
-  const w = await loadWorld();
+/**
+ * The open work lines for some salespeople, exactly as the Action Center
+ * lists them: one row per item, then one line per customer. Pages that
+ * count work (a salesperson's page) use this too, so the numbers agree.
+ */
+export function workLines(w: World, viewer: Viewer, checklist: Checklist, scope: { repIds: string[]; productLine: string | null }) {
   const ctx = w.ctx;
   const tz = w.rules.timezone;
-  const filters = resolveFilters(parseFilterState(sp, "last_30_days"), w.rules, w.asOf);
+  const { tasks, stored } = checklist;
   const admin = isAdmin(viewer);
   const actor = actorFor(viewer);
-  const wanted = one(sp, "tab") as Tab | null;
-  const tab: Tab = wanted && ["actions", "scheduled", "completed", "review", "history"].includes(wanted) && (admin || (wanted !== "review" && wanted !== "history")) ? wanted : "actions";
-  const { tasks, stored } = await reconcileChecklist(w);
-  const repName = (id: string) => ctx.repById.get(id)?.name ?? w.allReps.find((r) => r.id === id)?.name ?? id;
-
-  // A salesperson sees their own checklist; the administrator and the team screen see everyone's (or one person's).
   const ownOnly = !admin && viewer.repId !== null;
-  const scopeRep = ownOnly ? viewer.repId : filters.repId && ctx.repById.has(filters.repId) ? filters.repId : null;
-  const repIds = scopeRep ? [scopeRep] : ctx.reps.map((r) => r.id);
+  const repName = (id: string) => ctx.repById.get(id)?.name ?? w.allReps.find((r) => r.id === id)?.name ?? id;
   const verifiedData = new Set<string>(w.rules.scorecard.scoredMetrics);
   const today = dateKeyInTz(w.asOf, tz);
   const now = w.asOf;
@@ -683,7 +727,8 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
     };
   };
 
-  const pl = filters.productLine;
+  const pl = scope.productLine;
+  const repIds = scope.repIds;
   const mine = tasks.filter((t) => repIds.includes(t.repId) && (!pl || t.productLine === pl));
   const rows = mine.map((t) => toRow(t, stored.get(t.key)));
   // Today's tasks first, then anything overdue, then what's coming up.
@@ -699,6 +744,28 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
   const scheduledCustomers = byCustomer(scheduled, (r) => r.snoozeUntil ?? "");
   // Tasks resting on data management hasn't verified: kept off salespeople's lists.
   const unverified = admin || (!ownOnly && isManager(viewer)) ? rows.filter((r) => !r.verifiable && (r.state === "open" || r.state === "reopened")).sort(byDue) : [];
+
+  return { actions, customers, clarifications, scheduled, scheduledCustomers, unverified };
+}
+
+export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
+  const w = await loadWorld();
+  const ctx = w.ctx;
+  const tz = w.rules.timezone;
+  const filters = resolveFilters(parseFilterState(sp, "last_30_days"), w.rules, w.asOf);
+  const admin = isAdmin(viewer);
+  const actor = actorFor(viewer);
+  const wanted = one(sp, "tab") as Tab | null;
+  const tab: Tab = wanted && ["actions", "scheduled", "completed", "review", "history"].includes(wanted) && (admin || (wanted !== "review" && wanted !== "history")) ? wanted : "actions";
+  const { tasks, stored } = await reconcileChecklist(w);
+  const repName = (id: string) => ctx.repById.get(id)?.name ?? w.allReps.find((r) => r.id === id)?.name ?? id;
+
+  // A salesperson sees their own checklist; the administrator and the team screen see everyone's (or one person's).
+  const ownOnly = !admin && viewer.repId !== null;
+  const scopeRep = ownOnly ? viewer.repId : filters.repId && ctx.repById.has(filters.repId) ? filters.repId : null;
+  const repIds = scopeRep ? [scopeRep] : ctx.reps.map((r) => r.id);
+  const today = dateKeyInTz(w.asOf, tz);
+  const { actions, customers, clarifications, scheduled, scheduledCustomers, unverified } = workLines(w, viewer, { tasks, stored }, { repIds, productLine: filters.productLine });
 
   // Everything else reads stored rows: completions, reviews and the history.
   const from = filters.range.start.toISOString();
@@ -1162,4 +1229,85 @@ export async function decide(viewer: Viewer, key: string, decision: Decision, no
 /** Items whose stored state is still active, for tests and checks. */
 export function isStillActive(s: StoredTask): boolean {
   return isActiveStored(s);
+}
+
+/**
+ * The number on the menu's Action Center link for the administrator: what
+ * waits in Needs My Review (explanations waiting for a decision and items
+ * postponed again and again). Zero for everyone else, and zero rather than
+ * an error if the count can't be read, so the menu never fails to show.
+ */
+export async function pendingReviewCount(viewer: Viewer): Promise<number> {
+  if (!isAdmin(viewer)) return 0;
+  try {
+    return await getRepository().countChecklistReview(REPEAT_POSTPONE_FLAG);
+  } catch {
+    return 0;
+  }
+}
+
+export type WorkGroup = RowView["group"];
+export interface WorkCount {
+  /** Customer lines (one per customer, as the Action Center lists them). */
+  customers: number;
+  /** Individual items on those lines. */
+  actions: number;
+}
+
+/**
+ * How much open work there is in each part of the list. A customer counts
+ * once, in their most pressing part (due today before overdue before
+ * coming up), with all of their items: the same split the Action Center shows.
+ */
+export function workCounts(lines: CustomerRowView[]): Record<WorkGroup, WorkCount> {
+  const out: Record<WorkGroup, WorkCount> = { today: { customers: 0, actions: 0 }, overdue: { customers: 0, actions: 0 }, upcoming: { customers: 0, actions: 0 } };
+  for (const l of lines) {
+    out[l.group].customers++;
+    out[l.group].actions += l.items.length;
+  }
+  return out;
+}
+
+/** "29 customers • 40 actions" ("1 customer • 1 action"). */
+export function workCountText(c: WorkCount): string {
+  return `${c.customers.toLocaleString("en-US")} ${c.customers === 1 ? "customer" : "customers"} • ${c.actions.toLocaleString("en-US")} ${c.actions === 1 ? "action" : "actions"}`;
+}
+
+/** One line of a salesperson's open work, for their page (read-only). */
+export interface RepWorkLine {
+  key: string;
+  customerName: string;
+  recordLabel: string;
+  url: string | null;
+  group: WorkGroup;
+  dueLabel: string;
+  /** What to do, one entry per item on the line. */
+  titles: string[];
+}
+
+/**
+ * A salesperson's open work for their page: the same lines and counts as
+ * their Action Center (same dates, product line and rules), read without
+ * changing anything. Callers check the viewer may see this salesperson.
+ */
+export async function getRepWork(viewer: Viewer, repId: string, productLine: string | null) {
+  const w = await loadWorld();
+  const { customers, unverified } = workLines(w, viewer, await readChecklist(w, repId), { repIds: [repId], productLine });
+  const counts = workCounts(customers);
+  const line = (c: CustomerRowView): RepWorkLine => ({
+    key: c.key,
+    customerName: c.customerName,
+    recordLabel: c.recordLabel,
+    url: c.url,
+    group: c.group,
+    dueLabel: c.dueLabel,
+    titles: c.items.map((i) => i.title),
+  });
+  return {
+    counts,
+    total: { customers: customers.length, actions: customers.reduce((n, c) => n + c.items.length, 0) } satisfies WorkCount,
+    lines: customers.map(line),
+    /** Items resting on unverified data (management only; empty for others). */
+    unverified: unverified.length,
+  };
 }

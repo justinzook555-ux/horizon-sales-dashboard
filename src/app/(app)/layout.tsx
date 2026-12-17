@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { canExport, isAdmin, isManager, type Viewer } from "@/lib/auth/permissions";
 import { requireViewer } from "@/lib/auth/session";
 import { ConfigurationError, getRepository } from "@/lib/data";
+import { pendingReviewCount } from "@/lib/services/checklist";
 
 export const dynamic = "force-dynamic";
 
@@ -14,15 +15,21 @@ const ROLE_LABEL: Record<Viewer["role"], string> = {
   rep: "Sales representative",
 };
 
-function navFor(v: Viewer): NavItem[] {
+function navFor(v: Viewer, reviews = 0): NavItem[] {
   const items: NavItem[] = [{ href: "/", label: "Team Dashboard", icon: "dashboard" }];
   if (isManager(v)) items.push({ href: "/reps", label: "Sales Representatives", icon: "reps" });
   else if (v.repId) items.push({ href: `/reps/${v.repId}`, label: "My Dashboard", icon: "reps" });
   items.push({ href: "/leaderboard", label: "Leaderboard", icon: "leaderboard" });
-  items.push({ href: "/action-center", label: "Action Center", icon: "actions" });
+  items.push({ href: "/action-center", label: "Action Center", icon: "actions", ...(reviews > 0 ? { badge: reviews, badgeLabel: `${reviews} waiting for your review` } : {}) });
   if (canExport(v)) items.push({ href: "/reports", label: "Reports", icon: "reports" });
   if (isManager(v)) items.push({ href: "/settings", label: "Settings", icon: "settings" });
   return items;
+}
+
+/** The menu, with the administrator's review count; streamed on its own so it never holds up the page. */
+async function Menu({ viewer, user, canSignOut }: { viewer: Viewer; user: { name: string; roleLabel: string }; canSignOut: boolean }) {
+  const reviews = await pendingReviewCount(viewer);
+  return <Sidebar items={navFor(viewer, reviews)} user={user} canSignOut={canSignOut} />;
 }
 
 function SetupRequired({ message }: { message: string }) {
@@ -62,7 +69,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <TooltipProvider delayDuration={200}>
       <Suspense fallback={<div className="fixed inset-y-0 left-0 hidden w-60 bg-navy md:block" />}>
-        <Sidebar items={navFor(viewer)} user={{ name: viewer.name, roleLabel }} canSignOut={!isDemo} />
+        <Menu viewer={viewer} user={{ name: viewer.name, roleLabel }} canSignOut={!isDemo} />
       </Suspense>
       <div className="min-h-screen md:pl-60 print:pl-0">
         {isDemo && <DemoBanner users={demoUsers} current={viewer.userId} />}

@@ -7,7 +7,8 @@ import { NativeSelect } from "@/components/ui/input";
 import { canExport, canViewRep } from "@/lib/auth/permissions";
 import { requireViewer } from "@/lib/auth/session";
 import { PRODUCT_LINES } from "@/lib/config/roster";
-import { REPORT_CATALOG } from "@/lib/services/reports";
+import { SCORE_METRICS } from "@/lib/config/scorecard";
+import { reportCatalog } from "@/lib/services/reports";
 import { loadWorld } from "@/lib/services/world";
 import { RANGE_PRESETS } from "@/lib/time/ranges";
 
@@ -34,7 +35,7 @@ export default async function ReportsPage() {
       />
       {w.isDemo && <p className="-mt-2 mb-4 text-[13px] text-brand-ink">Demo mode: reports are stamped as demonstration data.</p>}
       <div className="grid gap-4 lg:grid-cols-2">
-        {REPORT_CATALOG.map((r) => (
+        {reportCatalog(SCORE_METRICS.filter((k) => (w.rules.scorecard.scoredMetrics as readonly string[]).includes(k)).length).map((r) => (
           <Card key={r.key}>
             <CardContent className="pt-4">
               <h2 className="text-[15px] font-semibold">{r.title}</h2>

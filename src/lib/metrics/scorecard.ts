@@ -167,7 +167,7 @@ export interface CategoryScore {
 
 export interface Scorecard {
   range: DateRange;
-  /** Categories counting toward the score (management verified their data), in scorecard order. */
+  /** Categories counting toward the score (verified, and at least one salesperson scored), in scorecard order. */
   active: ScoreMetricKey[];
   reps: RepScore[];
   categories: Record<ScoreMetricKey, CategoryScore>;
@@ -565,7 +565,11 @@ export function computeScorecard(ctx: MetricContext, targets: TargetRecord[], op
   const points = repScores.reduce((a, r) => a + r.points, 0);
   const eligible = repScores.reduce((a, r) => a + r.eligible, 0);
   const percent = percentOf(points, eligible);
-  const active = SCORE_METRICS.filter((k) => enabled.has(k));
+  // Counting toward the score: verified, and at least one salesperson could
+  // be scored (an approved target and enough results). The rest sit in
+  // "Other metrics" until they can count. Leaving them out changes no score:
+  // a category nobody could be scored in adds no points earned or counted.
+  const active = SCORE_METRICS.filter((k) => enabled.has(k) && categories[k].repsScored > 0);
   return {
     range,
     active,

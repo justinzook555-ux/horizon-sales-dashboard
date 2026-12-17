@@ -1,38 +1,44 @@
+import { Check, X } from "lucide-react";
 import type { CircleColor } from "@/lib/metrics/board";
 import type { ScoreColor } from "@/lib/metrics/scorecard";
 import { cn } from "@/lib/utils";
 
 /**
- * The scoreboard circle: solid green (target met, +1 point), solid red
- * (missed, 0 points) or light gray (not counted). Nothing is drawn inside.
- * The green and red are set apart in lightness so they still read for
- * red-green colorblind viewers; the legend and hover text give the words.
+ * The scoreboard circle: green with a white check (target met, +1 point),
+ * red with a white X (missed, 0 points), or plain light gray (not counted).
+ * The shape inside carries the meaning as well as the color, and the green
+ * and red are set apart in lightness, so they still read for red-green
+ * colorblind viewers; the legend and hover text give the words.
  */
-export const CIRCLE_STYLE: Record<CircleColor, { bg: string; label: string }> = {
-  green: { bg: "bg-met", label: "Target met (+1)" },
-  red: { bg: "bg-missed", label: "Target missed (0)" },
-  gray: { bg: "bg-[#e4e7ec]", label: "Not counted" },
+export const CIRCLE_STYLE: Record<CircleColor, { bg: string; icon: typeof Check | null; label: string }> = {
+  green: { bg: "bg-met", icon: Check, label: "Target met (+1)" },
+  red: { bg: "bg-missed", icon: X, label: "Target missed (0)" },
+  gray: { bg: "bg-[#e4e7ec]", icon: null, label: "Not counted" },
 };
 
 const SIZES = {
-  sm: "size-5",
-  md: "size-8",
-  tv: "size-9",
-  lg: "size-10",
-  xl: "size-12",
+  sm: { box: "size-5", icon: "size-3", stroke: 3.5 },
+  md: { box: "size-8", icon: "size-[18px]", stroke: 3.25 },
+  lg: { box: "size-10", icon: "size-[22px]", stroke: 3.25 },
+  xl: { box: "size-12", icon: "size-7", stroke: 3 },
 } as const;
 
 export type CircleSize = keyof typeof SIZES;
 
 export function Circle({ color, size = "md", className, label }: { color: CircleColor; size?: CircleSize; className?: string; label?: string }) {
+  const s = CIRCLE_STYLE[color];
+  const z = SIZES[size];
+  const Icon = s.icon;
   return (
     <span
-      className={cn("inline-block shrink-0 rounded-full", CIRCLE_STYLE[color].bg, SIZES[size], className)}
+      className={cn("inline-flex shrink-0 items-center justify-center rounded-full", s.bg, z.box, className)}
       role={label ? "img" : undefined}
       aria-label={label}
       title={label}
       aria-hidden={label ? undefined : true}
-    />
+    >
+      {Icon && <Icon className={cn(z.icon, "text-white")} strokeWidth={z.stroke} aria-hidden />}
+    </span>
   );
 }
 

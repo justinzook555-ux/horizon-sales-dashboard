@@ -1,7 +1,6 @@
 import type { BusinessRules } from "@/lib/config/business-rules";
-import { addDaysToKey, dateKeyInTz } from "@/lib/time/calendar";
+import { addDaysToKey, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { formatKeySpan, rangeFromKeys, type DateRange } from "@/lib/time/ranges";
-import { DAY_MS } from "./common";
 import type { MetricContext } from "./context";
 
 /**
@@ -45,10 +44,24 @@ export interface CohortRange {
   lagged: boolean;
 }
 
+/**
+ * Quotes count as old enough to judge by whole days in the business time
+ * zone: a quote sent on Sep 18 is judged from Dec 17 (90 days) all day,
+ * however late in the day it was sent. So every page, and the same page
+ * an hour later, judges the same quotes on the same records.
+ */
+export function lastMatureKey(ctx: MetricContext, days: number): string {
+  return addDaysToKey(dateKeyInTz(ctx.asOf, ctx.cal.timezone), -days);
+}
+
+/** The first instant that is too recent to judge: the start of the day after lastMatureKey. */
+export function matureBefore(ctx: MetricContext, days: number): number {
+  return startOfDayInTz(addDaysToKey(lastMatureKey(ctx, days), 1), ctx.cal.timezone).getTime();
+}
+
 export function cohortRange(ctx: MetricContext, range: DateRange, metric: CohortMetric): CohortRange {
   const days = cohortMaturityDays(metric, ctx.rules);
-  const cutoff = ctx.asOf.getTime() - days * DAY_MS;
-  if (range.start.getTime() <= cutoff) return { range, lagged: false };
+  if (range.startKey <= lastMatureKey(ctx, days)) return { range, lagged: false };
   const s = addDaysToKey(range.startKey, -days);
   const e = addDaysToKey(range.endKey, -days);
   return { range: rangeFromKeys(s, e, range.timezone, range.preset, `Quotes sent ${formatKeySpan(s, e)}`), lagged: true };

@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BarTrendChart, EmptyChart, PairedBarChart, TrendChart } from "@/components/charts/charts";
-import { GroupedActionList } from "@/components/dashboard/action-list";
 import { RepMetricTable } from "@/components/scorecard/rep-scorecard";
 import { NextPoints, RepHeader } from "@/components/scoreboard/rep-board";
 import { NoAccess } from "@/components/shell/no-access";
@@ -14,7 +13,8 @@ import { requireViewer } from "@/lib/auth/session";
 import { NA, formatDelta, formatMeasure } from "@/lib/format";
 import { getRepDashboard, type Comparison } from "@/lib/services/dashboard";
 import { getRepScorecard, type RepScorecardData } from "@/lib/services/scorecard";
-import type { SearchParams } from "@/lib/services/filters";
+import { getRepWork, workCountText, type RepWorkLine, type WorkGroup } from "@/lib/services/checklist";
+import { parseFilterState, type SearchParams } from "@/lib/services/filters";
 import { getRepository } from "@/lib/data";
 import { cn } from "@/lib/utils";
 
@@ -43,6 +43,47 @@ function CompareCell({ c, value, self }: { c: Comparison; value: number | null; 
   );
 }
 
+const WORK_GROUPS: WorkGroup[] = ["today", "overdue", "upcoming"];
+const WORK_TITLE: Record<WorkGroup, string> = { today: "Due today", overdue: "Overdue", upcoming: "Coming up" };
+const WORK_SHOWN = 8;
+
+/** One part of the work list: one line per customer, what to do, and when it is due. */
+function WorkGroupList({ title, count, lines, moreHref, overdue }: { title: string; count: string; lines: RepWorkLine[]; moreHref: string; overdue: boolean }) {
+  return (
+    <section aria-label={title}>
+      <h3 className="text-[14px] font-semibold text-ink">
+        {title} <span className="font-normal text-ink-3">· {count}</span>
+      </h3>
+      <ul className="mt-1.5 divide-y divide-line rounded-lg border border-line">
+        {lines.slice(0, WORK_SHOWN).map((l) => (
+          <li key={l.key} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-3.5 py-2 text-[13px]">
+            <div className="min-w-0">
+              {l.url ? (
+                <a href={l.url} target="_blank" rel="noreferrer" className="font-semibold text-ink hover:underline">
+                  {l.customerName}
+                </a>
+              ) : (
+                <span className="font-semibold text-ink">{l.customerName}</span>
+              )}
+              <span className="text-ink-3"> · {l.recordLabel}</span>
+              <div className="text-ink-2">{l.titles.join(" · ")}</div>
+            </div>
+            <span className={cn("shrink-0 text-[12px] font-medium", overdue ? "text-bad-ink" : "text-ink-2")}>{l.dueLabel}</span>
+          </li>
+        ))}
+      </ul>
+      {lines.length > WORK_SHOWN && (
+        <p className="mt-1 text-[12px] text-ink-3">
+          Showing {WORK_SHOWN} of {lines.length} customers.{" "}
+          <Link href={moreHref} className="font-medium text-brand-ink hover:underline">
+            See all in the Action Center
+          </Link>
+        </p>
+      )}
+    </section>
+  );
+}
+
 export default async function RepPage({ params, searchParams }: { params: Promise<{ repId: string }>; searchParams: Promise<SearchParams> }) {
   const { repId } = await params;
   const viewer = await requireViewer();
@@ -50,9 +91,18 @@ export default async function RepPage({ params, searchParams }: { params: Promis
 
   let d: Awaited<ReturnType<typeof getRepDashboard>>;
   let sc: RepScorecardData;
+  let work: Awaited<ReturnType<typeof getRepWork>> | null;
   try {
     const sp = await searchParams;
-    [d, sc] = await Promise.all([getRepDashboard(viewer, repId, sp), getRepScorecard(viewer, repId, sp)]);
+    [d, sc, work] = await Promise.all([
+      getRepDashboard(viewer, repId, sp),
+      getRepScorecard(viewer, repId, sp),
+      // The same lines as the Action Center; the page still shows if they can't be read.
+      getRepWork(viewer, repId, parseFilterState(sp).productLine).catch((e) => {
+        console.error("Work list for the salesperson's page could not be read:", e);
+        return null;
+      }),
+    ]);
   } catch (e) {
     if (e instanceof ForbiddenError) return <NoAccess message={e.message} />;
     throw e;
@@ -60,8 +110,7 @@ export default async function RepPage({ params, searchParams }: { params: Promis
   const { frame } = d;
   const manager = canCompareReps(viewer);
   const metricHref = (key: string, extra: Record<string, string> = {}) => `/metrics/${key}${frameQuery(frame, { rep: d.rep.id, ...extra })}`;
-  const workHref = (when: string) => `/action-center${frameQuery(frame, { rep: d.rep.id, when })}`;
-  const workCount = sc.work.overdue.length + sc.work.today.length + sc.work.upcoming.length;
+  const workHref = `/action-center${frameQuery(frame, { rep: d.rep.id })}`;
 
   return (
     <>
@@ -87,29 +136,39 @@ export default async function RepPage({ params, searchParams }: { params: Promis
       <details className="mt-5 rounded-2xl border border-line bg-surface px-5 py-3.5">
         <summary className="cursor-pointer text-[14px] font-semibold text-ink">
           Work list{" "}
-          <span className="font-normal text-ink-3">
-            · {sc.work.overdue.length} overdue · {sc.work.today.length} due today · {sc.work.upcoming.length} upcoming
-          </span>
+          {work && (
+            <span className="font-normal text-ink-3">
+              · {WORK_GROUPS.map((g) => `${WORK_TITLE[g]}: ${workCountText(work.counts[g])}`).join(" · ")}
+            </span>
+          )}
         </summary>
-        <p className="mt-2 mb-3 text-[12px] text-ink-3">Open leads, calls and quotes from verified data. Read-only: names open the record in Salesforce.</p>
-        <GroupedActionList
-          timezone={frame.timezone}
-          empty={sc.verifiedCount === 0 ? "The work list fills in once management has verified the data behind it." : workCount ? "" : "Nothing needs attention right now."}
-          groups={[
-            { key: "overdue", title: "Overdue", items: sc.work.overdue, moreHref: workHref("overdue") },
-            { key: "today", title: "Due today", items: sc.work.today, moreHref: workHref("today") },
-            { key: "upcoming", title: "Upcoming", items: sc.work.upcoming, moreHref: workHref("upcoming") },
-            { key: "expired", title: "Already missed", note: "The window that counts has closed; contacting the customer is still worthwhile but won't change the score.", items: sc.work.expired, moreHref: workHref("expired") },
-          ]}
-        />
-        {sc.work.unverified.length > 0 && (
-          <div className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-3">
-            <div className="text-[13px] font-semibold text-ink">
-              Needs management review: {sc.work.unverified.length} {sc.work.unverified.length === 1 ? "item rests" : "items rest"} on unverified data
-            </div>
-            <p className="mt-1 mb-2 text-[12px] text-ink-3">Not shown to the salesperson. Check before acting.</p>
-            <GroupedActionList timezone={frame.timezone} groups={[{ key: "unverified", title: "Unverified", items: sc.work.unverified, moreHref: `/action-center${frameQuery(frame, { rep: d.rep.id, show: "unverified" })}` }]} />
+        <p className="mt-2 mb-3 text-[12px] text-ink-3">
+          The same open work as {d.rep.name.split(/\s+/)[0]}&apos;s Action Center, one line per customer. Read-only here: names open the record in Salesforce.{" "}
+          <Link href={workHref} className="font-medium text-brand-ink hover:underline">
+            Open the Action Center
+          </Link>
+        </p>
+        {!work ? (
+          <p className="rounded-lg border border-line px-4 py-6 text-center text-[13px] text-ink-3">The work list couldn&apos;t be read just now. The Action Center has it.</p>
+        ) : sc.verifiedCount === 0 ? (
+          <p className="rounded-lg border border-line px-4 py-6 text-center text-[13px] text-ink-3">The work list fills in once management has verified the data behind it.</p>
+        ) : work.lines.length === 0 ? (
+          <p className="rounded-lg border border-line px-4 py-6 text-center text-[13px] text-ink-3">Nothing needs attention right now.</p>
+        ) : (
+          <div className="space-y-5">
+            {WORK_GROUPS.filter((g) => work.counts[g].customers > 0).map((g) => (
+              <WorkGroupList key={g} title={WORK_TITLE[g]} count={workCountText(work.counts[g])} lines={work.lines.filter((l) => l.group === g)} moreHref={workHref} overdue={g === "overdue"} />
+            ))}
           </div>
+        )}
+        {work && work.unverified > 0 && (
+          <p className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-3 text-[13px] text-ink-2">
+            <span className="font-semibold text-ink">Needs management review:</span> {work.unverified} {work.unverified === 1 ? "item rests" : "items rest"} on unverified data, not shown to the
+            salesperson.{" "}
+            <Link href={`/action-center${frameQuery(frame, { rep: d.rep.id, show: "unverified" })}`} className="font-medium text-brand-ink hover:underline">
+              See them
+            </Link>
+          </p>
         )}
       </details>
 

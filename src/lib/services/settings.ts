@@ -1,4 +1,5 @@
 import "server-only";
+import { diagnoseUnlinkedCalls } from "@/lib/metrics/call-link-diagnostics";
 import { KPI_ORDER } from "@/lib/config/metrics";
 import { canConfigureIntegrations, isManager, ForbiddenError, type Viewer } from "@/lib/auth/permissions";
 import { configurationChecklist, env, quickbooksConfigured, salesforceConfigured } from "@/lib/env";
@@ -41,7 +42,8 @@ export async function scorecardSettingsData(viewer: Viewer) {
 export async function dataChecksData(viewer: Viewer, preset: "last_30_days" | "last_90_days" | "this_month" | "last_month") {
   const w = await settingsBase(viewer);
   const range = resolveRange(preset, { now: w.asOf, timezone: w.rules.timezone, weekStartsOn: w.rules.weekStartsOn });
-  return { w, checks: computeDataChecks(w.ctx, range) };
+  const calls = diagnoseUnlinkedCalls(w.ctx, { repIds: w.ctx.reps.map((r) => r.id), productLine: null }, range);
+  return { w, checks: computeDataChecks(w.ctx, range), calls };
 }
 
 export interface QuickBooksRepKey {

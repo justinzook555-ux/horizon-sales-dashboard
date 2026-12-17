@@ -4,6 +4,7 @@ import { Notice, Section } from "@/components/shell/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import type { Viewer } from "@/lib/auth/permissions";
 import { dateOnly } from "@/lib/format";
+import type { CallLinkDiagnostics, UnlinkedCallRemedy } from "@/lib/metrics/call-link-diagnostics";
 import type { CheckLevel, FunnelStep } from "@/lib/metrics/data-checks";
 import { dataChecksData } from "@/lib/services/settings";
 import { formatKeySpan } from "@/lib/time/ranges";
@@ -57,9 +58,71 @@ function Funnel({ title, note, steps }: { title: string; note?: string; steps: F
   );
 }
 
+const REMEDY: Record<UnlinkedCallRemedy, string> = {
+  count_only: "Nothing to fix: not a separate call",
+  fix_in_salesforce: "Fix in Salesforce or RingCentral",
+  needs_approval: "Could be linked under a new rule, only with your approval",
+  never_link: "Never linked automatically (too uncertain)",
+  none: "Nothing the dashboard can do",
+};
+
+const num = (n: number) => n.toLocaleString("en-US");
+
+function UnlinkedCalls({ c }: { c: CallLinkDiagnostics }) {
+  const t = c.totals;
+  const causes = c.causes.filter((x) => x.count > 0);
+  return (
+    <Card>
+      <CardContent className="pt-4">
+        <p className="text-[13px] text-ink">
+          {num(t.outbound)} outbound calls: {num(t.direct)} attached in Salesforce, {num(t.phoneMatched)} matched by phone number,{" "}
+          <span className="font-semibold">{num(t.unlinked)} not linked to anyone</span>.
+        </p>
+        {!c.customerPhonesLoaded && (
+          <p className="mt-1 text-[12px] text-bad-ink">No lead or customer phone numbers have been read yet, so every number shows as not found.</p>
+        )}
+        {causes.length > 0 && (
+          <table className="mt-3 w-full border-collapse text-[13px]">
+            <thead className="border-b border-line text-[11px] font-semibold text-ink-3">
+              <tr>
+                <th className="py-2 pr-3 text-left">Why the call isn&apos;t linked</th>
+                <th className="px-3 py-2 text-right">Calls</th>
+                <th className="px-3 py-2 text-right whitespace-nowrap">Different numbers</th>
+                <th className="w-56 py-2 pl-3 text-left">What can be done</th>
+              </tr>
+            </thead>
+            <tbody>
+              {causes.map((x) => (
+                <tr key={x.cause} className="border-b border-line align-top last:border-0">
+                  <td className="py-2 pr-3">
+                    <span className="font-medium text-ink">{x.label}</span>
+                    <span className="mt-0.5 block text-[12px] text-ink-3">{x.explanation}</span>
+                  </td>
+                  <td className="px-3 py-2 text-right tabular">{num(x.count)}</td>
+                  <td className="px-3 py-2 text-right tabular">{x.distinctNumbers ? num(x.distinctNumbers) : "—"}</td>
+                  <td className={cn("py-2 pl-3 text-[12px]", x.remedy === "needs_approval" ? "font-semibold text-ink" : "text-ink-2")}>{REMEDY[x.remedy]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <ul className="mt-3 space-y-1 border-t border-line pt-3 text-[12px] text-ink-2">
+          <li>
+            Calls matched by a number that is on 2 or 3 customers (currently linked to all of them): {num(c.phoneMatchedToSeveralCustomers)}
+          </li>
+          <li>
+            Calls attached only to an account or contact: {num(c.attachedOnlyToAccountOrContact.count)}, of which{" "}
+            {num(c.attachedOnlyToAccountOrContact.reachingNoLeadOrOpportunity)} lead to no lead or quote the dashboard has.
+          </li>
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
 export async function DataChecksTab({ viewer, preset }: { viewer: Viewer; preset: string | null }) {
   const chosen: Preset = PRESETS.some((p) => p.key === preset) ? (preset as Preset) : "last_30_days";
-  const { w, checks: d } = await dataChecksData(viewer, chosen);
+  const { w, checks: d, calls } = await dataChecksData(viewer, chosen);
   const q = w.ctx.dataQuality;
 
   return (
@@ -155,6 +218,13 @@ export async function DataChecksTab({ viewer, preset }: { viewer: Viewer; preset
             </tbody>
           </table>
         </Card>
+      </Section>
+
+      <Section
+        title="Outbound calls not linked to a customer"
+        description="Why some outbound calls in this period aren't tied to a lead, quote or customer. Counted the same way as the table above. Nothing here links or changes any call."
+      >
+        <UnlinkedCalls c={calls} />
       </Section>
 
       <Section title="About this data" description="Clean-up applied to every figure in the dashboard (all time).">

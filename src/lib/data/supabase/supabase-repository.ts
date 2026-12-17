@@ -15,6 +15,7 @@ import type {
   AuditEntry,
   DataRepository,
   IntegrationSettingKey,
+  StoredValueKey,
   NewTargetInput,
   SalesforceUser,
   SourceFreshness,
@@ -22,7 +23,7 @@ import type {
   SyncSource,
   SyncStatus,
 } from "../repository";
-import type { ChecklistOutcome, EventQuery, NewTaskEvent, RepPasscode, StoredTask, TaskEvent, TaskQuery } from "../checklist-types";
+import { AWAITING_REVIEW, type ChecklistOutcome, type EventQuery, type NewTaskEvent, type RepPasscode, type StoredTask, type TaskEvent, type TaskQuery } from "../checklist-types";
 import type { ActivitySummary, SummaryClaim } from "../summary-types";
 
 // --- Action Center checklist rows ---
@@ -668,6 +669,41 @@ export class SupabaseRepository implements DataRepository {
     await this.audit(actor, "integration_setting", `${key} = ${value}`);
   }
 
+  async getStoredValue(key: StoredValueKey): Promise<unknown> {
+    const { data, error } = await this.db.from("integration_settings").select("value").eq("key", key).maybeSingle();
+    if (error) throw new Error(error.message);
+    return data?.value ?? null;
+  }
+
+  async setStoredValue(key: StoredValueKey, value: unknown, actor: string, opts: { audit?: boolean } = {}) {
+    const { error } = await this.db.from("integration_settings").upsert({ key, value, updated_at: new Date().toISOString(), updated_by: actor });
+    if (error) throw new Error(error.message);
+    if (opts.audit !== false) await this.audit(actor, "stored_value", key);
+  }
+
+  // One row per job in sync_state (source "job"); the claim is a single
+  // conditional UPDATE, so when several servers ask at once only one wins.
+  async claimJob(name: string, now: Date, holdMinutes: number): Promise<boolean> {
+    const key = { source: "job", object: name };
+    const created = await this.db.from("sync_state").upsert({ ...key, watermark: new Date(0).toISOString() }, { onConflict: "source,object", ignoreDuplicates: true });
+    if (created.error) throw new Error(created.error.message);
+    const before = new Date(now.getTime() - holdMinutes * 60_000).toISOString();
+    const { data, error } = await this.db
+      .from("sync_state")
+      .update({ watermark: now.toISOString(), updated_at: now.toISOString() })
+      .eq("source", key.source)
+      .eq("object", key.object)
+      .lt("watermark", before)
+      .select("object");
+    if (error) throw new Error(error.message);
+    return Boolean(data && data.length > 0);
+  }
+
+  async releaseJob(name: string) {
+    const { error } = await this.db.from("sync_state").update({ watermark: new Date(0).toISOString() }).eq("source", "job").eq("object", name);
+    if (error) throw new Error(error.message);
+  }
+
   // --- Action Center checklist ---
   async getChecklistTasks(q: TaskQuery): Promise<StoredTask[]> {
     const build = () => {
@@ -696,6 +732,17 @@ export class SupabaseRepository implements DataRepository {
     }
     const rows = await fetchAll<Row>((a, b) => build().order("key").range(a, b));
     return rows.map(rowToTask);
+  }
+
+  async countChecklistReview(flagAt: number): Promise<number> {
+    const [awaiting, flagged] = await Promise.all([
+      this.db.from("action_tasks").select("key", { count: "exact", head: true }).eq("state", "done").in("review", AWAITING_REVIEW),
+      this.db.from("action_tasks").select("snooze_count, snooze_acknowledged").gte("snooze_count", flagAt).not("state", "in", "(done,closed)"),
+    ]);
+    if (awaiting.error) throw new Error(awaiting.error.message);
+    if (flagged.error) throw new Error(flagged.error.message);
+    const unseen = (flagged.data ?? []).filter((r) => Number(r.snooze_count ?? 0) > Number(r.snooze_acknowledged ?? 0)).length;
+    return (awaiting.count ?? 0) + unseen;
   }
 
   async getChecklistOutcomes(since: Date): Promise<ChecklistOutcome[]> {

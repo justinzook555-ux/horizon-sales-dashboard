@@ -108,11 +108,27 @@ export interface DataRepository {
   endTarget(id: string, effectiveTo: string, actor: string): Promise<void>;
   getIntegrationSetting(key: IntegrationSettingKey): Promise<boolean>;
   setIntegrationSetting(key: IntegrationSettingKey, value: boolean, actor: string): Promise<void>;
+  /** A stored value kept by the app itself (the TV scoreboard's latest results, the TV link's version); null if never saved. */
+  getStoredValue(key: StoredValueKey): Promise<unknown>;
+  /** Saves it. `audit` false for routine saves nobody needs in the audit log (each TV update). */
+  setStoredValue(key: StoredValueKey, value: unknown, actor: string, opts?: { audit?: boolean }): Promise<void>;
+  /**
+   * Claim a short job for this server alone (e.g. building the TV update):
+   * true for exactly one caller until `holdMinutes` pass or it is released.
+   */
+  claimJob(name: string, now: Date, holdMinutes: number): Promise<boolean>;
+  releaseJob(name: string): Promise<void>;
 
   // --- Action Center checklist (callers must check permissions first) ---
   getChecklistTasks(q: TaskQuery): Promise<StoredTask[]>;
   /** Stored items due or first seen from `since` on, reduced to what "Action items done" needs (lib/metrics/action-items.ts). */
   getChecklistOutcomes(since: Date): Promise<ChecklistOutcome[]>;
+  /**
+   * How many items wait in Needs My Review: explanations waiting for a
+   * decision, plus open items postponed `flagAt` times or more that nobody
+   * has looked at since. A count only, for the menu badge.
+   */
+  countChecklistReview(flagAt: number): Promise<number>;
   /** Adds tasks not stored yet; a key that is already stored is left as it is. */
   insertChecklistTasks(rows: StoredTask[]): Promise<void>;
   /** Saves a change only if the stored task is still at `expectedVersion`; false when someone changed it first. */
@@ -146,3 +162,4 @@ export interface DataRepository {
 
 /** Switches an administrator can flip in Settings → Integrations. */
 export type IntegrationSettingKey = "quickbooks.use_for_sales";
+export type StoredValueKey = "tv.scoreboard" | "tv.link";

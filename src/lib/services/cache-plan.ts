@@ -16,6 +16,16 @@ export function lastDataChange(sync: Pick<SyncStatus, "sources">): number | null
   return latest;
 }
 
+/** Latest moment any sync finished successfully (the time pages call "Last sync"). */
+export function lastSyncSuccess(sync: Pick<SyncStatus, "sources">): number | null {
+  let latest: number | null = null;
+  for (const s of sync.sources) {
+    const ms = s.lastSuccessAt ? Date.parse(s.lastSuccessAt) : NaN;
+    if (!Number.isNaN(ms) && (latest === null || ms > latest)) latest = ms;
+  }
+  return latest;
+}
+
 /**
  * What to do with a cached copy: use it, use it and refresh it, or reload
  * first. A sync since the copy was loaded doesn't make anyone wait: syncs run

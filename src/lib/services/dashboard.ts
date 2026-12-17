@@ -35,7 +35,7 @@ import { computeEngagement } from "@/lib/metrics/engagement";
 import { computeFollowUp } from "@/lib/metrics/follow-up";
 import { buildKpiCards, computeKpiRaw, kpiValue, type KpiCardData } from "@/lib/metrics/kpis";
 import { LEADERBOARDS, computeLeaderboard, type LeaderboardKey } from "@/lib/metrics/leaderboard";
-import { cohortRange, isCohortMetric, rangeForMetric, type CohortMetric } from "@/lib/metrics/cohort";
+import { cohortRange, isCohortMetric, lastMatureKey, rangeForMetric, type CohortMetric } from "@/lib/metrics/cohort";
 import { computeWinRate } from "@/lib/metrics/win-rate";
 import { trendBuckets, type DateRange } from "@/lib/time/ranges";
 import { dateKeyInTz } from "@/lib/time/calendar";
@@ -177,11 +177,11 @@ export async function getRepDashboard(viewer: Viewer, repId: string, sp: SearchP
     return { label: b.label, value: c.coverage.unavailable || c.resultMappingMissing ? null : Math.round(c.talkSeconds / 60) };
   });
   const months = trendBuckets({ ...filters.range, preset: "this_month", endKey: todayKey }, 12, w.rules.weekStartsOn);
-  const maturity = w.asOf.getTime() - w.rules.quoteCohortMaturityDays * 86_400_000;
+  const lastMature = lastMatureKey(w.ctx, w.rules.quoteCohortMaturityDays);
   const conversionTrend = months.map((b) => {
     const r = computeWinRate(w.ctx, scope, b);
     // Only fully mature months are plotted: a partly mature month would understate.
-    return { label: b.label, value: b.end.getTime() <= maturity ? r.countRate.value : null };
+    return { label: b.label, value: b.endKey <= lastMature ? r.countRate.value : null };
   });
   const followTrend = months.map((b) => ({ label: b.label, value: computeFollowUp(w.ctx, scope, b).passed.value }));
   const engageTrend = months.map((b) => ({ label: b.label, value: computeEngagement(w.ctx, scope, b).rate.value }));

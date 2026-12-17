@@ -11,7 +11,10 @@ import { PERMANENTLY_EXCLUDED_NAMES, PRODUCT_LINES, isPermanentlyExcludedName } 
 import type { SalesRep } from "@/lib/domain/types";
 import { settingsBase } from "@/lib/services/settings";
 import { dateTime } from "@/lib/format";
-import { createRepPasscodeAction, removeRepAction, removeRepPasscodeAction, saveRepAction, setRepActiveAction } from "./actions";
+import { headers } from "next/headers";
+import { env } from "@/lib/env";
+import { currentTvKey } from "@/lib/services/tv";
+import { createRepPasscodeAction, removeRepAction, removeRepPasscodeAction, removeTvLinkAction, replaceTvLinkAction, saveRepAction, setRepActiveAction } from "./actions";
 
 function ProductLineFields({ rep }: { rep?: SalesRep }) {
   const chosen = rep?.productLines ?? [];
@@ -49,6 +52,9 @@ export async function RepsTab({ viewer }: { viewer: Viewer }) {
   const sfUsers = admin ? await w.repo.listSalesforceUsers() : [];
   const inRoster = new Set(w.allReps.map((r) => r.id));
   const passcodes = admin ? new Map((await w.repo.getRepPasscodes().catch(() => [])).map((c) => [c.repId, c])) : new Map();
+  const tvKey = admin && env.dataMode === "live" ? await currentTvKey().catch(() => null) : null;
+  const host = (await headers()).get("host");
+  const tvLink = tvKey && host ? `https://${host}/tv/connect?key=${encodeURIComponent(tvKey)}` : null;
   const candidates = sfUsers.filter((u) => u.active && !inRoster.has(u.id) && !isPermanentlyExcludedName(u.name)).sort((a, b) => a.name.localeCompare(b.name));
 
   return (
@@ -156,6 +162,50 @@ export async function RepsTab({ viewer }: { viewer: Viewer }) {
                     </div>
                   );
                 })}
+            </CardContent>
+          </Card>
+        </Section>
+      )}
+
+      {admin && (
+        <Section
+          title="TV display"
+          description="A link for the office TV. Opened once on the TV, it shows the TV scoreboard (team score and each salesperson's points) and nothing else: no other pages, customer records or settings. It stays signed in. The scoreboard updates at 8 AM, 10 AM, noon, 2 PM and 4 PM Eastern on working days."
+        >
+          <Card>
+            <CardContent className="space-y-3 pt-4">
+              {env.dataMode !== "live" ? (
+                <p className="text-[13px] text-ink-2">Demo mode has no passcodes; open /tv directly.</p>
+              ) : tvLink ? (
+                <>
+                  <p className="text-[13px] text-ink-2">Open this link on the TV&apos;s browser, then press F11 (or the browser&apos;s full-screen option). Keep it private: anyone with it can see the scoreboard.</p>
+                  <Input readOnly value={tvLink} aria-label="TV link" className="font-mono text-[12px]" />
+                </>
+              ) : (
+                <p className="text-[13px] text-ink-2">No TV link yet. TVs can also show the scoreboard with the team passcode, but then anyone at the TV can open the whole dashboard.</p>
+              )}
+              {env.dataMode === "live" && (
+                <div className="flex flex-wrap gap-2">
+                  <form action={replaceTvLinkAction}>
+                    {tvLink ? (
+                      <ConfirmButton size="xs" message="Make a new TV link? TVs using the current one are signed out until you open the new one on them.">
+                        Replace TV link
+                      </ConfirmButton>
+                    ) : (
+                      <Button size="xs" type="submit">
+                        Create TV link
+                      </Button>
+                    )}
+                  </form>
+                  {tvLink && (
+                    <form action={removeTvLinkAction}>
+                      <ConfirmButton size="xs" variant="ghost" message="Turn off the TV link? TVs using it are signed out.">
+                        Turn off
+                      </ConfirmButton>
+                    </form>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
         </Section>

@@ -331,6 +331,21 @@ export async function getTeamScorecard(viewer: Viewer, sp: SearchParams) {
   };
 }
 
+/**
+ * The whole team's scoreboard for the dashboard's default dates (this month),
+ * with every salesperson: what each scheduled TV update shows.
+ */
+export function teamBoardForTv(w: World): { board: Board; period: string; range: DateRange } {
+  const filters = resolveFilters(parseFilterState({}), w.rules, w.asOf);
+  const all = w.ctx.reps.map((r) => r.id);
+  const card = computeScorecard(w.ctx, w.targets, { repIds: all, productLine: null, range: filters.range });
+  return {
+    board: buildBoard(card, adviceContext(w), boardLinks(filters), new Set(all)),
+    period: formatKeySpan(filters.range.startKey, filters.range.endKey),
+    range: filters.range,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // One rep's scorecard
 // ---------------------------------------------------------------------------
@@ -445,14 +460,6 @@ export async function getRepScorecard(viewer: Viewer, repId: string, sp: SearchP
     primary,
     opportunities,
     next,
-    /** Verified work grouped by when it is due; unverified items apart, for management only. */
-    work: {
-      overdue: actions.filter((a) => a.verified && a.timing === "overdue"),
-      today: actions.filter((a) => a.verified && a.timing === "today"),
-      upcoming: actions.filter((a) => a.verified && a.timing === "upcoming"),
-      expired: actions.filter((a) => a.verified && a.timing === "expired"),
-      unverified: isManager(viewer) ? actions.filter((a) => !a.verified) : [],
-    },
     previousLabel: formatKeySpan(previous.range.startKey, previous.range.endKey),
     categoriesTotal: SCORE_METRICS.length,
     verifiedCount: SCORE_METRICS.filter((k) => current.categories[k].enabled).length,

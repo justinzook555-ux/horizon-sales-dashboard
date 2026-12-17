@@ -70,9 +70,19 @@ unknown rather than understated.
 ## The scoreboard (points)
 
 Every green circle earns one point. Each salesperson gets one circle per
-category that counts toward the score (the categories management has
-verified, in Settings → Scorecard & targets); the number under the circle
-is the figure it was judged on.
+category that counts toward the score; the number under the circle is the
+figure it was judged on. A category counts when management has verified
+it (Settings → Scorecard & targets) **and** at least one salesperson could
+be scored in it for the dates picked (an approved target and enough
+records). A verified category nobody can be scored in yet waits under
+"Other metrics" and comes back to the board by itself once someone can;
+this changes no score, since such a category adds no points earned or
+counted.
+
+Header: "78% TEAM SCORE · 36 of 46 points earned · GOAL 90% • 6 MORE
+POINTS NEEDED · Every green circle earns one point." Circles: green with a
+white check, red with a white X, plain gray when not counted. The small
+arrow beside each heading sorts the board by that column.
 
 - **Green** = target met, 1 point. **Red** = missed, 0 points. **Gray** =
   not counted (too few records, no records, no approved target, or the
@@ -95,7 +105,9 @@ is the figure it was judged on.
 - **What earns the point.** Hovering a red circle shows what would turn it
   green, worked out with the same comparison: for weekly figures, how many
   more calls (or minutes) today reach the pace, and what finishes the period
-  at target; for rates, how many of the open records must succeed, then how
+  at target, given as an average per remaining working day (the amount
+  still needed ÷ the working days left, today included when it is one,
+  rounded up); for rates, how many of the open records must succeed, then how
   many new ones in a row (assuming no other misses). Once a period, or the
   quotes a category judges, can no longer change, it says so instead.
 - **Big score color:** green 80% and up, yellow 70–79%, red below 70%.
@@ -103,6 +115,10 @@ is the figure it was judged on.
   salesperson's circle in that category is red but can still turn green,
   and the item is still within its deadline (a returned call always adds to
   outbound calls). The Action Center shows the last touch instead (below).
+  Each item separates what earns the point now (the bold line) from what
+  keeps the rest of the period on target (marked "Rest of the period").
+  Red circles that can no longer change are listed under "Already missed
+  this period" and are never offered as something to make up.
 
 The team page, rep pages, TV mode, leaderboard and exports all read the
 same scores.
@@ -147,6 +163,40 @@ calls list names the customer (from the Salesforce record, or matched by
 phone number), the result, and for a missed inbound call whether and when
 someone called back; a "Calls by day" table sits below it.
 
+### The office TV scoreboard
+
+The TV shows the team score and each salesperson's points, with the same
+scores, colors and order as the team page (this month so far, whole team).
+Nothing else: no categories, no customers, no buttons.
+
+- **Updates five times a working day:** 8:00, 10:00, 12:00, 2:00 and
+  4:00 Eastern (daylight saving followed; weekends and the holidays in
+  Settings skipped). Each update first makes sure a Salesforce sync
+  finished after the update time (waiting for one already running rather
+  than starting a second), then computes the board once and saves it.
+  Every TV shows that saved update until the next one, so the screen
+  doesn't change in between, and a TV switched on at 11:30 shows the 10:00
+  results.
+- **Footer:** "Updated 10:02 AM • Next update 12:00 PM": the time the
+  update actually finished, and the next update time (8:00 AM the next
+  working day after the 4:00 update).
+- **When an update fails** (Salesforce or the database not answering), the
+  previous results stay on screen and it tries again about every six
+  minutes. Twenty minutes after a missed update time the footer quietly
+  says the update is delayed. The TV keeps the last results through an
+  internet drop and catches up when the connection returns.
+- **One build per update:** the daytime refresh and every TV ask for the
+  update, but only the first one builds it; the others wait for the saved
+  result. The dashboard's own refreshes are unchanged.
+- **Who can see it:** a signed-in person (Esc goes back to the dashboard),
+  or a TV opened with the TV link the administrator makes in Settings →
+  Representatives → TV display. The TV link opens the TV scoreboard only.
+  "Replace TV link" or "Turn off" signs out every TV using it, and so does
+  changing ADMIN_PASSCODE.
+- **Rep names:** first names; a last initial (or the full name) only when
+  two people share a first name. A gray dash means no points could be
+  counted for that person yet.
+
 ## 1. Quote win rate
 
 - **Cohort:** every opportunity whose **first quote was sent** in the date
@@ -163,7 +213,10 @@ someone called back; a "Calls by day" table sits below it.
   is dated from the quote record (the opportunity's created date). Win rate
   still counts each opportunity once.
 - **Maturity:** quotes younger than *90 days* are an *immature cohort*,
-  reported separately and not in the rate. If every quote in the selected
+  reported separately and not in the rate. Age is counted in whole days
+  (Eastern): a quote sent any time on Sep 18 is judged from the start of
+  Dec 17, so every page, and the same page later that day, judges the same
+  quotes on the same records. If every quote in the selected
   range is still immature, the card shows the most recent mature cohort and
   says which dates it covers ("Quotes sent …").
 

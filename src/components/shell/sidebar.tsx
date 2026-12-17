@@ -9,6 +9,19 @@ export interface NavItem {
   href: string;
   label: string;
   icon: "dashboard" | "reps" | "leaderboard" | "actions" | "reports" | "settings";
+  /** A small count beside the label (the administrator's reviews waiting). */
+  badge?: number;
+  badgeLabel?: string;
+}
+
+function Badge({ item, className }: { item: NavItem; className?: string }) {
+  if (!item.badge) return null;
+  return (
+    <span className={cn("inline-flex min-w-5 items-center justify-center rounded-full bg-brand px-1.5 text-[11px] leading-5 font-bold text-white tabular-nums", className)} title={item.badgeLabel}>
+      {item.badge > 99 ? "99+" : item.badge}
+      <span className="sr-only"> ({item.badgeLabel})</span>
+    </span>
+  );
 }
 
 const ICONS = {
@@ -60,9 +73,10 @@ export function Sidebar({
             key={item.href}
             href={hrefOf(item)}
             aria-current={isActive(item) ? "page" : undefined}
-            className={cn("shrink-0 rounded-md px-2.5 py-1.5 text-[13px] whitespace-nowrap text-white/75", isActive(item) && "bg-white/15 font-medium text-white")}
+            className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] whitespace-nowrap text-white/75", isActive(item) && "bg-white/15 font-medium text-white")}
           >
             {item.label}
+            <Badge item={item} />
           </Link>
         ))}
       </nav>
@@ -93,7 +107,8 @@ export function Sidebar({
               )}
             >
               <Icon className="size-[18px] shrink-0" aria-hidden />
-              {item.label}
+              <span className="flex-1">{item.label}</span>
+              <Badge item={item} />
             </Link>
           );
         })}

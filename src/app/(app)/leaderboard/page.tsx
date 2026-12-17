@@ -55,6 +55,8 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
   const d = await getScoreLeaderboard(viewer, sp);
   const { frame } = d;
   const overall = d.board === "overall";
+  // Only worth a column when the previous period has figures to compare with.
+  const showChange = overall ? d.ranked.some((e) => e.change !== null) : d.ranked.some((e) => e.previous !== "—");
   const circleOf = (c: ScoreColor): CircleColor => (c === "green" ? "green" : c === "red" ? "red" : "gray");
   return (
     <>
@@ -103,14 +105,13 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                       Points
                     </th>
                     <th scope="col" className="px-3 py-2.5 text-center">
-                      Counted
-                    </th>
-                    <th scope="col" className="px-3 py-2.5 text-center">
                       Score
                     </th>
-                    <th scope="col" className="px-6 py-2.5 text-right">
-                      Change
-                    </th>
+                    {showChange && (
+                      <th scope="col" className="px-6 py-2.5 text-right">
+                        Change
+                      </th>
+                    )}
                   </>
                 ) : (
                   <>
@@ -120,9 +121,11 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                     <th scope="col" className="px-3 py-2.5 text-center">
                       Target
                     </th>
-                    <th scope="col" className="px-6 py-2.5 text-right">
-                      Previous period
-                    </th>
+                    {showChange && (
+                      <th scope="col" className="px-6 py-2.5 text-right">
+                        Previous period
+                      </th>
+                    )}
                   </>
                 )}
               </tr>
@@ -149,8 +152,8 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                           <span className="text-[24px]">{e.points ?? "—"}</span>
                           {e.eligible !== null && <span className="text-[16px] text-ink-3">/{e.eligible}</span>}
                         </td>
-                        <td className="px-3 py-3 text-center text-[15px] text-ink-2 tabular-nums">{e.eligible ?? "—"}</td>
                         <td className={cn("px-3 py-3 text-center text-[20px] font-bold tabular-nums", SCORE_INK[e.color])}>{e.detail}</td>
+                        {showChange && (
                         <td className="px-6 py-3 text-right text-[13px] tabular-nums">
                           {e.change === null ? (
                             <span className="text-ink-3">—</span>
@@ -162,6 +165,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                             </span>
                           )}
                         </td>
+                        )}
                       </>
                     ) : (
                       <>
@@ -172,7 +176,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                           </span>
                         </td>
                         <td className="px-3 py-3 text-center text-[14px] text-ink-2 tabular-nums">{e.detail.replace(/^Target /, "")}</td>
-                        <td className="px-6 py-3 text-right text-[14px] text-ink-3 tabular-nums">{e.previous}</td>
+                        {showChange && <td className="px-6 py-3 text-right text-[14px] text-ink-3 tabular-nums">{e.previous}</td>}
                       </>
                     )}
                   </tr>
@@ -190,7 +194,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-6 py-3">
           <CircleLegend />
-          <span className="text-[12px] text-ink-3">{overall ? "Score = points earned ÷ points counted. Change is in percentage points from the previous period. Ties share a rank." : "Ties share a rank."}</span>
+          <span className="text-[12px] text-ink-3">{overall ? `Score = points earned ÷ points counted.${showChange ? " Change is in percentage points from the previous period." : ""} Ties share a rank.` : "Ties share a rank."}</span>
         </div>
       </div>
       {/* When nobody can be ranked the reason is already said once above; a list of identical rows adds nothing. */}

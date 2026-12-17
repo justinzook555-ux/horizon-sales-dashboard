@@ -70,6 +70,14 @@ a minute). Always show a plain-English summary of the change and get a clear
    10 wrong tries per hour (`sign_in_guard` and `sign_in_try()`,
    `src/lib/auth/personal-sign-in.ts`). Don't remove or loosen that limit,
    and keep personal passcodes closed when the counter can't be reached.
+   On December 17, 2026 the maintainer asked for a **TV link**: a secure,
+   read-only way to show the TV scoreboard. The admin makes it in
+   Settings → Representatives → TV display. Its key is signed with
+   ADMIN_PASSCODE and carries a version stored in `integration_settings`
+   (`tv.link`); the `hz_tv` cookie it sets opens `/tv` and `/api/tv/*`
+   only (`src/lib/auth/tv-link.ts`, `src/proxy.ts`). Never let it open any
+   other page, customer records or settings, and never put customer
+   details in the TV update (`tv.scoreboard`).
 6. **Don't publish demo mode.** It has no passcode. The live site must run
    with `DATA_MODE=live`.
 7. **Excluded people** (Mark Zook, Nicole Bucala) never appear anywhere.

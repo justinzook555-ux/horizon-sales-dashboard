@@ -177,10 +177,23 @@ describe("computeScorecard", () => {
 
   it("never includes excluded people", () => {
     expect(card.reps.map((r) => r.repId).sort()).toEqual([REP_A, REP_B].sort());
-    // 2 reps × the 3 categories counting toward the score (16 December 2026: possible points are
-    // salespeople × active targets, so the header reads "2 salespeople × 3 targets = 6 possible points").
-    expect(card.active).toEqual(["quotes_created", "win_rate", "talk_before_quote"]);
-    expect(card.team.possible).toBe(6);
+    // Possible points are salespeople × the categories counting toward the score. Win rate is
+    // verified here but nobody has enough judged quotes yet, so (17 December 2026) it waits in
+    // "Other metrics" instead: 2 salespeople × 2 categories = 4 possible points.
+    expect(card.active).toEqual(["quotes_created", "talk_before_quote"]);
+    expect(card.team.possible).toBe(4);
+  });
+
+  it("keeps a verified category nobody can be scored in off the board without changing the score", () => {
+    expect(card.categories.win_rate.enabled).toBe(true);
+    expect(card.categories.win_rate.repsScored).toBe(0);
+    const points = card.reps.reduce((n, r) => n + r.points, 0);
+    const eligible = card.reps.reduce((n, r) => n + r.eligible, 0);
+    expect(card.team.points).toBe(points);
+    expect(card.team.eligible).toBe(eligible);
+    // It comes back by itself once someone can be scored in it.
+    const scoredIn = card.active.every((k) => card.categories[k].repsScored > 0);
+    expect(scoredIn).toBe(true);
   });
 
   it("gives a point only for meeting or beating target", () => {

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ACCESS_COOKIE, ACCESS_MAX_AGE_SECONDS, passcodeSettings, verifyAccessCookie } from "@/lib/auth/passcode";
+import { TV_COOKIE, TV_MAX_AGE_SECONDS, isTvPath, readTvKey } from "@/lib/auth/tv-link";
 
 /**
  * Live mode: the first gate. Visitors without a valid passcode cookie are
@@ -10,11 +11,15 @@ import { ACCESS_COOKIE, ACCESS_MAX_AGE_SECONDS, passcodeSettings, verifyAccessCo
  *
  * Open without a passcode: the passcode page itself, sign-out, the
  * scheduled sync endpoints (they check CRON_SECRET, except the
- * daytime refresh, which can only start a sync that is due anyway) and the QuickBooks
- * return address (it checks for the administrator itself).
+ * daytime refresh, which can only start a sync that is due anyway), the QuickBooks
+ * return address (it checks for the administrator itself) and the TV link's
+ * address (it checks the link itself).
+ *
+ * A TV link's cookie opens the TV scoreboard and its update address only
+ * (see lib/auth/tv-link.ts); the page checks the link is still current.
  */
 
-const PUBLIC = ["/login", "/auth/signout", "/api/cron/", "/api/quickbooks/callback"];
+const PUBLIC = ["/login", "/auth/signout", "/api/cron/", "/api/quickbooks/callback", "/tv/connect"];
 
 export async function proxy(request: NextRequest) {
   if (process.env.DATA_MODE?.trim() !== "live") return NextResponse.next();
@@ -32,6 +37,15 @@ export async function proxy(request: NextRequest) {
         path: "/",
         maxAge: ACCESS_MAX_AGE_SECONDS,
       });
+    }
+    return response;
+  }
+
+  const tv = request.cookies.get(TV_COOKIE)?.value;
+  if (isTvPath(path) && tv && (await readTvKey(tv, passcodeSettings())) !== null) {
+    const response = NextResponse.next();
+    if (path === "/tv") {
+      response.cookies.set(TV_COOKIE, tv, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: TV_MAX_AGE_SECONDS });
     }
     return response;
   }

@@ -54,11 +54,29 @@ export interface Report {
   timezone: string;
 }
 
-export const REPORT_CATALOG: { key: string; title: string; description: string; defaultRange: RangePreset; needsRep?: boolean }[] = [
-  { key: "scorecard", title: "Scorecard", description: "Team score, the eight categories (worst first) and every rep's scorecard, with the previous period.", defaultRange: "this_month" },
-  { key: "weekly_team", title: "Weekly team report", description: "For a week: the team score, the eight scorecard categories and every rep's score, then seven supporting figures (not scored; dollars sold included) and every rep side by side.", defaultRange: "last_week" },
+export interface ReportCatalogEntry {
+  key: string;
+  title: string;
+  description: string;
+  defaultRange: RangePreset;
+  needsRep?: boolean;
+}
+
+/** "the 6 scored categories" (however many management has verified in Settings → Scorecard & targets). */
+function scoredText(n: number): string {
+  return n === 1 ? "the 1 scored category" : `the ${n} scored categories`;
+}
+
+/** The reports offered, described with the number of categories being scored now. */
+export function reportCatalog(scoredCategories: number): ReportCatalogEntry[] {
+  return REPORT_CATALOG.map((r) => ({ ...r, description: r.description.replace("{scored}", scoredText(scoredCategories)) }));
+}
+
+export const REPORT_CATALOG: ReportCatalogEntry[] = [
+  { key: "scorecard", title: "Scorecard", description: "Team score, {scored} (worst first) and every rep's scorecard, with the previous period.", defaultRange: "this_month" },
+  { key: "weekly_team", title: "Weekly team report", description: "For a week: the team score, {scored} and every rep's score, then the supporting figures (not scored; dollars sold included) and every rep side by side.", defaultRange: "last_week" },
   { key: "monthly_team", title: "Monthly team report", description: "The same contents as the weekly report, for a month, with the previous month for comparison.", defaultRange: "last_month" },
-  { key: "individual_rep", title: "Individual rep report", description: "One rep's scorecard, the seven supporting figures and deals sold.", defaultRange: "last_month", needsRep: true },
+  { key: "individual_rep", title: "Individual rep report", description: "One rep's scorecard, the supporting figures and deals sold.", defaultRange: "last_month", needsRep: true },
   { key: "product_line", title: "Product line report", description: "Each KPI by product line (Barns, Sheds, Kennels, Greenhouses, Coops).", defaultRange: "last_month" },
   { key: "sales_activity", title: "Sales activity report", description: "Dollars sold, deals, average deal size and call activity by rep, plus the list of deals. Not part of the scorecard.", defaultRange: "last_month" },
   { key: "follow_up_compliance", title: "Follow-up compliance report", description: "Milestone compliance by rep and the status of every quote's follow-up.", defaultRange: "last_month" },

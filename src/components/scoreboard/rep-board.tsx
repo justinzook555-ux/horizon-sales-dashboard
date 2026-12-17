@@ -72,8 +72,16 @@ export function NextPoints({ next, settled }: { next: RepScorecardData["nextPoin
                   <span className="text-[12px] font-bold tracking-wide text-ink-3 uppercase">{n.label} · +1 point</span>
                   {n.when && <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] font-semibold text-ink-2">{n.when}</span>}
                 </div>
-                <p className="mt-1 text-[15px] leading-snug font-semibold text-ink">{n.action}</p>
-                {n.more && <p className="mt-1 text-[13px] text-ink-2">{n.more}</p>}
+                <p className="mt-1 text-[15px] leading-snug font-semibold text-ink">
+                  <span className="sr-only">Raises your score now: </span>
+                  {n.action}
+                </p>
+                {n.more && (
+                  <p className="mt-1.5 text-[13px] text-ink-2">
+                    <span className="mr-1.5 rounded bg-hover px-1.5 py-0.5 text-[11px] font-semibold text-ink-3">Rest of the period</span>
+                    {n.more}
+                  </p>
+                )}
                 {n.note && <p className="mt-0.5 text-[12px] text-ink-3">{n.note}</p>}
               </div>
               <Link href={n.href} className="self-center text-[13px] font-semibold whitespace-nowrap text-navy hover:underline">
@@ -88,6 +96,7 @@ export function NextPoints({ next, settled }: { next: RepScorecardData["nextPoin
       {settled.length > 0 && (
         <div className="mt-3 border-t border-line pt-3">
           <h3 className="text-[12px] font-bold tracking-wide text-ink-3 uppercase">Already missed this period</h3>
+          <p className="mt-0.5 text-[12px] text-ink-3">These can't be made up this period.</p>
           <ul className="mt-1.5 space-y-1.5">
             {settled.map((s) => (
               <li key={s.key} className="flex items-start gap-2 text-[13px]">

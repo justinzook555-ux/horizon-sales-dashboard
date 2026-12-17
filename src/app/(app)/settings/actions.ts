@@ -16,6 +16,7 @@ import { referenceTargetInputs } from "@/lib/data/reference-targets";
 import type { NewTargetInput } from "@/lib/data/repository";
 import { isEffective, type TargetRecord } from "@/lib/metrics/targets";
 import { isLeaderboardKey } from "@/lib/metrics/leaderboard";
+import { removeTvLink, replaceTvLink } from "@/lib/services/tv";
 import { clearDatasetCache, warmDatasetCache } from "@/lib/services/world";
 import { dateKeyInTz } from "@/lib/time/calendar";
 import { env } from "@/lib/env";
@@ -181,6 +182,28 @@ export async function removeRepPasscodeAction(form: FormData) {
   forgetPersonalPasscodes();
   revalidatePath("/settings");
   done("reps", "ok", `${rep.name}'s personal passcode is turned off. Devices that used it are signed out.`);
+}
+
+// ---------------------------------------------------------------------------
+// The office TV's link (the scoreboard only; see lib/auth/tv-link.ts)
+// ---------------------------------------------------------------------------
+
+export async function replaceTvLinkAction() {
+  const viewer = await guard("reps", canManageReps);
+  try {
+    await replaceTvLink(actorOf(viewer));
+  } catch (e) {
+    done("reps", "error", (e as Error).message);
+  }
+  revalidatePath("/settings");
+  done("reps", "ok", "New TV link made. Open it once on the TV. TVs using an older link are signed out.");
+}
+
+export async function removeTvLinkAction() {
+  const viewer = await guard("reps", canManageReps);
+  await removeTvLink(actorOf(viewer));
+  revalidatePath("/settings");
+  done("reps", "ok", "TV link turned off. TVs that used it are signed out.");
 }
 
 // ---------------------------------------------------------------------------

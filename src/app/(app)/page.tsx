@@ -44,7 +44,7 @@ export default async function TeamDashboardPage({ searchParams }: { searchParams
 
       <ScoreHeader team={board.team} subtitle={`${d.period} · ${d.subject}`} scoringHref={`/scoring${q}`} />
 
-      <section aria-label="Scoreboard" className="mt-5">
+      <section aria-label="Scoreboard" className="mt-4">
         <Scoreboard board={board} linkReps={d.canCompare} />
         {d.judged.length > 0 && (
           <p className="mt-2 px-1 text-[12px] text-ink-3">

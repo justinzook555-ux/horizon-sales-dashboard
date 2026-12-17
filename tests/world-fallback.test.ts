@@ -280,8 +280,13 @@ describe("the shared copy of the records", () => {
     shareCopy("after", "10:05");
     const w = await loadWorld();
     expect(leadIds(w)).toEqual(["before"]);
+    // Shown at once, but labelled with its own time: it doesn't include the 10:05 sync.
+    expect(w.figuresBehind).toBe(true);
+    expect(w.figuresAt).toEqual(at("09:53"));
     await runAfterJobs();
-    expect(leadIds(await loadWorld())).toEqual(["after"]);
+    const after = await loadWorld();
+    expect(leadIds(after)).toEqual(["after"]);
+    expect(after.figuresBehind).toBe(false);
     expect(getDataset).not.toHaveBeenCalled();
   });
 
