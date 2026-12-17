@@ -20,11 +20,11 @@ export const maxDuration = 300;
 export const metadata: Metadata = { title: "Action Center" };
 
 const GROUP_NOTE: Record<RowView["group"], string> = {
+  today: "Due by close of business today, plus anything postponed to today.",
   overdue: "Past the deadline. Still worth doing now.",
-  today: "Due by close of business today.",
   upcoming: "Can be done now; the deadline is a later day.",
 };
-const GROUP_TITLE: Record<RowView["group"], string> = { overdue: "Overdue", today: "Due today", upcoming: "Coming up" };
+const GROUP_TITLE: Record<RowView["group"], string> = { today: "Today's tasks", overdue: "Overdue", upcoming: "Coming up" };
 
 const COMPLETED_KINDS = [
   { id: null, label: "Everything" },
@@ -35,7 +35,14 @@ const COMPLETED_KINDS = [
 ] as const;
 
 function groupRows(rows: RowView[]): RowGroup[] {
-  return (["overdue", "today", "upcoming"] as const).map((g) => ({ key: g, title: GROUP_TITLE[g], note: GROUP_NOTE[g], rows: rows.filter((r) => r.group === g) }));
+  // Today's tasks always lead the list, even when there are none.
+  return (["today", "overdue", "upcoming"] as const).map((g) => ({
+    key: g,
+    title: GROUP_TITLE[g],
+    note: GROUP_NOTE[g],
+    emptyNote: g === "today" ? "Nothing due today." : undefined,
+    rows: rows.filter((r) => r.group === g),
+  }));
 }
 
 function StatusChip({ tone, children }: { tone: CompletedView["tone"]; children: React.ReactNode }) {
@@ -431,7 +438,7 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
               <table className="w-full min-w-[52rem] text-[13px]">
                 <thead>
                   <tr className="border-b border-line text-left text-[12px] text-ink-3">
-                    {["Salesperson", "Completed", "Verified automatically", "Explained", "% explained", "Pending review", "Approved", "Reopened", "Postponed", `Postponed ${d.flagAt}+ times`].map((h) => (
+                    {["Salesperson", "Completed", "Verified automatically", "Explained", "% explained", "Pending review", "Approved", "Reopened", "Postponed", `Postponed ${d.flagAt}+ times`, `Left undone ${d.windowDays}+ days`].map((h) => (
                       <th key={h} scope="col" className="px-3 py-2 font-medium">
                         {h}
                       </th>
@@ -463,6 +470,7 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
                         <td className="px-3 py-2">{num(s.reopened, q({ tab: "history", event: "reopened" }))}</td>
                         <td className="px-3 py-2">{num(s.postponed, q({ tab: "history", event: "snoozed" }))}</td>
                         <td className="px-3 py-2">{num(s.repeated, `${q({ tab: "review" })}#flagged`)}</td>
+                        <td className="px-3 py-2">{num(s.agedOut, q({ tab: "history", event: "aged_out" }))}</td>
                       </tr>
                     );
                   })}

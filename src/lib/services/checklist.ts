@@ -24,7 +24,7 @@ import {
   type TaskEventType,
 } from "@/lib/data/checklist-types";
 import { salesforceRecordUrl } from "@/lib/env";
-import { buildChecklist, describeActivity, findTask, taskActivity, TASK_ACTION_LABEL, TASK_ACTIONS, type ChecklistTask, type Evidence, type TaskAction } from "@/lib/metrics/checklist";
+import { buildChecklist, checklistWindowStart, describeActivity, findTask, taskActivity, TASK_ACTION_LABEL, TASK_ACTIONS, type ChecklistTask, type Evidence, type TaskAction } from "@/lib/metrics/checklist";
 import { BOARD_LABEL } from "@/lib/scoreboard";
 import { addDaysToKey, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { frame, recoverableCircles } from "./dashboard";
@@ -151,6 +151,18 @@ export async function reconcileChecklist(w: World): Promise<Checklist> {
   const tasks = [...open];
   const changes: { next: StoredTask; prev: StoredTask; event: NewTaskEvent | null }[] = [];
   const nowIso = new Date().toISOString();
+  const tz = ctx.cal.timezone;
+  const windowStart = checklistWindowStart(ctx.rules, dateKeyInTz(ctx.asOf, tz));
+  /** The day an item's age counts from: its due date, or later if it was postponed or reopened. */
+  const ageKey = (s: StoredTask, t: ChecklistTask): string => {
+    let k = dateKeyInTz(t.due ?? t.openedAt, tz);
+    if (s.snoozeUntil && s.snoozeUntil > k) k = s.snoozeUntil;
+    if (s.state === "reopened") {
+      const r = dateKeyInTz(new Date(s.updatedAt), tz);
+      if (r > k) k = r;
+    }
+    return k;
+  };
   for (const s of stored.values()) {
     const live = openByKey.get(s.key);
     if (live) {
@@ -186,6 +198,10 @@ export async function reconcileChecklist(w: World): Promise<Checklist> {
     } else if (t.status === "superseded") {
       const why = "Replaced by the next follow-up window.";
       changes.push({ prev: s, next: { ...s, state: "closed", closedReason: why }, event: { ...SYSTEM, taskKey: s.key, repId: s.repId, type: "superseded", reason: null, body: why, snoozeUntil: null, evidence: null } });
+    } else if (ageKey(s, t) < windowStart) {
+      // Too old: off the list, so nobody is buried in old work. The history keeps it.
+      const why = `More than ${ctx.rules.actionChecklistDays} days old, so it came off the checklist.`;
+      changes.push({ prev: s, next: { ...s, state: "closed", closedReason: why }, event: { ...SYSTEM, taskKey: s.key, repId: s.repId, type: "aged_out", reason: null, body: why, snoozeUntil: null, evidence: null } });
     } else {
       // Already on someone's list: it stays until done, even past the look-back.
       tasks.push(t);
@@ -298,6 +314,8 @@ export interface SummaryRow {
   approved: number;
   reopened: number;
   postponed: number;
+  /** Open items that came off the list after the checklist window without being handled. */
+  agedOut: number;
   repeated: number;
 }
 
@@ -379,9 +397,13 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
 
   const toRow = (t: ChecklistTask, s: StoredTask | undefined): RowView => {
     const due = t.due;
-    const group: RowView["group"] = t.timing;
+    // Back today from "Follow up later": it's today's work.
+    const backToday = s?.state === "snoozed" && s.snoozeUntil === today;
+    const group: RowView["group"] = backToday ? "today" : t.timing;
     const daysOverdue = due && due.getTime() < now.getTime() ? Math.floor((now.getTime() - due.getTime()) / 86_400_000) : null;
-    const dueLabel = !due
+    const dueLabel = backToday
+      ? "Back today"
+      : !due
       ? dateKeyInTz(t.openedAt, tz) === today
         ? "As soon as possible"
         : `Since ${fmtDay(t.openedAt, tz)}`
@@ -427,7 +449,8 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
   const pl = filters.productLine;
   const mine = tasks.filter((t) => repIds.includes(t.repId) && (!pl || t.productLine === pl));
   const rows = mine.map((t) => toRow(t, stored.get(t.key)));
-  const order: Record<RowView["group"], number> = { overdue: 0, today: 1, upcoming: 2 };
+  // Today's tasks first, then anything overdue, then what's coming up.
+  const order: Record<RowView["group"], number> = { today: 0, overdue: 1, upcoming: 2 };
   const when = new Map(mine.map((t) => [t.key, (t.due ?? t.openedAt).getTime()]));
   const byDue = (a: RowView, b: RowView) => order[a.group] - order[b.group] || when.get(a.key)! - when.get(b.key)!;
   const listed = rows.filter((r) => r.verifiable);
@@ -585,6 +608,7 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
             approved: done.filter((s) => s.review === "approved").length,
             reopened: evs.filter((e) => e.type === "reopened").length,
             postponed: postponedKeys.size,
+            agedOut: evs.filter((e) => e.type === "aged_out").length,
             repeated: [...postponedKeys].filter((k) => (stored.get(k)?.snoozeCount ?? 0) >= REPEAT_POSTPONE_FLAG).length,
           };
         });
@@ -644,6 +668,7 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
       { id: "all", label: "Every status" },
     ],
     flagAt: REPEAT_POSTPONE_FLAG,
+    windowDays: w.rules.actionChecklistDays,
     maxPostponeDays: MAX_POSTPONE_DAYS,
     undoMinutes: UNDO_MINUTES,
   };

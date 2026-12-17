@@ -213,7 +213,8 @@ describe("Action Center checklist", () => {
     await install();
     const p = await page(repA);
     const row = p.actions.find((r) => r.key === key);
-    expect(row).toMatchObject({ returned: true, state: "open", group: "overdue" });
+    // Back on the day it was postponed to: it's one of today's tasks (changed 17 Dec 2026; it used to show as overdue).
+    expect(row).toMatchObject({ returned: true, state: "open", group: "today", dueLabel: "Back today" });
     expect(p.scheduled.map((r) => r.key)).not.toContain(key);
   });
 
@@ -386,5 +387,60 @@ describe("Action Center checklist", () => {
     const keys = buildChecklist(w.ctx, { repIds: [REP_A], productLine: null }).map((t) => t.customerName);
     expect(keys).not.toContain("Old Lead");
     expect(keys).toContain("Lead Two");
+  });
+
+  it("today's tasks come first, then overdue, then coming up", async () => {
+    data.leads.push(lead({ ownerId: REP_A, createdAt: et("2026-12-14", "09:00"), name: "Monday Lead" }));
+    await install();
+    const rows = (await page(repA)).actions;
+    const groups = rows.map((r) => r.group);
+    expect(groups).toContain("today");
+    expect(groups).toContain("overdue");
+    expect(groups.lastIndexOf("today")).toBeLessThan(groups.indexOf("overdue"));
+    expect(rows.find((r) => r.customerName === "Monday Lead")?.group).toBe("overdue");
+  });
+
+  describe("only open work from the last 30 days", () => {
+    async function widen() {
+      // An early start date and a long lead look-back, so only the 30-day window decides.
+      const repo = getRepository();
+      await repo.saveRules({ ...(await repo.getRules()), actionChecklistStart: "2026-09-01", actionLeadLookbackDays: 120 }, "test");
+      data.leads.push(lead({ ownerId: REP_A, createdAt: et("2026-11-10", "09:00"), name: "November Tenth" }));
+      data.leads.push(lead({ ownerId: REP_A, createdAt: et("2026-11-20", "09:00"), name: "November Twentieth" }));
+      await install();
+    }
+    const nov20 = async () => (await page(repA)).actions.find((r) => r.customerName === "November Twentieth");
+
+    it("work due more than 30 days ago never joins the list", async () => {
+      await widen();
+      expect((await getRepository().getRules()).actionChecklistDays).toBe(30);
+      const names = (await page(repA)).actions.map((r) => r.customerName);
+      expect(names).toContain("November Twentieth");
+      expect(names).not.toContain("November Tenth");
+    });
+
+    it("an open item comes off once it is older than 30 days; the history records it and management sees it counted", async () => {
+      await widen();
+      const row = await nov20();
+      expect(row).toBeTruthy();
+      at("2026-12-22T15:00:00Z"); // Tuesday: Nov 20 is now more than 30 days back
+      await install();
+      expect(await nov20()).toBeUndefined();
+      expect(await stored(row!.key)).toMatchObject({ state: "closed", closedReason: "More than 30 days old, so it came off the checklist." });
+      expect(await events(row!.key)).toEqual(["aged_out"]);
+      const review = (await page(admin, { tab: "review", range: "last_30_days" })).review!;
+      expect(review.summary.find((s) => s.repId === REP_A)?.agedOut).toBe(1);
+    });
+
+    it("a postponed item counts from the day it comes back, and shows under today's tasks that day", async () => {
+      await widen();
+      const row = await nov20();
+      expect(await svc.postpone(repA, row!.key, "2026-12-22", "Customer is travelling and asked for a call next Tuesday")).toMatchObject({ ok: true });
+      at("2026-12-22T15:00:00Z");
+      await install();
+      const back = await nov20();
+      expect(back).toMatchObject({ group: "today", dueLabel: "Back today", returned: true });
+      expect((await stored(row!.key)).state).not.toBe("closed");
+    });
   });
 });

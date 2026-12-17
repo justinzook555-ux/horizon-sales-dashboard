@@ -322,9 +322,21 @@ missed.
 - **Starts on 9 December 2026** (Settings → Rules, "Daily checklist starts
   from"; the maintainer's decision on 16 December 2026). Older work isn't
   loaded onto anyone's list.
+- **Only open work from the last 30 days** (Settings → Rules, "Daily
+  checklist shows open work from the last (days)"; the maintainer's
+  decision on 17 December 2026, so nobody is overloaded). Work due more
+  than 30 days ago is never added, and an open item comes off the list
+  once it is older than that. Its history records "Taken off the list (too
+  old)", and the review summary counts it under "Left undone" for that
+  salesperson. A postponed item counts from the day it comes back, and a
+  reopened one from the day management reopened it. Items waiting for
+  management's review are never taken off.
 - **Look-backs:** leads 30 days, quotes 60 days, missed calls 7 days (as
-  before). An item already on someone's list stays until it is done, even
-  after it passes the look-back.
+  before). Inside the 30-day window, an item already on someone's list
+  stays until it is done, even after it passes the look-back.
+- **Order:** **Today's tasks** first (due by close of business today, plus
+  anything postponed to today), then Overdue, then Coming up. Today's
+  tasks always shows, with "Nothing due today" when it's empty.
 - **Verified Complete.** The checkbox asks the data, using the same rules
   as the score: a first contact needs a logged outbound call, a personal
   email or a sequence; a follow-up needs qualifying follow-up dated inside
@@ -350,7 +362,8 @@ missed.
   question shows in the salesperson's Action Center; their answer returns
   it for review). Filters: salesperson, dates, action type, reason, status.
   The per-salesperson summary counts completions, how many were verified
-  automatically or explained, pending, approved, reopened and postponed;
+  automatically or explained, pending, approved, reopened, postponed and
+  left undone (taken off after 30 days);
   explanations are normal and aren't treated as misconduct.
 - **Follow Up Later**: tomorrow, 3 days, 1 week, 2 weeks, 30 days or a
   chosen date (up to 90 days), with a reason. The item moves to Scheduled

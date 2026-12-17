@@ -122,6 +122,12 @@ export const businessRulesSchema = z.object({
    * salespeople don't start with a backlog of old overdue items.
    */
   actionChecklistStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
+  /**
+   * The daily checklist only lists open work due in this many past days.
+   * Older open items come off the list (the history records it), so nobody
+   * is buried in old work. A postponed item counts from the day it comes back.
+   */
+  actionChecklistDays: z.number().int().min(1).max(365),
 
   // --- Scorecard ---
   scorecard: z.object({
@@ -193,6 +199,8 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   actionIgnoreLeadStatuses: ["Unqualified", "Closed - Not Converted", "Disqualified", "Junk", "Duplicate"],
   // The maintainer's decision (16 December 2026): start the checklist with the past 7 days.
   actionChecklistStart: "2026-12-09",
+  // The maintainer's decision (17 December 2026): only open work from the past 30 days.
+  actionChecklistDays: 30,
   scorecard: { teamScoreTarget: 90, scoredMetrics: [] },
   confirmedRules: [],
 };
@@ -314,6 +322,7 @@ export const RULE_GROUPS: {
       "missedCallLookbackDays",
       "actionIgnoreLeadStatuses",
       "actionChecklistStart",
+      "actionChecklistDays",
     ],
     origin: "developer_default",
     note: "High-value threshold ($50,000), stale after 7 days, look-back windows and the list of lead statuses to ignore are developer defaults. The status list must match your Salesforce picklist values.",

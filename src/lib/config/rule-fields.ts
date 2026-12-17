@@ -104,6 +104,11 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
   missedCallLookbackDays: { label: "Check missed inbound calls from the last (days)", type: "int" },
   actionIgnoreLeadStatuses: { label: "Lead statuses to ignore", type: "strings", help: "One per line. Must match Salesforce Lead Status values exactly." },
   actionChecklistStart: { label: "Daily checklist starts from", type: "date", help: "Only work due on or after this date appears on salespeople's checklists." },
+  actionChecklistDays: {
+    label: "Daily checklist shows open work from the last (days)",
+    type: "int",
+    help: "Older open items come off the list and the history records it. They don't come back if this is raised later. A postponed item counts from the day it comes back.",
+  },
 };
 
 export const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];

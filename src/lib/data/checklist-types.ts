@@ -92,6 +92,7 @@ export type TaskEventType =
   | "auto_closed"
   | "superseded"
   | "dropped"
+  | "aged_out"
   | "snoozed"
   | "undone"
   | "approved"
@@ -108,6 +109,7 @@ export const EVENT_LABEL: Record<TaskEventType, string> = {
   auto_closed: "Closed in Salesforce",
   superseded: "Replaced by the next follow-up",
   dropped: "Dropped off the Action Center",
+  aged_out: "Taken off the list (too old)",
   snoozed: "Postponed",
   undone: "Check-off undone",
   approved: "Approved by management",

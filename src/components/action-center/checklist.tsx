@@ -316,6 +316,8 @@ export interface RowGroup {
   key: string;
   title: string;
   note?: string;
+  /** Shown in place of the rows when this section is empty but others aren't (e.g. "Nothing due today."). */
+  emptyNote?: string;
   rows: RowView[];
 }
 
@@ -419,9 +421,9 @@ export function ChecklistRows({
         if (l.group === g.key && !rows.some((r) => r.key === key)) rows.splice(Math.min(l.index, rows.length), 0, l.row);
       }
       return { ...g, rows };
-    })
-    .filter((g) => g.rows.length);
-  if (!visible.length) {
+    });
+  const anyRows = visible.some((g) => g.rows.length > 0);
+  if (!anyRows) {
     return (
       <>
         <p className="rounded-2xl border border-line bg-surface px-5 py-8 text-center text-[14px] text-ink-3">{empty}</p>
@@ -432,7 +434,7 @@ export function ChecklistRows({
 
   return (
     <div className="space-y-6">
-      {visible.map((g) => (
+      {visible.filter((g) => g.rows.length > 0 || g.emptyNote).map((g) => (
         <section key={g.key} aria-label={g.title}>
           <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
             <h2 className="text-[15px] font-semibold text-ink">
@@ -440,7 +442,8 @@ export function ChecklistRows({
             </h2>
             {g.note && <p className="text-[12px] text-ink-3">{g.note}</p>}
           </div>
-          <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+          {g.rows.length === 0 && <p className="rounded-2xl border border-dashed border-line-strong bg-surface px-5 py-4 text-[14px] text-ink-3">{g.emptyNote}</p>}
+          <ul className={cn("divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface", g.rows.length === 0 && "hidden")}>
             {g.rows.map((r) => {
               const p = phase[r.key];
               const done = p?.kind === "done" || p?.kind === "leaving";

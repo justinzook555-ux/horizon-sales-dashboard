@@ -1,7 +1,7 @@
 import type { ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity, Lead } from "@/lib/domain/types";
 import { formatPhone } from "@/lib/phone";
-import { businessDayDeadline, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
+import { addDaysToKey, businessDayDeadline, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { DAY_MS, type Scope } from "./common";
 import { timingFor, type Timing } from "./action-center";
 import { byAllowedUser, contactTimeFor, engagementType, isFirstContactActivity, isFromSequence } from "./classify";
@@ -512,12 +512,22 @@ export function checkInTask(ctx: MetricContext, q: QuotedOpportunity, quietSince
 // The list and single lookups
 // ---------------------------------------------------------------------------
 
-/** Every task the checklist shows as still to do: due on or after the start date, within the Action Center's look-back windows. */
+/**
+ * The first day of work the checklist lists: the later of the start date and
+ * the rolling window ("open work from the last 30 days"), so nobody is
+ * buried in old items.
+ */
+export function checklistWindowStart(rules: MetricContext["rules"], todayKey: string): string {
+  const rolling = addDaysToKey(todayKey, -rules.actionChecklistDays);
+  return rolling > rules.actionChecklistStart ? rolling : rules.actionChecklistStart;
+}
+
+/** Every task the checklist shows as still to do: due inside the checklist window, within the Action Center's look-back windows. */
 export function buildChecklist(ctx: MetricContext, scope: Scope): ChecklistTask[] {
   const now = ctx.asOf.getTime();
   const rules = ctx.rules;
   const tz = ctx.cal.timezone;
-  const start = rules.actionChecklistStart;
+  const start = checklistWindowStart(rules, dateKeyInTz(ctx.asOf, tz));
   const inPlay = (t: ChecklistTask | null): t is ChecklistTask =>
     t !== null && t.status === "open" && dateKeyInTz(t.due ?? t.openedAt, tz) >= start && scopeHasRep(scope, t.repId) && matchesProductLine(scope, t.productLine);
   const out: ChecklistTask[] = [];
