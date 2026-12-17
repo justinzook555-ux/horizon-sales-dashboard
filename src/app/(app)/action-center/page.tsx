@@ -8,9 +8,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/input";
 import { canExport } from "@/lib/auth/permissions";
-import { dayLabel } from "@/lib/checklist-text";
+import { LINES_SHOWN, MORE_STEP, dayLabel } from "@/lib/checklist-text";
 import { requireViewer } from "@/lib/auth/session";
-import { getChecklistPage, type CompletedView, type CustomerRowView, type RowView, type Tab } from "@/lib/services/checklist";
+import { getChecklistPage, toLineView, type CompletedView, type CustomerRowView, type RowView, type Tab } from "@/lib/services/checklist";
 import type { SearchParams } from "@/lib/services/filters";
 import { cn } from "@/lib/utils";
 
@@ -34,14 +34,29 @@ const COMPLETED_KINDS = [
   { id: "approved", label: "Management-approved" },
 ] as const;
 
-function groupRows(rows: CustomerRowView[]): RowGroup[] {
+/** How many lines each section shows (the "n" in the address, raised by "Show more"). */
+function linesShown(v: unknown): number {
+  const n = Number(Array.isArray(v) ? v[0] : v);
+  return Number.isInteger(n) && n > LINES_SHOWN ? Math.min(n, 5000) : LINES_SHOWN;
+}
+
+/** The first `shown` lines of a section; the rest stay on the server until asked for. */
+function section(key: string, rows: CustomerRowView[], shown: number, more: (n: number) => string) {
+  return { key, rows: rows.slice(0, shown).map(toLineView), hidden: Math.max(0, rows.length - shown), moreHref: more(shown + MORE_STEP) };
+}
+
+function groupRows(rows: CustomerRowView[], shown: number, more: (n: number) => string): RowGroup[] {
   // Today's tasks always lead the list, even when there are none.
   return (["today", "overdue", "upcoming"] as const).map((g) => ({
-    key: g,
+    ...section(
+      g,
+      rows.filter((r) => r.group === g),
+      shown,
+      more,
+    ),
     title: GROUP_TITLE[g],
     note: GROUP_NOTE[g],
     emptyNote: g === "today" ? "Nothing due today." : undefined,
-    rows: rows.filter((r) => r.group === g),
   }));
 }
 
@@ -82,6 +97,8 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
   const showRep = !d.ownOnly;
   const href = (extra: Record<string, string | null>) => `/action-center${frameQuery(frame, extra)}`;
   const eventFilter = typeof sp.event === "string" ? sp.event : "";
+  const shown = linesShown(sp.n);
+  const more = (n: number) => href({ tab: tab === "actions" ? null : tab, n: String(n) });
 
   const tabs: { key: Tab; label: string; count: number | null; alert?: boolean }[] = [
     { key: "actions", label: d.ownOnly ? "My Actions" : "Actions", count: counts.actions + counts.clarifications },
@@ -154,7 +171,7 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
             </section>
           )}
           <ChecklistRows
-            groups={groupRows(d.customers)}
+            groups={groupRows(d.customers, shown, more)}
             showRep={showRep}
             reasons={d.reasons}
             today={d.today}
@@ -191,7 +208,7 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
       {tab === "scheduled" && (
         <ChecklistRows
           mode="scheduled"
-          groups={[{ key: "scheduled", title: "Scheduled follow-ups", note: "Each comes back to the list by itself on the day shown. The original due date stays on record.", rows: d.scheduledCustomers }]}
+          groups={[{ ...section("scheduled", d.scheduledCustomers, shown, more), title: "Scheduled follow-ups", note: "Each comes back to the list by itself on the day shown. The original due date stays on record." }]}
           showRep={showRep}
           reasons={d.reasons}
           today={d.today}

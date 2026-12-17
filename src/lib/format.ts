@@ -101,6 +101,18 @@ function fmt(tz: string, opts: Intl.DateTimeFormatOptions, key: string) {
   return f;
 }
 
+/**
+ * A date in a time zone, with a formatter built once and reused: building
+ * one is slow (much slower than formatting), and the Action Center formats
+ * thousands of dates per view. Same output as toLocaleString("en-US", ...),
+ * including "Invalid Date" for a bad date (a formatter would throw instead).
+ */
+export function formatInTz(d: Date | string | number, tz: string, opts: Intl.DateTimeFormatOptions): string {
+  const date = new Date(d);
+  if (Number.isNaN(date.getTime())) return "Invalid Date";
+  return fmt(tz, opts, JSON.stringify(opts)).format(date);
+}
+
 export function dateTime(d: Date | string | null | undefined, tz: string): string {
   if (!d) return NA;
   return fmt(tz, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }, "dt").format(new Date(d));
