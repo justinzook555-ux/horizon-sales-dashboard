@@ -78,14 +78,6 @@ a minute). Always show a plain-English summary of the change and get a clear
    only (`src/lib/auth/tv-link.ts`, `src/proxy.ts`). Never let it open any
    other page, customer records or settings, and never put customer
    details in the TV update (`tv.scoreboard`).
-   Also on December 17, 2026, to make pages load faster, a sync that ran
-   calls **`/warm`** so the server that shows pages loads the records
-   before anyone opens one (`src/lib/services/warm.ts`). The proxy lets
-   `/warm` through, but the page answers only a request whose
-   `x-horizon-warm` header carries a key made from ADMIN_PASSCODE
-   (`src/lib/auth/warm-key.ts`); anything else gets "not found". It
-   returns one status line and nothing else. Never let it return records,
-   set a cookie or open any other page.
 6. **Don't publish demo mode.** It has no passcode. The live site must run
    with `DATA_MODE=live`.
 7. **Excluded people** (Mark Zook, Nicole Bucala) never appear anywhere.

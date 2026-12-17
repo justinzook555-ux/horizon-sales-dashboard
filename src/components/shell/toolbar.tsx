@@ -22,7 +22,6 @@ export function Toolbar({ frame, exportReport, printReport }: { frame: PageFrame
         timezone={frame.timezone}
         figuresAt={frame.figuresAt}
         figuresBehind={frame.figuresBehind}
-        load={frame.load}
       />
       <RefreshButton />
       {printReport && (

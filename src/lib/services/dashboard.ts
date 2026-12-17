@@ -6,7 +6,6 @@ import {
   canCompareReps,
   canViewLeaderboard,
   canViewRep,
-  isAdmin,
   isManager,
   visibleRepIds,
   type Viewer,
@@ -41,7 +40,7 @@ import { computeWinRate } from "@/lib/metrics/win-rate";
 import { trendBuckets, type DateRange } from "@/lib/time/ranges";
 import { dateKeyInTz } from "@/lib/time/calendar";
 import { parseFilterState, resolveFilters, type Filters, type SearchParams } from "./filters";
-import { loadWorld, type LoadInfo, type World } from "./world";
+import { loadWorld, type World } from "./world";
 
 export interface PageFrame {
   viewer: Viewer;
@@ -58,8 +57,6 @@ export interface PageFrame {
   figuresAt: string | null;
   /** Older figures are shown because a refresh was slow or failed. */
   figuresBehind: boolean;
-  /** How this page got its records (administrators only, to see where time goes). */
-  load: LoadInfo | null;
 }
 
 export function frame(w: World, viewer: Viewer, filters: Filters): PageFrame {
@@ -78,7 +75,6 @@ export function frame(w: World, viewer: Viewer, filters: Filters): PageFrame {
     callDataFrom: w.rules.callDataAvailableFrom,
     figuresAt: w.figuresAt?.toISOString() ?? null,
     figuresBehind: w.figuresBehind,
-    load: isAdmin(viewer) && !w.isDemo ? w.load : null,
   };
 }
 

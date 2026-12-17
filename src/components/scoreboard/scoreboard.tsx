@@ -58,7 +58,7 @@ export function CircleDetails({ cell, showLink }: { cell: BoardCell; showLink?: 
       {a.final && <p className="mt-2.5 text-[12px] leading-snug font-medium text-ink-2">{a.final}</p>}
       {a.note && <p className="mt-1.5 text-[12px] leading-snug text-ink-3">{a.note}</p>}
       {showLink && (
-        <Link href={cell.href} prefetch={false} className="mt-2.5 inline-block text-[12px] font-semibold text-navy underline underline-offset-2">
+        <Link href={cell.href} className="mt-2.5 inline-block text-[12px] font-semibold text-navy underline underline-offset-2">
           Open the records
         </Link>
       )}
@@ -89,7 +89,6 @@ export function CircleCell({ cell, size = "md" }: { cell: BoardCell; size?: "md"
         <Link
           ref={anchor}
           href={cell.href}
-          prefetch={false}
           aria-label={cell.label}
           className="group inline-flex flex-col items-center gap-1 rounded-lg px-2 py-0.5 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-navy/40"
           onPointerDown={(e) => {
@@ -179,7 +178,7 @@ function ColumnHead({ col, onSort, active, desc }: { col: BoardColumn; onSort: (
   return (
     <div className="flex flex-col items-center gap-0.5">
       <span className="inline-flex items-center gap-1">
-        <Link href={col.href} prefetch={false} className="text-[13px] leading-tight font-bold text-ink hover:underline hover:underline-offset-4">
+        <Link href={col.href} className="text-[13px] leading-tight font-bold text-ink hover:underline hover:underline-offset-4">
           {col.label}
         </Link>
         <button type="button" onClick={onSort} className="group/sort no-print -m-1 rounded p-1 hover:bg-hover" aria-label={`Sort by ${col.label}`} title={`Sort by ${col.label.toLowerCase()}`}>
@@ -235,7 +234,7 @@ export function Scoreboard({ board, linkReps }: { board: Board; linkReps: boolea
             <tr key={r.repId} className={cn(r.perfect && "bg-good-wash/60")}>
               <th scope="row" className={cn("sticky left-0 z-[5] border-b border-line px-5 py-1.5 text-left text-[16px] font-semibold whitespace-nowrap text-ink", r.perfect ? "bg-[#f3faf4]" : "bg-surface")}>
                 {linkReps ? (
-                  <Link href={r.href} prefetch={false} className="hover:underline hover:underline-offset-4" title={r.fullName}>
+                  <Link href={r.href} className="hover:underline hover:underline-offset-4" title={r.fullName}>
                     {r.name}
                   </Link>
                 ) : (

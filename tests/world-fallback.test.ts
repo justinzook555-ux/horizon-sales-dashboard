@@ -94,11 +94,9 @@ vi.mock("@/lib/metrics/context", async (orig) => {
   };
 });
 
-const { loadWorld, clearDatasetCache, warmDatasetCache, forgetChecklistOutcomes, prepareServer, RELOAD_WAIT_MS, OUTCOMES_REUSE_MS, RECONCILE_EVERY_MS } = await import(
+const { loadWorld, clearDatasetCache, warmDatasetCache, forgetChecklistOutcomes, RELOAD_WAIT_MS, OUTCOMES_REUSE_MS, RECONCILE_EVERY_MS } = await import(
   "@/lib/services/world"
 );
-/** Make this test's server count as just started. */
-const newServer = () => delete (globalThis as { __hzServed?: boolean }).__hzServed;
 
 const copy = (name: string): Dataset => ({ ...dataset({ leads: [lead({ id: name, ownerId: REP_A, createdAt: et("2026-12-01") })] }), isDemo: false });
 const leadIds = (w: Awaited<ReturnType<typeof loadWorld>>) => w.ctx.dataset.leads.map((l) => l.id);
@@ -290,59 +288,6 @@ describe("the shared copy of the records", () => {
     expect(leadIds(after)).toEqual(["after"]);
     expect(after.figuresBehind).toBe(false);
     expect(getDataset).not.toHaveBeenCalled();
-  });
-
-  it("records that swap in after a sync get their figures prepared in the background, not on the next view", async () => {
-    synced("09:50", "09:52");
-    shareCopy("before", "09:53");
-    await loadWorld();
-    vi.setSystemTime(at("10:07"));
-    synced("10:03", "10:05");
-    shareCopy("after", "10:05");
-    await loadWorld();
-    expect(builds.count).toBe(1);
-    await runAfterJobs();
-    expect(builds.count).toBe(2);
-    const next = await loadWorld();
-    expect(leadIds(next)).toEqual(["after"]);
-    expect(builds.count).toBe(2);
-  });
-
-  it("the wake-up call after a sync loads the copy that sync saved and prepares it, so the next view waits for neither", async () => {
-    newServer();
-    synced("09:50", "09:52");
-    shareCopy("before", "09:53");
-    expect(await prepareServer()).toEqual({ status: "loaded", newServer: true });
-    expect(builds.count).toBe(1);
-    // Nothing new: nothing to do.
-    vi.setSystemTime(at("10:01"));
-    expect((await prepareServer()).status).toBe("current");
-    // A sync has saved a newer copy: loaded and prepared straight away.
-    vi.setSystemTime(at("10:07"));
-    synced("10:03", "10:05");
-    shareCopy("after", "10:05");
-    expect((await prepareServer()).status).toBe("loaded");
-    expect(builds.count).toBe(2);
-    const w = await loadWorld();
-    expect(leadIds(w)).toEqual(["after"]);
-    expect(w.figuresBehind).toBe(false);
-    expect(w.load).toMatchObject({ from: "memory", newServer: false });
-    expect(builds.count).toBe(2);
-    expect(getDataset).not.toHaveBeenCalled();
-  });
-
-  it("each page records where its records came from, for the administrator's speed note", async () => {
-    newServer();
-    synced("09:50", "09:52");
-    shareCopy("shared", "09:53");
-    expect((await loadWorld()).load).toMatchObject({ from: "shared", newServer: true });
-    vi.setSystemTime(at("10:01"));
-    expect((await loadWorld()).load).toMatchObject({ from: "memory", newServer: false });
-    clearDatasetCache("database");
-    loads.push(async () => copy("db"));
-    const w = await loadWorld();
-    expect(w.load).toMatchObject({ from: "database", newServer: false });
-    expect(w.load.ms).toBeGreaterThanOrEqual(0);
   });
 
   it("checks for a newer shared copy at most once a minute, with a small request", async () => {

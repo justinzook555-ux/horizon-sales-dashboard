@@ -9,7 +9,7 @@ import { SNAPSHOT_VERSION, decodeSnapshot, encodeSnapshot, parseMeta, type Snaps
  * server's secret key can read it, the same as the database tables.
  */
 export const SNAPSHOT_BUCKET = "dashboard-cache";
-const DATA_PATH = `records-v${SNAPSHOT_VERSION}.bin`;
+const DATA_PATH = `records-v${SNAPSHOT_VERSION}.json.gz`;
 const META_PATH = `records-v${SNAPSHOT_VERSION}.meta.json`;
 
 const notFound = (e: { message?: string } | null | undefined) => /not.?found|does not exist|404/i.test(e?.message ?? "");
@@ -56,7 +56,7 @@ export async function readSharedCopy(): Promise<{ meta: SnapshotMeta; data: Data
 export async function writeSharedCopy(meta: SnapshotMeta, data: Dataset): Promise<"saved" | "newer_exists"> {
   const existing = await readSharedMeta().catch(() => null);
   if (existing && existing.since === meta.since && existing.sig === meta.sig && existing.at >= meta.at) return "newer_exists";
-  await upload(DATA_PATH, encodeSnapshot(meta, data), "application/octet-stream");
+  await upload(DATA_PATH, encodeSnapshot(meta, data), "application/gzip");
   await upload(META_PATH, new TextEncoder().encode(JSON.stringify(meta)), "application/json");
   return "saved";
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brotliCompressSync, gzipSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
 import { DEFAULT_BUSINESS_RULES } from "@/lib/config/business-rules";
 import { generateDemoWorld } from "@/lib/data/demo/generator";
 import { SNAPSHOT_VERSION, decodeSnapshot, encodeSnapshot, parseMeta, snapshotSig, type SnapshotMeta } from "@/lib/data/snapshot";
@@ -27,28 +27,10 @@ describe("the shared copy's format", () => {
     expect(encodeSnapshot(meta(), dataset).length).toBeLessThan(JSON.stringify(dataset).length / 5);
   });
 
-  it("keeps a missing field missing and an empty (null) field null, record by record", () => {
-    const { dataset } = generateDemoWorld(et("2026-12-15", "10:00"));
-    const [a, b, c] = dataset.leads;
-    const leads = [
-      { ...a, convertedOpportunityId: null },
-      (({ convertedOpportunityId: _drop, ...rest }) => rest)(b),
-      { ...c, convertedOpportunityId: "006X" },
-    ] as typeof dataset.leads;
-    const back = decodeSnapshot(encodeSnapshot(meta(), { ...dataset, leads }))!.data.leads;
-    expect(back[0].convertedOpportunityId).toBeNull();
-    expect("convertedOpportunityId" in back[1]).toBe(false);
-    expect(back[2].convertedOpportunityId).toBe("006X");
-    expect(Object.keys(back[1]).sort()).toEqual(Object.keys(leads[1]).sort());
-  });
-
   it("refuses anything that isn't a copy in this format", () => {
-    const br = (v: unknown) => brotliCompressSync(Buffer.from(JSON.stringify(v)));
     expect(decodeSnapshot(new Uint8Array([1, 2, 3]))).toBeNull();
-    // The previous format (plain compressed JSON) isn't read: its file has another name anyway.
+    expect(decodeSnapshot(gzipSync(JSON.stringify({ meta: meta({ v: SNAPSHOT_VERSION + 1 }), data: { leads: [] } })))).toBeNull();
     expect(decodeSnapshot(gzipSync(JSON.stringify({ meta: meta(), data: { leads: [] } })))).toBeNull();
-    expect(decodeSnapshot(br({ meta: meta({ v: SNAPSHOT_VERSION + 1 }), rest: {}, tables: {} }))).toBeNull();
-    expect(decodeSnapshot(br({ meta: meta(), rest: {}, tables: { leads: { n: 1, fields: ["id"], cols: [[]] } } }))).toBeNull();
     expect(parseMeta(JSON.stringify(meta()))).toEqual(meta());
     expect(parseMeta("not json")).toBeNull();
     expect(parseMeta(JSON.stringify({ ...meta(), at: "yesterday" }))).toBeNull();
