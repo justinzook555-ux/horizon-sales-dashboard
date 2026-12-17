@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { BarTrendChart, TrendChart } from "@/components/charts/charts";
 import { KpiCard, chartUnitFor } from "@/components/dashboard/kpi-card";
 import { SimpleTableView } from "@/components/dashboard/simple-table";
+import { SortableTableView } from "@/components/dashboard/sortable-table";
 import { Notice, PageHeader, Section } from "@/components/shell/page-header";
 import { Filters, Toolbar, frameQuery } from "@/components/shell/toolbar";
 import { Card, CardContent } from "@/components/ui/card";
@@ -66,8 +67,9 @@ export default async function MetricPage({ params, searchParams }: { params: Pro
   const viewer = await requireViewer();
   const sp = await searchParams;
   const onlyMissed = sp.missed === "1";
+  const judged = sp.judged === "1";
   const [d, scores] = await Promise.all([
-    getMetricDetail(viewer, metric, sp, { uncohorted: key === "quotes_created", onlyMissed }),
+    getMetricDetail(viewer, metric, sp, { uncohorted: key === "quotes_created", onlyMissed, judged }),
     key ? getMetricScores(viewer, key, sp) : Promise.resolve(null),
   ]);
   const { frame, card } = d;
@@ -75,7 +77,12 @@ export default async function MetricPage({ params, searchParams }: { params: Pro
   const unit = key === "quotes_created" ? "count" : chartUnitFor(card.unit);
   const slug = key ?? metric;
   const title = key ? SCORE_METRIC_DEFS[key].label : KPI_LABELS[metric];
-  const here = (extra: Record<string, string | null>, withRep = true) => `/metrics/${slug}${frameQuery(frame, { missed: onlyMissed ? "1" : null, ...extra }, withRep)}`;
+  const here = (extra: Record<string, string | null>, withRep = true) =>
+    `/metrics/${slug}${frameQuery(frame, { missed: onlyMissed ? "1" : null, judged: d.judgedToggle.on ? "1" : null, ...extra }, withRep)}`;
+  const pill = (on: boolean) =>
+    on
+      ? "rounded-md bg-navy px-3 py-1.5 text-[12px] font-medium text-white hover:bg-navy-2"
+      : "rounded-md border border-line-strong bg-surface px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-hover";
   const selectedRep = frame.filters.repId ? frame.reps.find((r) => r.id === frame.filters.repId) : null;
 
   return (
@@ -208,30 +215,39 @@ export default async function MetricPage({ params, searchParams }: { params: Pro
           description={
             <>
               {d.recordCount.toLocaleString()} record{d.recordCount === 1 ? "" : "s"}
-              {d.recordsTruncated ? " (showing the most recent 300; export for the full list)" : ""}.{d.recordsNote ? ` ${d.recordsNote}` : ""}
+              {d.recordsTruncated ? " (showing the most recent 300; export for the full list)" : ""}.{d.recordsNote ? ` ${d.recordsNote}` : ""} Click a column heading to sort.
               {frame.isDemo ? " Demo records do not link to Salesforce." : ""}
             </>
           }
           actions={
-            d.missFilter.available ? (
-              <Link
-                href={`${here({ missed: onlyMissed ? null : "1" })}#records`}
-                className={
-                  onlyMissed
-                    ? "rounded-md bg-navy px-3 py-1.5 text-[12px] font-medium text-white hover:bg-navy-2"
-                    : "rounded-md border border-line-strong bg-surface px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-hover"
-                }
-              >
-                {onlyMissed ? "Showing misses only · show all" : d.missFilter.label}
-              </Link>
+            d.missFilter.available || d.judgedToggle.available ? (
+              <div className="flex flex-wrap justify-end gap-2">
+                {d.judgedToggle.available && (
+                  <Link href={`${here({ judged: d.judgedToggle.on ? null : "1" })}#records`} className={pill(d.judgedToggle.on)}>
+                    {d.judgedToggle.on ? "Showing what the score judged · back to the selected dates" : `Show ${d.judgedToggle.label}`}
+                  </Link>
+                )}
+                {d.missFilter.available && (
+                  <Link href={`${here({ missed: onlyMissed ? null : "1" })}#records`} className={pill(onlyMissed)}>
+                    {onlyMissed ? `${d.missFilter.label} · show all` : d.missFilter.label}
+                  </Link>
+                )}
+              </div>
             ) : undefined
           }
         >
           <div id="records">
             <Card>
-              <SimpleTableView table={d.records} />
+              <SortableTableView table={d.records} empty={onlyMissed ? "Nobody needs attention here for these dates." : undefined} />
             </Card>
           </div>
+        </Section>
+      )}
+      {d.secondary && (
+        <Section className="mt-8" title={d.secondary.title}>
+          <Card>
+            <SortableTableView table={d.secondary.table} />
+          </Card>
         </Section>
       )}
     </>

@@ -60,12 +60,14 @@ export interface CallsResult {
   coverage: Coverage;
 }
 
-export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange): CallsResult {
+/**
+ * The calls the figures count for these reps and dates: within call
+ * coverage, leaving out inbound calls missed outside office hours when the
+ * rules say so.
+ */
+export function callsInScope(ctx: MetricContext, scope: Scope, range: DateRange) {
   const { effective, coverage } = clipToCallCoverage(ctx, range);
   const repIds = new Set(repsForVolume(ctx, scope));
-  const tz = ctx.cal.timezone;
-  const todayKey = dateKeyInTz(ctx.asOf, tz);
-
   const inScope = effective ? ctx.calls.filter((c) => repIds.has(c.ownerId) && inRange(c.occurredAt, effective)) : [];
   const afterHoursMissed = (c: (typeof inScope)[number]) =>
     ctx.rules.ignoreAfterHoursMissedCalls &&
@@ -73,7 +75,13 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange)
     (c.result === "missed" || c.result === "voicemail") &&
     !isWithinBusinessHours(c.occurredAt, ctx.cal);
   const calls = inScope.filter((c) => !afterHoursMissed(c));
-  const afterHoursMissedInbound = inScope.length - calls.length;
+  return { calls, effective, coverage, repIds, afterHoursMissedInbound: inScope.length - calls.length };
+}
+
+export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange): CallsResult {
+  const { calls, effective, coverage, repIds, afterHoursMissedInbound } = callsInScope(ctx, scope, range);
+  const tz = ctx.cal.timezone;
+  const todayKey = dateKeyInTz(ctx.asOf, tz);
 
   const startKey = effective ? dateKeyInTz(effective.start, tz) : range.startKey;
   const endKey = range.endKey < todayKey ? range.endKey : todayKey;

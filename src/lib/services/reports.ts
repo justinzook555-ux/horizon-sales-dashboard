@@ -558,7 +558,7 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
         return base(`${SCORE_METRIC_DEFS[scoreKey].label} detail`, `metric-${scoreKey.replace(/_/g, "-")}`, [metricRepsSection(current, scoreKey, visible)]);
       }
       if (metric === null || !isKpiKey(metric)) throw new ReportInputError("Unknown metric.");
-      const d = await getMetricDetail(viewer, metric, sp, { uncohorted: scoreKey === "quotes_created", onlyMissed: sp.missed === "1" });
+      const d = await getMetricDetail(viewer, metric, sp, { uncohorted: scoreKey === "quotes_created", onlyMissed: sp.missed === "1", judged: sp.judged === "1" });
       const toSection = (title: string, t: NonNullable<typeof d.records>, nameCol?: string): ReportSection => {
         const cols = nameCol ? [{ key: "name", label: nameCol }, ...t.columns] : t.columns;
         const rows = [...t.rows.map((r) => r.cells), ...(t.total ? [t.total.cells] : [])];
@@ -570,6 +570,7 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
       };
       const sections = [toSection("By representative", d.breakdown, "Rep")];
       if (d.records) sections.push(toSection(`${d.recordsTitle}${d.missFilter.on ? ` (${d.missFilter.label.toLowerCase()})` : ""}`, d.records));
+      if (d.secondary) sections.push(toSection(d.secondary.title, d.secondary.table));
       if (scoreKey) {
         const { current } = scorecardsFor(w, f);
         const visible = d.canCompare ? allIds : allIds.filter((id) => id === viewer.repId);

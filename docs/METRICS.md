@@ -107,6 +107,46 @@ is the figure it was judged on.
 The team page, rep pages, TV mode, leaderboard and exports all read the
 same scores.
 
+### Clicking a circle or a column: the records list
+
+Clicking a circle opens that category's detail page for the same dates
+and salesperson; clicking a red circle opens it showing only the records
+that need attention. Action items done opens the Action Center instead.
+
+- **The list follows the selected dates.** It shows what happened in the
+  dates picked on the dashboard, even where the score has to judge older
+  quotes (below), so the names line up with the week being looked at.
+- **Needs attention** (one button above the list) cuts it down to:
+  - Win rate: quotes still open (not won or lost).
+  - First contact: leads not reached the same day.
+  - Follow-up: follow-ups missed.
+  - Talk before quote: quotes sent with no conversation first.
+  - Outbound calls and talk time: missed inbound calls nobody has called
+    back yet.
+- **What the score judged.** Win rate and follow-up are scored on quotes
+  old enough for their deadlines to have passed (sections 1 and 3), which
+  for a recent week means older quotes. "Show the quotes the score judged"
+  switches the list to exactly those; a second click goes back.
+- **Sorting.** Click any column heading to sort by it (dates by date,
+  amounts by amount, names A to Z); click again to reverse. Blank cells go
+  last. Lists show the newest 300; the export has every row.
+
+What each list shows:
+
+| Category | One line per | In the selected dates when |
+|---|---|---|
+| Win rate | quoted opportunity | its first quote was sent |
+| First contact | lead | it was created |
+| Follow-up | quote and follow-up window | the window's last day falls in them |
+| Talk before quote | quote | it was sent |
+| Outbound calls, talk time | call | the call happened |
+
+The follow-up list says, for each missed window, what happened since: a
+later follow-up, an earlier one, the next window still open, or none. The
+calls list names the customer (from the Salesforce record, or matched by
+phone number), the result, and for a missed inbound call whether and when
+someone called back; a "Calls by day" table sits below it.
+
 ## 1. Quote win rate
 
 - **Cohort:** every opportunity whose **first quote was sent** in the date

@@ -269,8 +269,8 @@ function scopeFor(w: World, viewer: Viewer, filters: Filters) {
 // Team scorecard (the home page)
 // ---------------------------------------------------------------------------
 
-/** Categories whose drill-down can list just the misses. */
-const MISS_LIST = new Set<ScoreMetricKey>(["first_contact", "follow_up", "talk_before_quote"]);
+/** Categories whose records list has a "needs attention" filter, opened straight away from a red circle. */
+const MISS_LIST = new Set<ScoreMetricKey>(["win_rate", "first_contact", "follow_up", "talk_before_quote", "outbound_calls", "talk_time"]);
 
 /** Links from the scoreboard into the detail pages, keeping the selected filters. "Action items done" opens the Action Center. */
 export function boardLinks(filters: Filters): BoardLinks {

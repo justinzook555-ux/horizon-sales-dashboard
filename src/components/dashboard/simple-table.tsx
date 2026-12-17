@@ -10,7 +10,7 @@ const TONE: Record<string, string> = {
   warn: "text-warn-ink",
 };
 
-function CellView({ cell }: { cell: Cell | undefined }) {
+export function CellView({ cell }: { cell: Cell | undefined }) {
   if (!cell) return <span className="text-ink-3">—</span>;
   const cls = cn("tabular", cell.muted && "text-ink-3", cell.tone && `font-medium ${TONE[cell.tone]}`);
   if (cell.href) {

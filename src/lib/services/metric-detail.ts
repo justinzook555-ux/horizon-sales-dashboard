@@ -3,8 +3,9 @@ import { KPI_LABELS, KPI_ORDER, type KpiKey } from "@/lib/config/metrics";
 import { canCompareReps, canViewRep, visibleRepIds, type Viewer } from "@/lib/auth/permissions";
 import { salesforceRecordUrl } from "@/lib/env";
 import { NA, dateOnly, dateTime, hours, minutes, money, num, num1, pct, seconds } from "@/lib/format";
-import { computeCalls } from "@/lib/metrics/calls";
-import { cohortRange } from "@/lib/metrics/cohort";
+import { callsInScope, computeCalls } from "@/lib/metrics/calls";
+import { returnCallTask } from "@/lib/metrics/checklist";
+import { cohortMaturityDays, cohortRange } from "@/lib/metrics/cohort";
 import type { Scope } from "@/lib/metrics/common";
 import { computeEngagement } from "@/lib/metrics/engagement";
 import { computeFollowUp, type PhoneOnly } from "@/lib/metrics/follow-up";
@@ -13,8 +14,9 @@ import { computeSales } from "@/lib/metrics/sales";
 import { computeSpeedToContact, type ContactStatus } from "@/lib/metrics/speed-to-contact";
 import { computeTalkBeforeQuote } from "@/lib/metrics/talk-before-quote";
 import { computeWinRate, countQuotesSent } from "@/lib/metrics/win-rate";
-import { trendBuckets, type DateRange } from "@/lib/time/ranges";
-import { dateKeyInTz } from "@/lib/time/calendar";
+import { formatPhone } from "@/lib/phone";
+import { formatKeySpan, rangeFromKeys, trendBuckets, type DateRange } from "@/lib/time/ranges";
+import { addDaysToKey, dateKeyInTz } from "@/lib/time/calendar";
 import type { PageFrame } from "./dashboard";
 import { parseFilterState, resolveFilters, type SearchParams } from "./filters";
 import { loadWorld, type World } from "./world";
@@ -35,6 +37,8 @@ export interface Cell {
   href?: string | null;
   muted?: boolean;
   tone?: "good" | "bad" | "warn" | null;
+  /** What the column sorts by when it differs from the text (a date's time, an amount). */
+  sort?: number | string | null;
 }
 
 export interface SimpleTable {
@@ -60,13 +64,22 @@ export interface MetricDetail {
   canCompare: boolean;
   /** Whether the records can be narrowed to misses, and whether they are. */
   missFilter: { available: boolean; on: boolean; label: string };
+  /**
+   * The records follow the selected dates. Where the score judges older
+   * quotes (follow-up, win rate), this switches to the quotes it judged.
+   */
+  judgedToggle: { available: boolean; on: boolean; label: string };
+  /** A second table under the records (calls by day). */
+  secondary: { title: string; table: SimpleTable } | null;
 }
 
 export interface MetricDetailOptions {
   /** Quotes created: list quotes first sent in the selected dates, not the older judged batch. */
   uncohorted?: boolean;
-  /** Show only the records that missed (late contact, missed follow-up, no engagement, no conversation). */
+  /** Show only the records that need attention (late contact, missed follow-up, open quote, unreturned call, no conversation). */
   onlyMissed?: boolean;
+  /** List the older quotes the score judged instead of the selected dates (follow-up, win rate). */
+  judged?: boolean;
 }
 
 const MAX_RECORDS = 300;
@@ -76,6 +89,10 @@ export function isKpiKey(v: string): v is KpiKey {
 }
 
 const c = (text: string, extra: Partial<Cell> = {}): Cell => ({ text, muted: text === NA || text === "—", ...extra });
+/** A date cell that sorts by time. */
+const cAt = (d: Date | null, fmt: (d: Date) => string, extra: Partial<Cell> = {}): Cell => (d ? c(fmt(d), { sort: d.getTime(), ...extra }) : c("—", { sort: null, ...extra }));
+/** A money cell that sorts by amount. */
+const cMoney = (v: number | null): Cell => c(money(v), { sort: v });
 
 function frameOf(w: World, viewer: Viewer, filters: PageFrame["filters"]): PageFrame {
   return {
@@ -212,6 +229,11 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
   let recordCount = 0;
   let missLabel = "";
   const onlyMissed = !!opts.onlyMissed;
+  let judgedLabel = "";
+  let judgedOn = false;
+  let secondary: MetricDetail["secondary"] = null;
+  const span = formatKeySpan(filters.range.startKey, filters.range.endKey);
+  const todayKey = dateKeyInTz(w.asOf, tz);
 
   const per = <T,>(fn: (s: Scope) => T) => ({
     reps: breakdownReps.map((r) => ({ rep: r, v: fn({ repIds: [r.id], productLine: filters.productLine }) })),
@@ -220,7 +242,8 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
 
   switch (key) {
     case "win_rate": {
-      const range: DateRange = opts.uncohorted ? filters.range : cohortRange(w.ctx, filters.range, "win_rate").range;
+      const cohort = cohortRange(w.ctx, filters.range, "win_rate");
+      const range: DateRange = opts.uncohorted ? filters.range : cohort.range;
       if (opts.uncohorted) breakdownNote = null;
       const p = per((s) => ({ ...computeWinRate(w.ctx, s, range), sent: countQuotesSent(w.ctx, s, filters.range) }));
       const row = (v: ReturnType<typeof computeWinRate> & { sent: ReturnType<typeof countQuotesSent> }) => ({
@@ -255,9 +278,16 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         trend = months.map((b) => ({ label: b.label, value: b.end.getTime() <= cutoff ? computeWinRate(w.ctx, teamOr(scope, teamScope), b).countRate.value : null }));
         trendTitle = "Win rate by month quoted (only months old enough to judge)";
       }
-      const rr = computeWinRate(w.ctx, recordScope, range).rows;
+      // The list follows the selected dates; the quotes the score judged are one click away.
+      judgedOn = !opts.uncohorted && !!opts.judged && cohort.lagged;
+      if (!opts.uncohorted && cohort.lagged) judgedLabel = `the quotes the score judged (${lowerFirst(cohort.range.label)})`;
+      const recRange = judgedOn ? cohort.range : filters.range;
+      missLabel = "Only quotes still open";
+      const rr = computeWinRate(w.ctx, recordScope, recRange)
+        .rows.filter((x) => !onlyMissed || (x.outcome !== "won" && x.outcome !== "lost"))
+        .sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
       recordCount = rr.length;
-      recordsTitle = `Quoted opportunities (${range.label.startsWith("Quotes sent") ? lowerFirst(range.label) : `first quoted ${lowerFirst(range.label)}`})`;
+      recordsTitle = judgedOn ? `Quoted opportunities the score judged (${lowerFirst(cohort.range.label)})` : `Quoted opportunities first quoted ${span}`;
       records = {
         columns: [
           { key: "name", label: "Opportunity" },
@@ -275,13 +305,13 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
             name: c(x.name, { href: oppUrl(x.opportunityId) }),
             rep: c(repName(x.ownerId)),
             pl: c(x.productLine ?? "—"),
-            sent: c(dateOnly(x.firstQuoteAt, tz)),
-            amount: c(money(x.amount)),
+            sent: cAt(x.firstQuoteAt, (d) => dateOnly(d, tz)),
+            amount: cMoney(x.amount),
             rev: c(num(x.revisions)),
             outcome: c(x.outcome === "won" ? "Won" : x.outcome === "lost" ? "Lost" : x.mature ? "Open" : "Open (too recent)", {
               tone: x.outcome === "won" ? "good" : x.outcome === "lost" ? "bad" : null,
             }),
-            closed: c(x.closedAt ? dateOnly(x.closedAt, tz) : "—"),
+            closed: cAt(x.closedAt, (d) => dateOnly(d, tz)),
           },
         })),
       };
@@ -324,7 +354,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         .rows.filter((x) => !onlyMissed || (x.status !== "same_day" && x.status !== "pending"))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       recordCount = rr.length;
-      recordsTitle = "Leads created in this range";
+      recordsTitle = `Leads created ${span}`;
       records = {
         columns: [
           { key: "name", label: "Lead" },
@@ -341,9 +371,9 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
             name: c(x.name, { href: leadUrl(x.leadId) }),
             rep: c(repName(x.ownerId)),
             pl: c(x.productLine ?? "—"),
-            created: c(dateTime(x.createdAt, tz)),
-            first: c(x.firstContactAt ? dateTime(x.firstContactAt, tz) : "—"),
-            hrs: c(x.businessHours === null ? "—" : num1(x.businessHours)),
+            created: cAt(x.createdAt, (d) => dateTime(d, tz)),
+            first: cAt(x.firstContactAt, (d) => dateTime(d, tz)),
+            hrs: c(x.businessHours === null ? "—" : num1(x.businessHours), { sort: x.businessHours }),
             status: c(CONTACT_LABEL[x.status].text, { tone: CONTACT_LABEL[x.status].tone }),
           },
         })),
@@ -375,13 +405,79 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       };
       trend = months.map((b) => ({ label: b.label, value: computeFollowUp(w.ctx, teamOr(scope, teamScope), b).passed.value }));
       trendTitle = w.rules.followUpAnyWindowPasses ? "Quotes with a follow-up in at least one window, by month quoted" : "Quotes meeting every milestone, by month quoted";
+      const cohort = cohortRange(w.ctx, filters.range, "follow_up");
+      judgedOn = !!opts.judged;
+      judgedLabel = `the quotes the score judged (${lowerFirst(cohort.range.label.startsWith("Quotes sent") ? cohort.range.label : `Quotes sent ${span}`)})`;
+      const msLabel = new Map(ms.map((m) => [m.key, m.label]));
+      const phoneCell = (x: { phoneOnly: PhoneOnly | null }) => (x.phoneOnly ? c(phoneOnlyText(x.phoneOnly, tz)) : c("—", { muted: true }));
+      if (!judgedOn) {
+        // Every follow-up due in the selected dates (one line per quote and window),
+        // from quotes sent up to one follow-up period before them.
+        missLabel = "Only missed follow-ups";
+        const wide = rangeFromKeys(addDaysToKey(filters.range.startKey, -cohortMaturityDays("follow_up", w.rules)), filters.range.endKey, tz);
+        const lastDay = (m: { windowEnd: Date }) => new Date(m.windowEnd.getTime() - 1);
+        const due = computeFollowUp(w.ctx, recordScope, wide)
+          .rows.flatMap((x) =>
+            x.milestones.map((m, i) => ({ x, m, i, dueKey: dateKeyInTz(lastDay(m), tz) })).filter(
+              (r) => r.m.status !== "not_applicable" && r.dueKey >= filters.range.startKey && r.dueKey <= filters.range.endKey,
+            ),
+          )
+          .filter((r) => !onlyMissed || r.m.status === "missed")
+          .sort((a, b) => b.m.windowEnd.getTime() - a.m.windowEnd.getTime());
+        recordCount = due.length;
+        recordsTitle = `Follow-ups due ${span}`;
+        recordsNote = "One line per quote and follow-up window, newest first.";
+        const sinceThen = (r: (typeof due)[number]): Cell => {
+          if (r.m.status !== "missed") return c("—", { muted: true });
+          const later = r.x.milestones.slice(r.i + 1);
+          const laterDone = later.find((m) => m.status === "completed" && m.activityAt);
+          if (laterDone) return cAt(laterDone.activityAt, (d) => `Followed up ${dateOnly(d, tz)}`, { tone: "good" });
+          const earlier = r.x.milestones.slice(0, r.i).find((m) => m.status === "completed" && m.activityAt);
+          if (earlier) return cAt(earlier.activityAt, (d) => `Followed up earlier, ${dateOnly(d, tz)}`);
+          const open = later.find((m) => m.status === "in_progress");
+          if (open) return c(`Not yet; next window open until ${dateOnly(lastDay(open), tz)}`, { tone: "warn" });
+          return c("No follow-up", { tone: "bad" });
+        };
+        records = {
+          columns: [
+            { key: "name", label: "Opportunity" },
+            { key: "rep", label: "Rep" },
+            { key: "sent", label: "Quote sent" },
+            { key: "amount", label: "Amount", numeric: true },
+            { key: "window", label: "Follow-up" },
+            { key: "due", label: "Due by" },
+            { key: "status", label: "Status" },
+            { key: "since", label: "Since then" },
+            { key: "phone", label: "Phone call needed" },
+          ],
+          rows: due.slice(0, MAX_RECORDS).map((r) => ({
+            id: `${r.x.opportunityId}:${r.m.key}`,
+            cells: {
+              name: c(r.x.name, { href: oppUrl(r.x.opportunityId) }),
+              rep: c(repName(r.x.ownerId)),
+              sent: cAt(r.x.firstQuoteAt, (d) => dateOnly(d, tz)),
+              amount: cMoney(r.x.amount),
+              window: c(msLabel.get(r.m.key) ?? r.m.key),
+              due: cAt(lastDay(r.m), (d) => dateOnly(d, tz)),
+              status:
+                r.m.status === "completed"
+                  ? cAt(r.m.activityAt, (d) => `Done ${dateOnly(d, tz)}`, { tone: "good" })
+                  : r.m.status === "missed"
+                    ? c("Missed", { tone: "bad" })
+                    : c(r.dueKey === todayKey ? "Open, due today" : "Open", { tone: r.dueKey === todayKey ? "warn" : null }),
+              since: sinceThen(r),
+              phone: phoneCell(r.x),
+            },
+          })),
+        };
+        break;
+      }
       missLabel = w.rules.followUpAnyWindowPasses ? "Only quotes that failed follow-up" : "Only quotes that missed a follow-up";
       const rr = computeFollowUp(w.ctx, recordScope, range)
         .rows.filter((x) => !onlyMissed || (w.rules.followUpAnyWindowPasses ? x.passed === false : x.milestones.some((m) => m.status === "missed")))
         .sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
       recordCount = rr.length;
-      recordsTitle = range.label.startsWith("Quotes sent") ? range.label : `Quotes sent ${lowerFirst(range.label)}`;
-      const msLabel = new Map(ms.map((m) => [m.key, m.label]));
+      recordsTitle = `Quotes the score judged (${lowerFirst(range.label.startsWith("Quotes sent") ? range.label : `Quotes sent ${span}`)})`;
       const st = (s: string): Cell =>
         s === "completed" ? c("Done", { tone: "good" }) : s === "missed" ? c("Missed", { tone: "bad" }) : s === "in_progress" ? c("Open") : c("N/A");
       records = {
@@ -399,8 +495,8 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           cells: {
             name: c(x.name, { href: oppUrl(x.opportunityId) }),
             rep: c(repName(x.ownerId)),
-            sent: c(dateOnly(x.firstQuoteAt, tz)),
-            amount: c(money(x.amount)),
+            sent: cAt(x.firstQuoteAt, (d) => dateOnly(d, tz)),
+            amount: cMoney(x.amount),
             ...Object.fromEntries(x.milestones.map((m) => [m.key, st(m.status)])),
             missedAt: c(
               x.milestones
@@ -409,7 +505,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
                 .join(", ") || "—",
               { tone: x.milestones.some((m) => m.status === "missed") ? "bad" : null },
             ),
-            phone: x.phoneOnly ? c(phoneOnlyText(x.phoneOnly, tz)) : c("—", { muted: true }),
+            phone: phoneCell(x),
           },
         })),
       };
@@ -464,8 +560,8 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           cells: {
             name: c(x.name, { href: oppUrl(x.opportunityId) }),
             rep: c(repName(x.ownerId)),
-            sent: c(dateOnly(x.firstQuoteAt, tz)),
-            amount: c(money(x.amount)),
+            sent: cAt(x.firstQuoteAt, (d) => dateOnly(d, tz)),
+            amount: cMoney(x.amount),
             engaged: x.engaged ? c("Yes", { tone: "good" }) : x.windowClosed ? c("No", { tone: "bad" }) : c("Window open"),
             how: c(x.types.map((t) => typeLabel[t] ?? t).join(", ") || "—"),
           },
@@ -500,7 +596,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         .rows.filter((x) => !onlyMissed || !x.talked)
         .sort((a, b) => b.firstQuoteAt.getTime() - a.firstQuoteAt.getTime());
       recordCount = rr.length;
-      recordsTitle = w.rules.talkBeforeQuoteOncePerCustomer ? "Customers quoted in this range" : "Quotes sent in this range";
+      recordsTitle = w.rules.talkBeforeQuoteOncePerCustomer ? `Customers quoted ${span}` : `Quotes sent ${span}`;
       const talkLabel: Record<string, string> = { outbound_call: "Outbound call", inbound_call: "Inbound call", email: "Email", conversation: "Logged conversation" };
       records = {
         columns: [
@@ -518,9 +614,9 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           cells: {
             name: c(`${x.name}${x.is3d ? " (3-D)" : ""}`, { href: oppUrl(x.opportunityId) }),
             rep: c(repName(x.ownerId)),
-            sent: c(dateOnly(x.firstQuoteAt, tz)),
+            sent: cAt(x.firstQuoteAt, (d) => dateOnly(d, tz)),
             quotes: c(num(x.opportunityIds.length)),
-            amount: c(money(x.amount)),
+            amount: cMoney(x.amount),
             talked: x.talked ? c("Yes", { tone: "good" }) : c("No", { tone: "bad" }),
             how: c(
               x.conversationType
@@ -531,7 +627,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
                     ? x.miss.what
                     : "No calls or emails linked to this customer in Salesforce",
             ),
-            when: c(x.conversationAt ? dateTime(x.conversationAt, tz) : x.miss && x.miss.kind !== "nothing" ? dateTime(x.miss.at, tz) : "—"),
+            when: cAt(x.conversationAt ?? (x.miss && x.miss.kind !== "nothing" ? x.miss.at : null), (d) => dateTime(d, tz)),
           },
         })),
       };
@@ -569,11 +665,11 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         rows: rr.slice(0, MAX_RECORDS).map((x) => ({
           id: x.key,
           cells: {
-            date: c(dateOnly(x.date, tz)),
+            date: cAt(x.date, (d) => dateOnly(d, tz)),
             customer: c(x.customerName ?? "—", { href: x.opportunityId ? oppUrl(x.opportunityId) : null }),
             rep: c(repName(x.repId)),
             pl: c(x.productLine ?? "—"),
-            amount: c(money(x.amount)),
+            amount: cMoney(x.amount),
             tx: c(num(x.transactionCount)),
           },
         })),
@@ -619,9 +715,55 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       });
       trendTitle = "Outbound calls per rep per week, by month";
       const daily = computeCalls(w.ctx, recordScope, filters.range).daily;
-      recordCount = daily.length;
-      recordsTitle = "By day";
+      // Every call in the selected dates, with who it was with; missed calls show whether anyone called back.
+      missLabel = "Only missed calls nobody returned";
+      const RESULT: Record<string, string> = { connected: "Connected", missed: "Missed", voicemail: "Voicemail", unknown: "Unknown" };
+      const calls = callsInScope(w.ctx, recordScope, filters.range)
+        .calls.map((a) => ({ a, back: returnCallTask(w.ctx, a) }))
+        .filter((r) => !onlyMissed || r.back?.status === "open")
+        .sort((x, y) => y.a.occurredAt.getTime() - x.a.occurredAt.getTime());
+      recordCount = calls.length;
+      recordsTitle = `Calls ${span}`;
+      recordsNote = "Newest first.";
+      const who = (a: (typeof calls)[number]["a"]): Cell => {
+        const keys = w.ctx.phoneLinks(a);
+        const linked = (kind: string) => keys.find((k) => k.startsWith(`${kind}:`))?.slice(kind.length + 1);
+        const opp = w.ctx.oppById.get(a.opportunityId ?? linked("opp") ?? "");
+        if (opp) return c(opp.accountName ?? opp.name, { href: oppUrl(opp.id) });
+        const lead = w.ctx.leadById.get(a.leadId ?? linked("lead") ?? "");
+        if (lead) return c(lead.name, { href: leadUrl(lead.id) });
+        return c(formatPhone(a.phoneNumber) ?? "Unknown caller", { muted: !a.phoneNumber });
+      };
       records = {
+        columns: [
+          { key: "when", label: "When" },
+          { key: "who", label: "Customer" },
+          { key: "rep", label: "Rep" },
+          { key: "dir", label: "Direction" },
+          { key: "result", label: "Result" },
+          { key: "len", label: "Length", numeric: true },
+          { key: "back", label: "Called back" },
+        ],
+        rows: calls.slice(0, MAX_RECORDS).map(({ a, back }) => ({
+          id: a.id,
+          cells: {
+            when: cAt(a.occurredAt, (d) => dateTime(d, tz)),
+            who: who(a),
+            rep: c(repName(a.ownerId)),
+            dir: c(a.direction === "outbound" ? "Outbound" : "Inbound"),
+            result: c(a.direction === "outbound" && a.result === "missed" ? "No answer" : a.result ? RESULT[a.result] : "—"),
+            len: c(a.durationSeconds ? seconds(a.durationSeconds) : "—", { sort: a.durationSeconds ?? 0 }),
+            back: !back
+              ? c("—", { muted: true })
+              : back.status === "open"
+                ? c("No", { tone: "bad" })
+                : cAt(back.evidence?.at ?? null, (d) => `Yes, ${dateTime(d, tz)}`, { tone: "good" }),
+          },
+        })),
+      };
+      secondary = {
+        title: "Calls by day",
+        table: {
         columns: [
           { key: "day", label: "Day" },
           { key: "out", label: "Outbound", numeric: true },
@@ -633,6 +775,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           id: d.dateKey,
           cells: { day: c(d.label), out: c(num(d.outbound)), in: c(num(d.inbound)), conn: c(num(d.connected)), talk: c(minutes(d.talkMinutes)) },
         })),
+        },
       };
       break;
     }
@@ -658,6 +801,8 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     recordsTruncated: recordCount > MAX_RECORDS,
     canCompare: compare,
     missFilter: { available: missLabel !== "", on: onlyMissed && missLabel !== "", label: missLabel },
+    judgedToggle: { available: judgedLabel !== "", on: judgedOn && judgedLabel !== "", label: judgedLabel },
+    secondary,
   };
 }
 
