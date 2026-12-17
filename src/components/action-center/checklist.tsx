@@ -1,14 +1,15 @@
 "use client";
 
 import { AlertTriangle, CalendarClock, Check, ExternalLink, Loader2, MessageSquare, Undo2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { answerAction, checkOffManyAction, decideAction, explainManyAction, postponeManyAction, undoAction, undoManyAction } from "@/app/(app)/action-center/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
-import { POSTPONE_CHOICES, addDaysToDay as addDays, dayLabel, explanationProblem, postponeProblem } from "@/lib/checklist-text";
-import type { CheckResult, CustomerRowView, RowView, TouchView } from "@/lib/services/checklist";
+import { MORE_STEP, POSTPONE_CHOICES, addDaysToDay as addDays, dayLabel, explanationProblem, postponeProblem } from "@/lib/checklist-text";
+import type { CheckResult, LineView, RowView } from "@/lib/services/checklist";
 import { cn } from "@/lib/utils";
 
 /*
@@ -86,7 +87,7 @@ type ToastState = { message: string; action?: { label: string; run: () => void }
 // ---------------------------------------------------------------------------
 
 type ExplainItem = { key: string; title: string; detail: string; why: string; proof: string };
-type ExplainTarget = { row: CustomerRowView; items: ExplainItem[] };
+type ExplainTarget = { row: LineView; items: ExplainItem[] };
 
 function ExplainDialog({
   target,
@@ -218,7 +219,7 @@ function PostponeDialog({
   onClose,
   onDone,
 }: {
-  row: CustomerRowView | null;
+  row: LineView | null;
   today: string;
   maxDays: number;
   onClose: () => void;
@@ -345,11 +346,14 @@ export interface RowGroup {
   note?: string;
   /** Shown in place of the rows when this section is empty but others aren't (e.g. "Nothing due today."). */
   emptyNote?: string;
-  rows: CustomerRowView[];
+  rows: LineView[];
+  /** Lines in this section not sent to the page (it shows the first few), and where to see more. */
+  hidden?: number;
+  moreHref?: string;
 }
 
 /** A line's identity: the customer and the items on it, so a line that changes is a new line. */
-function lineId(r: CustomerRowView): string {
+function lineId(r: LineView): string {
   return `${r.key}#${r.items.map((i) => i.key).join(",")}`;
 }
 
@@ -359,7 +363,7 @@ function keepDatesTogether(text: string): string {
 }
 
 /** What was last communicated with the customer, in place of the old score notes. */
-function LastTouch({ touch }: { touch: TouchView | null }) {
+function LastTouch({ touch }: { touch: LineView["lastTouch"] }) {
   return (
     <p className="mt-1.5 text-[13px] leading-snug text-ink-2">
       <span className="font-semibold text-ink">Last touch</span>
@@ -401,9 +405,9 @@ export function ChecklistRows({
   const [gone, setGone] = useState<Set<string>>(new Set());
   // A just-completed line stays on screen for its check mark and strike-through,
   // even though the refreshed list from the server no longer has it.
-  const [linger, setLinger] = useState<Record<string, { row: CustomerRowView; group: string; index: number }>>({});
+  const [linger, setLinger] = useState<Record<string, { row: LineView; group: string; index: number }>>({});
   const [explain, setExplain] = useState<ExplainTarget | null>(null);
-  const [later, setLater] = useState<CustomerRowView | null>(null);
+  const [later, setLater] = useState<LineView | null>(null);
   const [toast, setToast] = useState<ToastState>(null);
   const [, startRefresh] = useTransition();
 
@@ -416,13 +420,13 @@ export function ChecklistRows({
     });
 
   /** Green check and strike-through, then the line slides away. */
-  const finish = (row: CustomerRowView, tone: "good" | "warn", note: string) => {
+  const finish = (row: LineView, tone: "good" | "warn", note: string) => {
     const id = lineId(row);
     const g = groups.find((x) => x.rows.some((r) => lineId(r) === id)) ?? groups[0];
     const index = Math.max(0, g?.rows.findIndex((r) => lineId(r) === id) ?? 0);
     setLinger((cur) => ({ ...cur, [id]: { row, group: g?.key ?? "", index } }));
     set(id, { kind: "done", tone, note });
-    setTimeout(() => set(id, { kind: "leaving", tone, note }), 1400);
+    setTimeout(() => set(id, { kind: "leaving", tone, note }), 800);
     setTimeout(() => {
       setGone((x) => new Set(x).add(id));
       setLinger((cur) => {
@@ -432,7 +436,7 @@ export function ChecklistRows({
       });
       set(id, null);
       startRefresh(() => router.refresh());
-    }, 1800);
+    }, 1100);
   };
 
   const undo = (id: string, keys: string[]) => {
@@ -450,7 +454,7 @@ export function ChecklistRows({
     });
   };
 
-  const check = async (row: CustomerRowView) => {
+  const check = async (row: LineView) => {
     const id = lineId(row);
     set(id, { kind: "checking" });
     const results = await checkOffManyAction(row.items.map((i) => i.key));
@@ -511,7 +515,7 @@ export function ChecklistRows({
           <section key={g.key} aria-label={g.title}>
             <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
               <h2 className="text-[15px] font-semibold text-ink">
-                {g.title} <span className="font-normal text-ink-3">· {g.rows.length.toLocaleString()}</span>
+                {g.title} <span className="font-normal text-ink-3">· {(g.rows.length + (g.hidden ?? 0)).toLocaleString()}</span>
               </h2>
               {g.note && <p className="text-[12px] text-ink-3">{g.note}</p>}
             </div>
@@ -573,9 +577,9 @@ export function ChecklistRows({
                           <li key={i.key}>
                             <span className="font-medium">{i.title}</span>
                             {i.detail && <span className="text-ink-2"> · {keepDatesTogether(i.detail)}</span>}
-                            {(i.recordLabel !== r.recordLabel || i.url !== r.url) && <span className="text-[12px] whitespace-nowrap text-ink-3"> · {i.recordLabel}</span>}
+                            {i.otherRecord && <span className="text-[12px] whitespace-nowrap text-ink-3"> · {i.otherRecord}</span>}
                             {several && mode === "actions" && i.dueLabel !== r.dueLabel && (
-                              <span className={cn("text-[12px] whitespace-nowrap", i.group === "overdue" ? "text-bad-ink" : "text-ink-3")}> · {i.dueLabel}</span>
+                              <span className={cn("text-[12px] whitespace-nowrap", i.overdue ? "text-bad-ink" : "text-ink-3")}> · {i.dueLabel}</span>
                             )}
                           </li>
                         ))}
@@ -638,6 +642,14 @@ export function ChecklistRows({
                 );
               })}
             </ul>
+            {(g.hidden ?? 0) > 0 && g.moreHref && (
+              <p className="mt-2 text-[13px] text-ink-3">
+                Showing the first {g.rows.length.toLocaleString()}.{" "}
+                <Link href={g.moreHref} scroll={false} className="font-medium text-series-1 hover:underline">
+                  Show {Math.min(g.hidden ?? 0, MORE_STEP).toLocaleString()} more
+                </Link>
+              </p>
+            )}
           </section>
         ))}
 

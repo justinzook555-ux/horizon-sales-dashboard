@@ -1,5 +1,6 @@
 import type { ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity, Lead } from "@/lib/domain/types";
+import { formatInTz } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
 import { addDaysToKey, businessDayDeadline, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { DAY_MS, type Scope } from "./common";
@@ -245,7 +246,7 @@ function tally(acts: Activity[]): string {
 }
 
 function day(d: Date, tz: string): string {
-  return d.toLocaleDateString("en-US", { timeZone: tz, month: "short", day: "numeric" });
+  return formatInTz(d, tz, { month: "short", day: "numeric" });
 }
 
 function noProof(found: string, since: Date, tz: string, others: Activity[]): string {
@@ -383,7 +384,7 @@ export function returnCallTask(ctx: MetricContext, c: Activity): ChecklistTask |
     { kind: "call", id: c.id, action: "return_call", milestone: null },
     {
       title: "Return this missed call",
-      detail: `${c.result === "voicemail" ? "Voicemail" : "Missed call"} ${c.occurredAt.toLocaleString("en-US", { timeZone: ctx.cal.timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`,
+      detail: `${c.result === "voicemail" ? "Voicemail" : "Missed call"} ${formatInTz(c.occurredAt, ctx.cal.timezone, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`,
       proof: "A call back to this customer or number (an outbound call, or a call that connected). An email doesn't count.",
       openedAt: c.occurredAt,
       due: null,

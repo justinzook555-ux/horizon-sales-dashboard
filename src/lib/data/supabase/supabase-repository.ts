@@ -666,13 +666,20 @@ export class SupabaseRepository implements DataRepository {
       return query;
     };
     if (q.keys) {
-      const out: StoredTask[] = [];
-      for (const part of chunks(q.keys, 100)) {
-        const { data, error } = await build().in("key", part);
-        if (error) throw new Error(error.message);
-        out.push(...(data ?? []).map(rowToTask));
-      }
-      return out;
+      // A few reads at a time rather than one after another: each is a round trip.
+      const parts = chunks(q.keys, 100);
+      const out: StoredTask[][] = new Array(parts.length);
+      let next = 0;
+      const worker = async () => {
+        while (next < parts.length) {
+          const i = next++;
+          const { data, error } = await build().in("key", parts[i]);
+          if (error) throw new Error(error.message);
+          out[i] = (data ?? []).map(rowToTask);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(6, parts.length) }, worker));
+      return out.flat();
     }
     const rows = await fetchAll<Row>((a, b) => build().order("key").range(a, b));
     return rows.map(rowToTask);

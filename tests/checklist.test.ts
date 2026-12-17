@@ -565,5 +565,20 @@ describe("one line per customer, with the last touch point", () => {
     const item = l.items.find((i) => i.key === K.fu(O1, "day7"))!;
     expect(item).toMatchObject({ group: "today", dueLabel: "By the end of today", detail: "Around day 7: Dec 14 – Dec 18" });
   });
+
+  it("the browser gets a slim copy of each line: what the page shows, nothing more", async () => {
+    const O2 = await secondQuote();
+    const [l] = await line(repA, "Quote One");
+    const v = svc.toLineView(l);
+    expect(v).toMatchObject({ key: l.key, customerName: "Quote One", group: "today", dueLabel: "By 5:00 PM today", canAct: true });
+    expect(v.items.map((i) => i.key)).toEqual([K.fu(O2, "day2"), K.fu(O1, "day7")]);
+    // The line's own record isn't repeated on its first item; the other quote names its own.
+    expect(v.items[0].otherRecord).toBeNull();
+    expect(v.items[1].otherRecord).toBe(l.items[1].recordLabel);
+    expect(v.items.every((i) => i.overdue === false)).toBe(true);
+    // Working fields stay on the server.
+    expect(Object.keys(v.items[0]).sort()).toEqual(["detail", "dueLabel", "key", "otherRecord", "overdue", "title"]);
+    if (v.lastTouch) expect(Object.keys(v.lastTouch).sort()).toEqual(["ago", "text", "when"]);
+  });
 });
 
