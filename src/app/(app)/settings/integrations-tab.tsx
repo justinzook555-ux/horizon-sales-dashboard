@@ -304,7 +304,7 @@ export async function IntegrationsTab({ viewer }: { viewer: Viewer }) {
               {d.checklist.map((c) => (
                 <TR key={c.name}>
                   <TD className="font-mono text-[12px]">{c.name}</TD>
-                  <TD className="text-[12px] text-ink-2">{{ always: "Always", live: "Live data", salesforce: "Salesforce", quickbooks: "QuickBooks", summaries: "Email summaries" }[c.needed]}</TD>
+                  <TD className="text-[12px] text-ink-2">{{ always: "Always", live: "Live data", salesforce: "Salesforce", quickbooks: "QuickBooks", summaries: "Optional" }[c.needed]}</TD>
                   <TD>
                     {c.set ? (
                       <span className="inline-flex items-center gap-1 text-[12px] text-good-ink">

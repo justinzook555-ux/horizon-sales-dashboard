@@ -3,22 +3,26 @@ import { after } from "next/server";
 import type { DataRepository } from "@/lib/data/repository";
 import { SUMMARY_MAX_ATTEMPTS, SUMMARY_RETRY_MS, type ActivitySummary, type SummaryClaim } from "@/lib/data/summary-types";
 import type { Activity } from "@/lib/domain/types";
-import { summariesConfigured } from "@/lib/env";
+import { env, summariesConfigured } from "@/lib/env";
 import { formatInTz } from "@/lib/format";
-import { SummariesUnavailable, summarizeMessage, type SummaryInput, type SummaryResult } from "@/lib/integrations/anthropic/summarize";
+import { SummariesUnavailable, summarizeMessage } from "@/lib/integrations/anthropic/summarize";
 import { SalesforceClient } from "@/lib/integrations/salesforce/client";
 import { fetchMessageTexts, type MessageText } from "@/lib/integrations/salesforce/message-text";
 import { isLoggedCall } from "@/lib/metrics/checklist";
+import { excerptSummary } from "@/lib/summaries/excerpt";
 import { latestMessage } from "@/lib/summaries/latest-message";
+import type { SummaryInput, SummaryResult } from "@/lib/summaries/types";
 
 /**
- * The Action Center's "Last email" line: one sentence saying what the last
- * email (or the notes of a logged call) said.
+ * The Action Center's "Last email" line: what the last email (or the notes
+ * of a logged call) actually said. By default (free) that is the sentence
+ * or two carrying its point, in the writer's own words (see excerpt.ts);
+ * if ANTHROPIC_API_KEY is ever set, Claude writes one sentence instead.
  *
  * Pages only read summaries that already exist; anything missing is written
  * in the background after the page is sent, so nobody waits for it. Each
  * activity is summarized once. The text is read from Salesforce (read-only)
- * and only the sentence is kept.
+ * and only the short summary is kept.
  */
 
 /** A last touch that can be summarized, and what the summary needs to know. */
@@ -63,6 +67,8 @@ export async function readSummaries(repo: DataRepository, ids: string[]): Promis
 
 export interface SummaryDeps {
   summarize: (input: SummaryInput) => Promise<SummaryResult>;
+  /** Emails handled per round; default 8 (Claude takes a few seconds each, an excerpt none). */
+  batch?: number;
   fetchTexts: (emailIds: string[], taskIds: string[]) => Promise<Map<string, MessageText>>;
 }
 
@@ -73,7 +79,7 @@ export interface SummaryRunResult {
   stopped: string | null;
 }
 
-/** Emails handled per round (claimed, read from Salesforce, summarized, saved). */
+/** Emails handled per round (claimed, read from Salesforce, summarized, saved), unless the deps say otherwise. */
 const BATCH = 8;
 /** Summaries written at the same time. */
 const PARALLEL = 4;
@@ -89,14 +95,14 @@ export async function summarizeJobs(
 ): Promise<SummaryRunResult> {
   const result: SummaryRunResult = { done: 0, noText: 0, failed: 0, stopped: null };
   const deps = opts.deps ?? liveDeps();
-  if (!deps) return { ...result, stopped: "Email summaries aren't set up (ANTHROPIC_API_KEY or Salesforce settings missing)." };
+  if (!deps) return { ...result, stopped: "Email summaries need the Salesforce settings." };
   const byId = new Map<string, SummaryJob>();
   for (const j of jobs) if (!byId.has(j.activityId)) byId.set(j.activityId, j);
   const queue = [...byId.values()];
   let handled = 0;
 
   while (queue.length && handled < opts.limit && Date.now() < opts.deadline) {
-    const want = queue.splice(0, Math.min(BATCH, opts.limit - handled));
+    const want = queue.splice(0, Math.min(deps.batch ?? BATCH, opts.limit - handled));
     const claims = await repo.claimActivitySummaries(
       want.map((j) => j.activityId),
       new Date(Date.now() - SUMMARY_RETRY_MS),
@@ -177,10 +183,9 @@ export async function summarizeJobs(
 function liveDeps(): SummaryDeps | null {
   if (!summariesConfigured()) return null;
   const client = new SalesforceClient({ maxApiUsageShare: 0.9 });
-  return {
-    summarize: summarizeMessage,
-    fetchTexts: (emailIds, taskIds) => fetchMessageTexts(client, emailIds, taskIds),
-  };
+  const fetchTexts = (emailIds: string[], taskIds: string[]) => fetchMessageTexts(client, emailIds, taskIds);
+  if (env.anthropicApiKey()) return { summarize: summarizeMessage, fetchTexts };
+  return { summarize: async (input) => excerptSummary(input), fetchTexts, batch: 50 };
 }
 
 const g = globalThis as unknown as { __hzSummarizing?: boolean; __hzSummaryWarned?: Set<string> };
@@ -201,7 +206,7 @@ export function summarizeLater(repo: DataRepository, jobs: SummaryJob[], tz: str
   g.__hzSummarizing = true;
   const run = async () => {
     try {
-      const r = await summarizeJobs(repo, jobs, { limit: 60, deadline: Date.now() + 60_000, tz });
+      const r = await summarizeJobs(repo, jobs, { limit: 150, deadline: Date.now() + 60_000, tz });
       if (r.stopped) warnOnce(`Email summaries paused: ${r.stopped}`);
     } catch (e) {
       console.error("Email summaries failed:", e instanceof Error ? e.message : e);

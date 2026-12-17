@@ -356,27 +356,38 @@ missed.
   line's records, with its date, e.g. "Last call · left a voicemail",
   "Last touch · Sequence email sent". If a quote went out after the last
   contact, it shows "Quote sent".
-- **Email summaries** (the maintainer's decision, 17 December 2026): when
-  the last touch is a personal email (sent or received) or a logged call
-  or conversation with notes, the line says what was actually said, in one
-  sentence written by Claude Opus 5.5 (Anthropic), e.g. "Last email ·
-  Dec 3: Sam sent the revised price for the 12×24 barn and asked whether
-  they want to order before the price change." How it works:
+- **Email summaries** (the maintainer's decisions, 17 December 2026: show
+  what was actually said, at no cost): when the last touch is a personal
+  email (sent or received) or a logged call or conversation with notes, the
+  line shows the sentence or two that carry its point, in the writer's own
+  words, e.g. "Last email · Dec 3 (14 days ago): Pat wrote: “Can you hold
+  the price until March? We'd also like delivery included.”" How it works:
   - The email's text (or the call's notes) is read from Salesforce,
     read-only, only for the lines being shown. Only the newest message is
     used: earlier messages quoted below "On … wrote:" or "From: … Sent:"
     are cut off, and very long messages are capped at 8,000 characters.
-  - The text is sent to Anthropic to write the sentence. Only the sentence
-    is saved (table `activity_summaries`); the email text itself is not
-    stored by the dashboard.
-  - Each email is summarized once, in the background, so the page never
-    waits; until the sentence is ready (usually on the next visit), the
-    subject line is shown. If summarizing fails, it is retried after an
-    hour, up to 3 times.
+  - Left out: the greeting, sign-off, signature, "Sent from my iPhone",
+    disclaimers and pleasantries ("Hope you're well", "Let me know if you
+    have any questions"). If what's left is longer than 200 characters,
+    the sentence with a question, price, size, date or order detail is
+    kept, with the opening sentence when it fits; anything longer is cut
+    with "…". Links show as "(link)".
+  - Who wrote it: the salesperson's first name for a sent email; the
+    customer's first name for a received one when the customer is a person
+    ("The customer" for a company or an unknown name). Call notes are shown
+    as written.
+  - Nothing is sent to any outside service. Only the short excerpt is
+    saved (table `activity_summaries`), not the whole email.
+  - Each email is handled once, in the background, so the page never
+    waits; until it's ready (usually on the next visit), the subject line
+    is shown. An email with no text (only a greeting and signature, or an
+    attachment) keeps showing its subject line. If reading fails, it is
+    retried after an hour, up to 3 times.
   - Not summarized: sequence and mass emails, automated emails and
     RingCentral calls (their outcome, like "left a voicemail", is shown).
-  - Needs `ANTHROPIC_API_KEY` in Vercel. Without it, the subject line is
-    shown, as before.
+  - Optional and paid: with `ANTHROPIC_API_KEY` set in Vercel, Claude
+    (Anthropic) rewrites each new one as one sentence instead, and the
+    email's newest message is then sent to Anthropic. It is not set.
 - **Order:** **Today's tasks** first (due today, plus anything postponed to
   today), then Overdue, then Coming up; a line goes where its most pressing
   item belongs. Today's tasks always shows, with "Nothing due today" when

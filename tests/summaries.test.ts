@@ -14,6 +14,7 @@ vi.mock("next/server", () => ({ after: (fn: () => unknown) => void fn() }));
 
 const { latestMessage, MAX_MESSAGE_CHARS } = await import("@/lib/summaries/latest-message");
 const { cleanSummary, SummariesUnavailable } = await import("@/lib/integrations/anthropic/summarize");
+const { excerptSummary, personFirstName, EXCERPT_MAX_CHARS } = await import("@/lib/summaries/excerpt");
 const { summaryJobFor, summarizeJobs } = await import("@/lib/services/summaries");
 const { DemoRepository, resetDemoState } = await import("@/lib/data/demo/demo-repository");
 const { SUMMARY_MAX_ATTEMPTS } = await import("@/lib/data/summary-types");
@@ -22,8 +23,8 @@ type Input = Parameters<Deps["summarize"]>[0];
 
 describe("the newest message in an email", () => {
   it("drops the quoted reply chain (Gmail and Apple Mail)", () => {
-    const text = "Hi Pat,\nAttached is the updated layout with the 12' lean-to.\n\nThanks,\nDavid\n\nOn Tue, Dec 1, 2026 at 9:14 AM Pat Morgan <pat@example.com>\nwrote:\n> Can you add a lean-to?\n> Thanks";
-    expect(latestMessage(text)).toBe("Hi Pat,\nAttached is the updated layout with the 12' lean-to.\n\nThanks,\nDavid");
+    const text = "Hi Pat,\nAttached is the updated layout with the 12' lean-to.\n\nThanks,\nChris\n\nOn Tue, Dec 1, 2026 at 9:14 AM Pat Morgan <pat@example.com>\nwrote:\n> Can you add a lean-to?\n> Thanks";
+    expect(latestMessage(text)).toBe("Hi Pat,\nAttached is the updated layout with the 12' lean-to.\n\nThanks,\nChris");
   });
 
   it("drops Outlook's quoted header and separator", () => {
@@ -34,8 +35,8 @@ describe("the newest message in an email", () => {
   });
 
   it("keeps only the body of an email logged from Outlook, without image placeholders", () => {
-    const logged = "To: pat@example.com\nCC: \nAttachment: layout.pdf\n\nSubject: RE: Horse Barn\nBody:\nPrice is held until Jan 15. [cid:image001.png@01DB]\n\n\n\nDavid";
-    expect(latestMessage(logged)).toBe("Price is held until Jan 15.\n\nDavid");
+    const logged = "To: pat@example.com\nCC: \nAttachment: layout.pdf\n\nSubject: RE: Horse Barn\nBody:\nPrice is held until Jan 15. [cid:image001.png@01DB]\n\n\n\nChris";
+    expect(latestMessage(logged)).toBe("Price is held until Jan 15.\n\nChris");
   });
 
   it("has nothing to summarize when there is no text, and caps a very long message", () => {
@@ -52,6 +53,48 @@ describe("the summary sentence", () => {
     expect(cleanSummary("NO_CONTENT")).toBeNull();
     expect(cleanSummary("")).toBeNull();
     expect(cleanSummary("a".repeat(400))).toHaveLength(298);
+  });
+});
+
+describe("the free summary: what the email said, in the writer's own words", () => {
+  const said = (kind: "email_inbound" | "email_outbound" | "call_notes", raw: string, customerName = "Pat Morgan") => {
+    const r = excerptSummary({ kind, repName: "Alex Carter", customerName, date: "Dec 3, 2026", subject: "RE: Horse Barn", text: latestMessage(raw) });
+    return r.status === "done" ? r.summary : r.status;
+  };
+
+  it("leaves out the greeting, sign-off, signature and older replies, and names who wrote it", () => {
+    const reply = "Hi Alex,\n\nThanks for sending the quote over. Can you hold the price until March? We'd also like delivery included if possible.\n\nThanks,\nPat Morgan\n555-201-3344\n\nOn Tue, Dec 1, 2026 at 9:14 AM Alex Carter <alex@example.com> wrote:\n> Here is your quote";
+    expect(said("email_inbound", reply)).toBe("Pat wrote: “Thanks for sending the quote over. Can you hold the price until March? We'd also like delivery included if possible.”");
+    expect(said("email_inbound", "Sounds good. Let's do March.\n\nSent from my iPhone")).toBe("Pat wrote: “Sounds good. Let's do March.”");
+    expect(said("email_outbound", "Pat,\nThe 3D drawing is attached. What day works for a call?\n\nBest regards,\nAlex")).toBe("Alex wrote: “The 3D drawing is attached. What day works for a call?”");
+    expect(said("call_notes", "Spoke with Pat, they want a 12x24 instead. Permit still pending.")).toBe("“Spoke with Pat, they want a 12x24 instead. Permit still pending.”");
+  });
+
+  it("drops pleasantries, but a one-word reply is still what was said", () => {
+    const text = "Good morning Pat,\n\nI hope you had a great Thanksgiving! The revised quote is attached. Let me know if you have any questions.\n\nThanks,\nAlex";
+    expect(said("email_outbound", text)).toBe("Alex wrote: “The revised quote is attached.”");
+    expect(said("email_inbound", "Thanks!\n\nPat")).toBe("Pat wrote: “Thanks!”");
+    expect(said("email_inbound", "Hi Alex,\n\nThanks,\nPat")).toBe("no_text");
+    expect(said("email_inbound", "")).toBe("no_text");
+  });
+
+  it("keeps a long email short, preferring the questions, prices and details", () => {
+    const long =
+      "Hello Alex, I'm interested in a 24x36 garage with two roll-up doors. My budget is around $40,000. It's a bit sloped where it would go, and the ground there is soft after it rains, so we would probably need some work done first. We'd want it done before summer if possible, ideally by the end of May. Also do you offer rent to own on garages that size?\n\nThank you so much,\nPat Morgan\nCONFIDENTIALITY NOTICE: This email is intended only for the recipient.";
+    const r = said("email_inbound", long);
+    expect(r).toBe("Pat wrote: “I'm interested in a 24x36 garage with two roll-up doors. My budget is around $40,000.”");
+    const ramble = said("email_inbound", `${"We talked it over at length with the family and the neighbours and everyone had an opinion about it ".repeat(4)}and we still can't decide.`);
+    expect(ramble.length).toBeLessThanOrEqual("Pat wrote: “”".length + EXCERPT_MAX_CHARS);
+    expect(ramble.endsWith("…”")).toBe(true);
+  });
+
+  it("uses the customer's first name only when the name is a person's", () => {
+    expect(personFirstName("Pat Morgan")).toBe("Pat");
+    expect(personFirstName("JOHN SMITH")).toBe("John");
+    expect(personFirstName("Green Acres Farm LLC")).toBeNull();
+    expect(personFirstName("Unknown caller")).toBeNull();
+    expect(personFirstName("Mr. Morgan")).toBeNull();
+    expect(said("email_inbound", "Yes, please go ahead.", "Green Acres Farm LLC")).toBe("The customer wrote: “Yes, please go ahead.”");
   });
 });
 
@@ -171,5 +214,11 @@ describe("writing summaries", () => {
     const r = await run([job("E1")], { summarize, fetchTexts: broken });
     expect(r).toMatchObject({ failed: 1, stopped: "Couldn't read email text from Salesforce: INVALID_FIELD: TextBody" });
     expect(sent).toHaveLength(0);
+  });
+
+  it("reads many emails per round when the summary is free", async () => {
+    const jobs = Array.from({ length: 60 }, (_, i) => job(`B${i}`));
+    await summarizeJobs(repo, jobs, { limit: 150, deadline: Date.now() + 10_000, tz, deps: { summarize, fetchTexts, batch: 50 } });
+    expect(reads.map((r) => r.emailIds.length)).toEqual([50, 10]);
   });
 });

@@ -100,12 +100,13 @@ All of these go in Vercel → Project → **Settings → Environment Variables**
   Paste it into Vercel as `CRON_SECRET`, and the same value into GitHub as
   the `CRON_SECRET` Actions secret (Deployment → "Turning on the daytime
   refresh"). Don't save it anywhere else.
-- `ANTHROPIC_API_KEY` (optional): lets the Action Center summarize each
-  customer's last email in one sentence (Claude Opus 5.5). Make one at
-  https://console.anthropic.com → **API Keys** → **Create Key**, and paste
-  it only into Vercel. The email's newest message is sent to Anthropic;
-  only the sentence is saved. Without it, the email's subject line is
-  shown. Costs roughly 1–2 cents per email summarized.
+- `ANTHROPIC_API_KEY` (optional, paid; not used today): the Action Center
+  already shows what each customer's last email said, free, in the
+  writer's own words. With this key, Claude (Anthropic) rewrites it as one
+  sentence instead, at roughly 1–2 cents per email, and the email's newest
+  message is sent to Anthropic. Make one at https://console.anthropic.com
+  → **API Keys** → **Create Key** (billing must be set up), and paste it
+  only into Vercel.
 - `DATA_MODE`: `live` (set when the Vercel project is created). Without it
   the site shows labelled demo data with no passcode, which must not be
   published.

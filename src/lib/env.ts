@@ -36,7 +36,7 @@ export const env = {
   quickbooksRedirectUri: () => str("QUICKBOOKS_REDIRECT_URI"),
 
   tokenEncryptionKey: () => str("TOKEN_ENCRYPTION_KEY"),
-  /** Anthropic API key for the Action Center's one-line email summaries (optional). */
+  /** Optional Anthropic API key: Claude writes the Action Center's "Last email" summaries instead of the free excerpt. */
   anthropicApiKey: () => str("ANTHROPIC_API_KEY"),
   cronSecret: () => str("CRON_SECRET"),
 };
@@ -49,9 +49,9 @@ export function salesforceConfigured(): boolean {
   return Boolean(env.salesforceLoginUrl() && env.salesforceClientId() && env.salesforceClientSecret());
 }
 
-/** Email summaries need Salesforce (for the text) and an Anthropic key. */
+/** Email summaries need Salesforce (for the text). The Anthropic key is optional. */
 export function summariesConfigured(): boolean {
-  return salesforceConfigured() && env.anthropicApiKey() !== null;
+  return salesforceConfigured();
 }
 
 export function quickbooksConfigured(): boolean {
@@ -95,6 +95,6 @@ export function configurationChecklist(): EnvCheck[] {
     row("QUICKBOOKS_REDIRECT_URI", "quickbooks", "The dashboard's address + /api/quickbooks/callback, registered in the Intuit app."),
     row("QUICKBOOKS_ENVIRONMENT", "quickbooks", "\"production\" (default) or \"sandbox\" for testing."),
     row("TOKEN_ENCRYPTION_KEY", "quickbooks", "Encrypts stored QuickBooks tokens (secret)."),
-    row("ANTHROPIC_API_KEY", "summaries", "Anthropic API key (secret) for the one-line \"Last email\" summaries in the Action Center. Without it, the subject line is shown."),
+    row("ANTHROPIC_API_KEY", "summaries", "Optional, paid. Anthropic API key (secret): Claude rewrites each \"Last email\" in the Action Center as one sentence. Without it (free), the email's key sentences are shown in the writer's own words."),
   ];
 }
