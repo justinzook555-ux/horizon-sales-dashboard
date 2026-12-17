@@ -357,24 +357,12 @@ function lineId(r: LineView): string {
   return `${r.key}#${r.items.map((i) => i.key).join(",")}`;
 }
 
-/** "Dec 12 – Dec 16" never breaks between a month and its day. */
-function keepDatesTogether(text: string): string {
-  return text.replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})\b/g, "$1\u00a0$2");
-}
-
-/** What was last communicated with the customer, in place of the old score notes. */
+/** What was last said with the customer: "Last email · Dec 3 (14 days ago): Pat asked whether the price holds until March." */
 function LastTouch({ touch }: { touch: LineView["lastTouch"] }) {
+  if (!touch) return <p className="mt-1 text-[13px] text-ink-3">No contact recorded yet</p>;
   return (
-    <p className="mt-1.5 text-[13px] leading-snug text-ink-2">
-      <span className="font-semibold text-ink">Last touch</span>
-      {touch ? (
-        <>
-          {" "}
-          · {touch.when} <span className="text-ink-3">({touch.ago.toLowerCase()})</span>: {touch.text}
-        </>
-      ) : (
-        " · No contact recorded yet"
-      )}
+    <p className="mt-1 text-[13px] leading-snug text-ink-2">
+      <span className="font-semibold text-ink">{touch.label}</span> · {touch.when} <span className="text-ink-3">({touch.ago.toLowerCase()})</span>: {touch.text}
     </p>
   );
 }
@@ -530,7 +518,7 @@ export function ChecklistRows({
                   <li
                     key={id}
                     className={cn(
-                      "grid grid-cols-[2rem_1fr] gap-x-3 gap-y-2 px-4 py-3.5 transition-all duration-300 md:grid-cols-[2rem_minmax(0,1fr)_minmax(0,1.8fr)_9.5rem_auto] md:items-start",
+                      "grid grid-cols-[2rem_1fr] gap-x-3 gap-y-2 px-4 py-3.5 transition-all duration-300 md:grid-cols-[2rem_minmax(0,1fr)_9.5rem_auto] md:items-start",
                       p?.kind === "leaving" && "-translate-x-2 opacity-0",
                       done && (p.tone === "good" ? "bg-good-wash/60" : "bg-warn-wash/60"),
                     )}
@@ -554,36 +542,23 @@ export function ChecklistRows({
                       </button>
                     </div>
 
-                    <div className={cn("min-w-0", done && "line-through decoration-2")}>
-                      <p className="truncate text-[15px] font-semibold text-ink">
+                    <div className="min-w-0">
+                      <p className={cn("text-[15px] font-semibold text-ink", done && "line-through decoration-2")}>
                         {r.url ? (
-                          <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">
+                          <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline" title="Open in Salesforce">
                             {r.customerName}
+                            <ExternalLink className="ml-1 inline size-3.5 align-[-2px] text-ink-3" aria-hidden />
                           </a>
                         ) : (
                           r.customerName
                         )}
+                        {showRep && <span className="ml-2 text-[12px] font-normal text-ink-3">{r.repName}</span>}
                       </p>
-                      <p className="truncate text-[12px] text-ink-3">
-                        {r.recordLabel}
-                        {showRep ? ` · ${r.repName}` : ""}
-                      </p>
-                      {r.stage && <p className="truncate text-[12px] text-ink-3">{r.stage}</p>}
-                    </div>
-
-                    <div className="col-start-2 min-w-0 md:col-start-auto">
-                      <ul className={cn("space-y-0.5 text-[14px] text-ink", done && "line-through decoration-2")}>
-                        {r.items.map((i) => (
-                          <li key={i.key}>
-                            <span className="font-medium">{i.title}</span>
-                            {i.detail && <span className="text-ink-2"> · {keepDatesTogether(i.detail)}</span>}
-                            {i.otherRecord && <span className="text-[12px] whitespace-nowrap text-ink-3"> · {i.otherRecord}</span>}
-                            {several && mode === "actions" && i.dueLabel !== r.dueLabel && (
-                              <span className={cn("text-[12px] whitespace-nowrap", i.overdue ? "text-bad-ink" : "text-ink-3")}> · {i.dueLabel}</span>
-                            )}
-                          </li>
+                      <div className={cn("mt-0.5 space-y-0.5 text-[14px] text-ink", done && "line-through decoration-2")}>
+                        {r.todo.map((t) => (
+                          <p key={t}>{t}</p>
                         ))}
-                      </ul>
+                      </div>
                       {done ? (
                         <p className={cn("mt-1 text-[12px] font-medium", p.tone === "good" ? "text-good-ink" : "text-warn-ink")}>{p.note}</p>
                       ) : (
@@ -627,14 +602,6 @@ export function ChecklistRows({
                         <Button size="xs" variant="outline" onClick={() => setLater(r)} disabled={p !== undefined}>
                           <CalendarClock aria-hidden />
                           {mode === "scheduled" ? "Change date" : "Follow Up Later"}
-                        </Button>
-                      )}
-                      {r.url && (
-                        <Button size="xs" variant="ghost" asChild>
-                          <a href={r.url} target="_blank" rel="noreferrer" aria-label={`Open ${r.customerName} in Salesforce`}>
-                            Salesforce
-                            <ExternalLink aria-hidden />
-                          </a>
                         </Button>
                       )}
                     </div>

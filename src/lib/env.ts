@@ -36,6 +36,8 @@ export const env = {
   quickbooksRedirectUri: () => str("QUICKBOOKS_REDIRECT_URI"),
 
   tokenEncryptionKey: () => str("TOKEN_ENCRYPTION_KEY"),
+  /** Anthropic API key for the Action Center's one-line email summaries (optional). */
+  anthropicApiKey: () => str("ANTHROPIC_API_KEY"),
   cronSecret: () => str("CRON_SECRET"),
 };
 
@@ -45,6 +47,11 @@ export function supabaseConfigured(): boolean {
 
 export function salesforceConfigured(): boolean {
   return Boolean(env.salesforceLoginUrl() && env.salesforceClientId() && env.salesforceClientSecret());
+}
+
+/** Email summaries need Salesforce (for the text) and an Anthropic key. */
+export function summariesConfigured(): boolean {
+  return salesforceConfigured() && env.anthropicApiKey() !== null;
 }
 
 export function quickbooksConfigured(): boolean {
@@ -60,7 +67,7 @@ export function salesforceRecordUrl(objectName: string, id: string): string | nu
 export interface EnvCheck {
   name: string;
   set: boolean;
-  needed: "always" | "live" | "salesforce" | "quickbooks";
+  needed: "always" | "live" | "salesforce" | "quickbooks" | "summaries";
   purpose: string;
 }
 
@@ -88,5 +95,6 @@ export function configurationChecklist(): EnvCheck[] {
     row("QUICKBOOKS_REDIRECT_URI", "quickbooks", "The dashboard's address + /api/quickbooks/callback, registered in the Intuit app."),
     row("QUICKBOOKS_ENVIRONMENT", "quickbooks", "\"production\" (default) or \"sandbox\" for testing."),
     row("TOKEN_ENCRYPTION_KEY", "quickbooks", "Encrypts stored QuickBooks tokens (secret)."),
+    row("ANTHROPIC_API_KEY", "summaries", "Anthropic API key (secret) for the one-line \"Last email\" summaries in the Action Center. Without it, the subject line is shown."),
   ];
 }

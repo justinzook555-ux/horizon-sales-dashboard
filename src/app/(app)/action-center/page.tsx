@@ -10,7 +10,7 @@ import { NativeSelect } from "@/components/ui/input";
 import { canExport } from "@/lib/auth/permissions";
 import { LINES_SHOWN, MORE_STEP, dayLabel } from "@/lib/checklist-text";
 import { requireViewer } from "@/lib/auth/session";
-import { getChecklistPage, toLineView, type CompletedView, type CustomerRowView, type RowView, type Tab } from "@/lib/services/checklist";
+import { getChecklistPage, lineSummaries, toLineView, type CompletedView, type CustomerRowView, type RowView, type Tab } from "@/lib/services/checklist";
 import type { SearchParams } from "@/lib/services/filters";
 import { cn } from "@/lib/utils";
 
@@ -41,18 +41,21 @@ function linesShown(v: unknown): number {
 }
 
 /** The first `shown` lines of a section; the rest stay on the server until asked for. */
-function section(key: string, rows: CustomerRowView[], shown: number, more: (n: number) => string) {
-  return { key, rows: rows.slice(0, shown).map(toLineView), hidden: Math.max(0, rows.length - shown), moreHref: more(shown + MORE_STEP) };
+function section(key: string, rows: CustomerRowView[], shown: number, more: (n: number) => string, summaries: Map<string, string>) {
+  return { key, rows: rows.slice(0, shown).map((r) => toLineView(r, summaries)), hidden: Math.max(0, rows.length - shown), moreHref: more(shown + MORE_STEP) };
 }
 
-function groupRows(rows: CustomerRowView[], shown: number, more: (n: number) => string): RowGroup[] {
+const GROUPS = ["today", "overdue", "upcoming"] as const;
+
+function groupRows(rows: CustomerRowView[], shown: number, more: (n: number) => string, summaries: Map<string, string>): RowGroup[] {
   // Today's tasks always lead the list, even when there are none.
-  return (["today", "overdue", "upcoming"] as const).map((g) => ({
+  return GROUPS.map((g) => ({
     ...section(
       g,
       rows.filter((r) => r.group === g),
       shown,
       more,
+      summaries,
     ),
     title: GROUP_TITLE[g],
     note: GROUP_NOTE[g],
@@ -99,6 +102,10 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
   const eventFilter = typeof sp.event === "string" ? sp.event : "";
   const shown = linesShown(sp.n);
   const more = (n: number) => href({ tab: tab === "actions" ? null : tab, n: String(n) });
+  // "Last email" summaries for the lines on screen (missing ones are written after the page is sent).
+  const summaries = await lineSummaries(
+    tab === "actions" ? GROUPS.flatMap((g) => d.customers.filter((r) => r.group === g).slice(0, shown)) : tab === "scheduled" ? d.scheduledCustomers.slice(0, shown) : [],
+  );
 
   const tabs: { key: Tab; label: string; count: number | null; alert?: boolean }[] = [
     { key: "actions", label: d.ownOnly ? "My Actions" : "Actions", count: counts.actions + counts.clarifications },
@@ -171,7 +178,7 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
             </section>
           )}
           <ChecklistRows
-            groups={groupRows(d.customers, shown, more)}
+            groups={groupRows(d.customers, shown, more, summaries)}
             showRep={showRep}
             reasons={d.reasons}
             today={d.today}
@@ -208,7 +215,7 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
       {tab === "scheduled" && (
         <ChecklistRows
           mode="scheduled"
-          groups={[{ ...section("scheduled", d.scheduledCustomers, shown, more), title: "Scheduled follow-ups", note: "Each comes back to the list by itself on the day shown. The original due date stays on record." }]}
+          groups={[{ ...section("scheduled", d.scheduledCustomers, shown, more, summaries), title: "Scheduled follow-ups", note: "Each comes back to the list by itself on the day shown. The original due date stays on record." }]}
           showRep={showRep}
           reasons={d.reasons}
           today={d.today}

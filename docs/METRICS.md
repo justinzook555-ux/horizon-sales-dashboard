@@ -345,15 +345,38 @@ missed.
   Complete, and one explanation covers the rest (each item then goes to
   review, with its own history). Follow Up Later moves the whole line to
   Scheduled. The counts on the tab and each section are lines (customers).
+- **What each line says** (the maintainer's decision, 17 December 2026, to
+  make lines less busy): the customer's name (it opens the record in
+  Salesforce), one plain instruction per record, for example "Follow up on
+  the $179,730 High Profile Barn quote" (a follow-up and a check-in on the
+  same quote give one instruction), when it's due, and the last touch.
+  The record label, Stage and per-item dates are no longer shown.
 - **Last touch** (in place of "Could earn a point" and "Late: won't change
   the score"): the latest contact recorded with the customer on that
-  line's records, with its date and who did it, e.g. "You called · left a
-  voicemail", "Customer emailed: “Re: your quote”", "You logged a call:
-  “subject”", "Sequence email sent". If a quote went out after the last
-  contact, it shows "Quote sent". Under the customer's name: the
-  opportunity's Stage, or the lead's Status, from Salesforce. Call notes
-  and email text aren't brought in from Salesforce, so the subject line is
-  what is shown.
+  line's records, with its date, e.g. "Last call · left a voicemail",
+  "Last touch · Sequence email sent". If a quote went out after the last
+  contact, it shows "Quote sent".
+- **Email summaries** (the maintainer's decision, 17 December 2026): when
+  the last touch is a personal email (sent or received) or a logged call
+  or conversation with notes, the line says what was actually said, in one
+  sentence written by Claude Opus 5.5 (Anthropic), e.g. "Last email ·
+  Dec 3: Sam sent the revised price for the 12×24 barn and asked whether
+  they want to order before the price change." How it works:
+  - The email's text (or the call's notes) is read from Salesforce,
+    read-only, only for the lines being shown. Only the newest message is
+    used: earlier messages quoted below "On … wrote:" or "From: … Sent:"
+    are cut off, and very long messages are capped at 8,000 characters.
+  - The text is sent to Anthropic to write the sentence. Only the sentence
+    is saved (table `activity_summaries`); the email text itself is not
+    stored by the dashboard.
+  - Each email is summarized once, in the background, so the page never
+    waits; until the sentence is ready (usually on the next visit), the
+    subject line is shown. If summarizing fails, it is retried after an
+    hour, up to 3 times.
+  - Not summarized: sequence and mass emails, automated emails and
+    RingCentral calls (their outcome, like "left a voicemail", is shown).
+  - Needs `ANTHROPIC_API_KEY` in Vercel. Without it, the subject line is
+    shown, as before.
 - **Order:** **Today's tasks** first (due today, plus anything postponed to
   today), then Overdue, then Coming up; a line goes where its most pressing
   item belongs. Today's tasks always shows, with "Nothing due today" when

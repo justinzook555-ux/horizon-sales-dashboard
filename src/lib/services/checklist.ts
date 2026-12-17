@@ -29,7 +29,9 @@ import { buildChecklist, checklistWindowStart, describeActivity, describeTouch, 
 import { addDaysToKey, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { frame } from "./dashboard";
 import { parseFilterState, resolveFilters, type SearchParams } from "./filters";
+import { readSummaries, summarizeLater, summaryJobFor, type SummaryJob } from "./summaries";
 import { loadWorld, type World } from "./world";
+import type { Activity } from "@/lib/domain/types";
 
 /**
  * The Action Center as a daily checklist.
@@ -273,6 +275,10 @@ export interface TouchView {
   ago: string;
   /** For picking the latest across a customer's items. */
   at: number;
+  /** "Last email", "Last call", "Last note", "Last touch". */
+  label: string;
+  /** The email or call notes behind it, when they can be summarized in one sentence. */
+  job: SummaryJob | null;
 }
 
 /**
@@ -306,34 +312,32 @@ export interface CustomerRowView {
   snoozeReason: string | null;
 }
 
-/** One item on a line, as the browser gets it: only what the page shows. */
+/** One item on a line, as the browser gets it (for the explanation dialog). */
 export interface LineItemView {
   key: string;
   title: string;
   detail: string;
-  dueLabel: string;
-  overdue: boolean;
-  /** The item's own record ("Quote · Sheds · $6,000") when it isn't the line's main one. */
-  otherRecord: string | null;
 }
 
 /**
  * A customer's line as the browser gets it. Kept small on purpose: the
  * Action Center can list hundreds of lines, and everything here is sent to
- * the browser twice (as the page and as the data behind it).
+ * the browser twice (as the page and as the data behind it). The line says
+ * what to do and what was last said (the maintainer's request, 17 December
+ * 2026: "just say what to do and then summarize the last email").
  */
 export interface LineView {
   key: string;
   repName: string;
   customerName: string;
-  recordLabel: string;
-  stage: string | null;
   url: string | null;
   group: RowView["group"];
   dueLabel: string;
   daysOverdue: number | null;
+  /** What to do, in plain words: one line per record (usually one). */
+  todo: string[];
   items: LineItemView[];
-  lastTouch: { text: string; when: string; ago: string } | null;
+  lastTouch: { label: string; when: string; ago: string; text: string; summarized: boolean } | null;
   canAct: boolean;
   returned: boolean;
   reopened: boolean;
@@ -343,26 +347,58 @@ export interface LineView {
   snoozeReason: string | null;
 }
 
-export function toLineView(c: CustomerRowView): LineView {
+const TOUCH_LABEL: Partial<Record<Activity["kind"], string>> = {
+  call: "Last call",
+  email_outbound: "Last email",
+  email_inbound: "Last email",
+  conversation: "Last note",
+};
+
+/**
+ * An item's task, naming its quote or lead: "Follow up on this quote" on
+ * "Quote · High Profile Barn · $179,730" reads "Follow up on the $179,730
+ * High Profile Barn quote".
+ */
+export function instruction(item: Pick<RowView, "title" | "recordLabel">): string {
+  const [kind, ...rest] = item.recordLabel.split(" · ");
+  const amount = rest.find((p) => p.startsWith("$")) ?? null;
+  const product = rest.find((p) => !p.startsWith("$")) ?? null;
+  const what = [amount, product].filter(Boolean).join(" ");
+  if (kind === "Quote" && what) {
+    const named = item.title.replace(/\bthis high-value quote\b|\bthis quote\b|\bthe quote\b/, `the ${what} quote`);
+    if (named !== item.title) return named;
+  }
+  if (kind === "Lead" && product && item.title === "Contact this new lead") return `Contact this new ${product} lead`;
+  return item.title;
+}
+
+/** One instruction per record on the line: a follow-up and a check-in on the same quote are one job. */
+function todoFor(c: CustomerRowView): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const i of c.items) {
+    const record = `${i.url ?? ""}|${i.recordLabel}`;
+    if (seen.has(record)) continue;
+    seen.add(record);
+    out.push(instruction(i));
+  }
+  return out;
+}
+
+export function toLineView(c: CustomerRowView, summaries: Map<string, string> = new Map()): LineView {
+  const t = c.lastTouch;
+  const summary = t?.job ? summaries.get(t.job.activityId) : undefined;
   return {
     key: c.key,
     repName: c.repName,
     customerName: c.customerName,
-    recordLabel: c.recordLabel,
-    stage: c.stage,
     url: c.url,
     group: c.group,
     dueLabel: c.dueLabel,
     daysOverdue: c.daysOverdue,
-    items: c.items.map((i) => ({
-      key: i.key,
-      title: i.title,
-      detail: i.detail,
-      dueLabel: i.dueLabel,
-      overdue: i.group === "overdue",
-      otherRecord: i.recordLabel !== c.recordLabel || i.url !== c.url ? i.recordLabel : null,
-    })),
-    lastTouch: c.lastTouch ? { text: c.lastTouch.text, when: c.lastTouch.when, ago: c.lastTouch.ago } : null,
+    todo: todoFor(c),
+    items: c.items.map((i) => ({ key: i.key, title: i.title, detail: i.detail })),
+    lastTouch: t ? { label: t.label, when: t.when, ago: t.ago, text: summary ?? t.text, summarized: summary !== undefined } : null,
     canAct: c.canAct,
     returned: c.returned,
     reopened: c.reopened,
@@ -371,6 +407,25 @@ export function toLineView(c: CustomerRowView): LineView {
     snoozeUntil: c.snoozeUntil,
     snoozeReason: c.snoozeReason,
   };
+}
+
+/**
+ * The "Last email" summaries for the lines a page is about to show. Missing
+ * ones are written after the page is sent (see services/summaries.ts), so
+ * they appear on the next view; until then the line shows the subject.
+ */
+export async function lineSummaries(lines: CustomerRowView[]): Promise<Map<string, string>> {
+  const jobs = lines.map((l) => l.lastTouch?.job).filter((j): j is SummaryJob => !!j);
+  if (!jobs.length) return new Map();
+  const w = await loadWorld();
+  if (w.isDemo) return new Map();
+  const { done, known } = await readSummaries(w.repo, jobs.map((j) => j.activityId));
+  summarizeLater(
+    w.repo,
+    jobs.filter((j) => !known.has(j.activityId)),
+    w.rules.timezone,
+  );
+  return done;
 }
 
 /** Same person, same salesperson: the line a customer's items share. Callers we couldn't match stay on their own lines. */
@@ -559,11 +614,18 @@ export async function getChecklistPage(viewer: Viewer, sp: SearchParams) {
   const touchFor = (t: ChecklistTask): TouchView | null => {
     const a = t.lastTouch;
     if (t.lastQuoteAt && (!a || t.lastQuoteAt.getTime() > a.occurredAt.getTime())) {
-      return { text: "Quote sent", when: fmtWhen(t.lastQuoteAt, tz), ago: ago(t.lastQuoteAt, now, tz), at: t.lastQuoteAt.getTime() };
+      return { text: "Quote sent", when: fmtWhen(t.lastQuoteAt, tz), ago: ago(t.lastQuoteAt, now, tz), at: t.lastQuoteAt.getTime(), label: "Last touch", job: null };
     }
     if (!a) return null;
     // A call logged by hand has its day but no real time.
-    return { text: describeTouch(a, who), when: isLoggedCall(a) ? fmtDay(a.occurredAt, tz) : fmtWhen(a.occurredAt, tz), ago: ago(a.occurredAt, now, tz), at: a.occurredAt.getTime() };
+    return {
+      text: describeTouch(a, who),
+      when: isLoggedCall(a) ? fmtDay(a.occurredAt, tz) : fmtWhen(a.occurredAt, tz),
+      ago: ago(a.occurredAt, now, tz),
+      at: a.occurredAt.getTime(),
+      label: TOUCH_LABEL[a.kind] ?? "Last touch",
+      job: summaryJobFor(a, repName(a.ownerId) === a.ownerId ? "a Horizon salesperson" : repName(a.ownerId), t.customerName),
+    };
   };
 
   const toRow = (t: ChecklistTask, s: StoredTask | undefined): RowView => {

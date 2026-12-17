@@ -178,7 +178,8 @@ export function describeActivity(a: Activity, fallback: Evidence["link"] = null)
 
 /** A subject worth showing: not empty, and not just "Call" or "Email". */
 function quoted(subject: string | null): string {
-  const t = subject?.replace(/\s+/g, " ").trim() ?? "";
+  // Emails logged from Outlook start "Email: " in Salesforce; the label already says it's an email.
+  const t = subject?.replace(/\s+/g, " ").trim().replace(/^Email:\s*/i, "") ?? "";
   if (!t || /^(call|logged call|log a call|outbound call|inbound call|email|phone call)$/i.test(t)) return "";
   return `: “${t.length > 120 ? `${t.slice(0, 117).trimEnd()}…` : t}”`;
 }

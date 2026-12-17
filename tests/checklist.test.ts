@@ -566,19 +566,45 @@ describe("one line per customer, with the last touch point", () => {
     expect(item).toMatchObject({ group: "today", dueLabel: "By the end of today", detail: "Around day 7: Dec 14 – Dec 18" });
   });
 
-  it("the browser gets a slim copy of each line: what the page shows, nothing more", async () => {
+  it("the browser gets a slim copy of each line: what to do and what was last said", async () => {
     const O2 = await secondQuote();
     const [l] = await line(repA, "Quote One");
     const v = svc.toLineView(l);
     expect(v).toMatchObject({ key: l.key, customerName: "Quote One", group: "today", dueLabel: "By 5:00 PM today", canAct: true });
     expect(v.items.map((i) => i.key)).toEqual([K.fu(O2, "day2"), K.fu(O1, "day7")]);
-    // The line's own record isn't repeated on its first item; the other quote names its own.
-    expect(v.items[0].otherRecord).toBeNull();
-    expect(v.items[1].otherRecord).toBe(l.items[1].recordLabel);
-    expect(v.items.every((i) => i.overdue === false)).toBe(true);
+    // Two quotes: one instruction each, naming the quote.
+    expect(v.todo).toEqual([svc.instruction(l.items[0]), svc.instruction(l.items[1])]);
+    expect(v.todo[0]).toBe("Follow up on the $6,000 Sheds quote");
     // Working fields stay on the server.
-    expect(Object.keys(v.items[0]).sort()).toEqual(["detail", "dueLabel", "key", "otherRecord", "overdue", "title"]);
-    if (v.lastTouch) expect(Object.keys(v.lastTouch).sort()).toEqual(["ago", "text", "when"]);
+    expect(Object.keys(v.items[0]).sort()).toEqual(["detail", "key", "title"]);
+    expect(Object.keys(v.lastTouch!).sort()).toEqual(["ago", "label", "summarized", "text", "when"]);
+    // The second quote went out after the last call, so that is the last touch.
+    expect(v.lastTouch).toMatchObject({ label: "Last touch", text: "Quote sent", summarized: false });
+  });
+
+  it("a follow-up and a check-in on the same quote are one thing to do", () => {
+    const item = (title: string) => ({ title, recordLabel: "Quote · High Profile Barn · $179,730", url: "u1" });
+    const line = { items: [item("Follow up on this quote"), item("Check in on this high-value quote")], lastTouch: null } as unknown as Parameters<typeof svc.toLineView>[0];
+    expect(svc.toLineView(line).todo).toEqual(["Follow up on the $179,730 High Profile Barn quote"]);
+  });
+
+  it("each kind of task reads as a plain instruction", () => {
+    const say = (title: string, recordLabel: string) => svc.instruction({ title, recordLabel });
+    expect(say("Check in on this high-value quote", "Quote · High Profile Barn · $179,730")).toBe("Check in on the $179,730 High Profile Barn quote");
+    expect(say("Talk with this customer about the quote", "Quote · Sheds · $6,000")).toBe("Talk with this customer about the $6,000 Sheds quote");
+    expect(say("Follow up on this quote", "Quote")).toBe("Follow up on this quote");
+    expect(say("Contact this new lead", "Lead · Kennels")).toBe("Contact this new Kennels lead");
+    expect(say("Contact this new lead", "Lead")).toBe("Contact this new lead");
+    expect(say("Return this missed call", "Call")).toBe("Return this missed call");
+  });
+
+  it("the last email's summary replaces the subject line once it is written", async () => {
+    const [l] = await line(repA, "Quote One");
+    const touch = { ...l.lastTouch!, label: "Last email", text: "Rep A emailed: “Re: your quote”", job: { activityId: "00T000000000001", from: "email" as const, kind: "email_outbound" as const, repName: "Rep A", customerName: "Quote One", occurredAt: new Date() } };
+    const withTouch = { ...l, lastTouch: touch };
+    expect(svc.toLineView(withTouch).lastTouch).toMatchObject({ label: "Last email", text: "Rep A emailed: “Re: your quote”", summarized: false });
+    const summaries = new Map([["00T000000000001", "Rep sent the revised layout and asked whether the customer wants to hold the price."]]);
+    expect(svc.toLineView(withTouch, summaries).lastTouch).toMatchObject({ text: "Rep sent the revised layout and asked whether the customer wants to hold the price.", summarized: true });
   });
 });
 

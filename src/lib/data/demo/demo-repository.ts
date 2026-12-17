@@ -17,6 +17,7 @@ import type {
 } from "../repository";
 import { demoReps, generateDemoWorld } from "./generator";
 import { isActiveStored, type EventQuery, type NewTaskEvent, type RepPasscode, type StoredTask, type TaskEvent, type TaskQuery } from "../checklist-types";
+import type { ActivitySummary, SummaryClaim } from "../summary-types";
 
 /**
  * In-memory store for demonstration mode. Settings changes last until the
@@ -36,6 +37,7 @@ interface DemoState {
   tasks: Map<string, StoredTask>;
   events: TaskEvent[];
   passcodes: Map<string, RepPasscode>;
+  summaries: Map<string, ActivitySummary>;
 }
 
 const g = globalThis as unknown as { __horizonDemo?: DemoState };
@@ -77,6 +79,7 @@ function state(now: Date): DemoState {
       tasks: new Map(),
       events: [],
       passcodes: new Map(),
+      summaries: new Map(),
     };
   } else if (g.__horizonDemo.dayKey !== dayKey) {
     // New day: extend the generated history; settings are kept.
@@ -247,6 +250,29 @@ export class DemoRepository implements DataRepository {
     return this.signInWindow.tries;
   }
   private signInWindow = { start: 0, tries: 0 };
+
+  // --- Last-email summaries (kept in memory; preview and tests only) ---
+  async getActivitySummaries(ids: string[]) {
+    return ids.flatMap((id) => {
+      const r = this.s.summaries.get(id);
+      return r ? [{ ...r }] : [];
+    });
+  }
+  async claimActivitySummaries(ids: string[], retryBefore: Date, maxAttempts: number): Promise<SummaryClaim[]> {
+    const now = new Date().toISOString();
+    const out: SummaryClaim[] = [];
+    for (const id of new Set(ids)) {
+      const r = this.s.summaries.get(id);
+      const due = !r || ((r.status === "failed" || r.status === "pending") && Date.parse(r.updatedAt) < retryBefore.getTime() && r.attempts < maxAttempts);
+      if (!due) continue;
+      this.s.summaries.set(id, { activityId: id, status: "pending", summary: null, model: null, attempts: r?.attempts ?? 0, updatedAt: now });
+      out.push({ activityId: id, attempts: r?.attempts ?? 0 });
+    }
+    return out;
+  }
+  async saveActivitySummaries(rows: ActivitySummary[]) {
+    for (const r of rows) this.s.summaries.set(r.activityId, { ...r });
+  }
 }
 
 export function resetDemoState() {

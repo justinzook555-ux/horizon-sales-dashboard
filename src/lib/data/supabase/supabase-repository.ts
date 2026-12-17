@@ -23,6 +23,7 @@ import type {
   SyncStatus,
 } from "../repository";
 import type { EventQuery, NewTaskEvent, RepPasscode, StoredTask, TaskEvent, TaskQuery } from "../checklist-types";
+import type { ActivitySummary, SummaryClaim } from "../summary-types";
 
 // --- Action Center checklist rows ---
 
@@ -108,6 +109,18 @@ function rowToEvent(r: Row): TaskEvent {
     body: s(r.body),
     snoozeUntil: s(r.snooze_until),
     evidence: (r.evidence as TaskEvent["evidence"]) ?? null,
+  };
+}
+
+function rowToSummary(r: Row): ActivitySummary {
+  const status = String(r.status);
+  return {
+    activityId: String(r.activity_id),
+    status: status === "done" || status === "no_text" || status === "failed" ? status : "pending",
+    summary: r.summary === null || r.summary === undefined ? null : String(r.summary),
+    model: r.model === null || r.model === undefined ? null : String(r.model),
+    attempts: Number(r.attempts) || 0,
+    updatedAt: String(r.updated_at),
   };
 }
 
@@ -755,6 +768,58 @@ export class SupabaseRepository implements DataRepository {
     const n = Number(data);
     if (!Number.isFinite(n)) throw new Error("Sign-in guard isn't set up.");
     return n;
+  }
+
+  // --- Last-email summaries ---
+  async getActivitySummaries(ids: string[]): Promise<ActivitySummary[]> {
+    const out: ActivitySummary[] = [];
+    for (const part of chunks([...new Set(ids)], 100)) {
+      const { data, error } = await this.db.from("activity_summaries").select("*").in("activity_id", part);
+      if (error) throw new Error(error.message);
+      out.push(...(data ?? []).map(rowToSummary));
+    }
+    return out;
+  }
+
+  async claimActivitySummaries(ids: string[], retryBefore: Date, maxAttempts: number): Promise<SummaryClaim[]> {
+    const now = new Date().toISOString();
+    const claimed: SummaryClaim[] = [];
+    for (const part of chunks([...new Set(ids)], 100)) {
+      // New ones: the insert only succeeds for ids nobody has stored yet.
+      const fresh = await this.db
+        .from("activity_summaries")
+        .upsert(part.map((id) => ({ activity_id: id, status: "pending", attempts: 0, updated_at: now })), { onConflict: "activity_id", ignoreDuplicates: true })
+        .select("activity_id");
+      if (fresh.error) throw new Error(fresh.error.message);
+      const got = new Set((fresh.data ?? []).map((r) => String(r.activity_id)));
+      for (const id of got) claimed.push({ activityId: id, attempts: 0 });
+      // Failed or stuck ones, due another try. The condition is checked again
+      // by the database as each row is changed, so only one caller wins it.
+      const rest = part.filter((id) => !got.has(id));
+      if (!rest.length) continue;
+      const before = retryBefore.toISOString();
+      const retry = await this.db
+        .from("activity_summaries")
+        .update({ status: "pending", updated_at: now })
+        .in("activity_id", rest)
+        .in("status", ["failed", "pending"])
+        .lt("updated_at", before)
+        .lt("attempts", maxAttempts)
+        .select("activity_id, attempts");
+      if (retry.error) throw new Error(retry.error.message);
+      for (const r of retry.data ?? []) claimed.push({ activityId: String(r.activity_id), attempts: Number(r.attempts) || 0 });
+    }
+    return claimed;
+  }
+
+  async saveActivitySummaries(rows: ActivitySummary[]) {
+    for (const part of chunks(rows, 100)) {
+      const { error } = await this.db.from("activity_summaries").upsert(
+        part.map((r) => ({ activity_id: r.activityId, status: r.status, summary: r.summary, model: r.model, attempts: r.attempts, updated_at: r.updatedAt })),
+        { onConflict: "activity_id" },
+      );
+      if (error) throw new Error(error.message);
+    }
   }
 
   async setRepPasscode(p: RepPasscode, actor: string) {

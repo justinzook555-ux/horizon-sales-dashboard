@@ -3,6 +3,7 @@ import type { MeasureKey } from "@/lib/config/metrics";
 import type { Dataset, Role, SalesRep } from "@/lib/domain/types";
 import type { TargetKind, TargetRecord, TargetScope, TargetStatus } from "@/lib/metrics/targets";
 import type { EventQuery, NewTaskEvent, RepPasscode, StoredTask, TaskEvent, TaskQuery } from "./checklist-types";
+import type { ActivitySummary, SummaryClaim } from "./summary-types";
 
 export type SyncSource = "salesforce" | "quickbooks" | "reconcile";
 export type SyncRunStatus = "running" | "success" | "partial" | "failed" | "blocked";
@@ -129,6 +130,16 @@ export interface DataRepository {
    * each counted.
    */
   signInTry(delta: 1 | -1): Promise<number>;
+
+  // --- Last-email summaries (Action Center) ---
+  getActivitySummaries(ids: string[]): Promise<ActivitySummary[]>;
+  /**
+   * Claims activities to summarize: ones with no summary yet, and failed or
+   * stuck ones last touched before `retryBefore` with fewer than `maxAttempts`
+   * tries. Each id is claimed by one caller only, even when two ask at once.
+   */
+  claimActivitySummaries(ids: string[], retryBefore: Date, maxAttempts: number): Promise<SummaryClaim[]>;
+  saveActivitySummaries(rows: ActivitySummary[]): Promise<void>;
 }
 
 /** Switches an administrator can flip in Settings → Integrations. */
