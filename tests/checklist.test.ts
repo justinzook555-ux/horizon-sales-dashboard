@@ -582,3 +582,16 @@ describe("one line per customer, with the last touch point", () => {
   });
 });
 
+
+describe("dates on the Action Center", () => {
+  it("reused formatters give the same text as before, and a bad date can't break the page", async () => {
+    const { formatInTz } = await import("@/lib/format");
+    const d = new Date("2026-12-16T15:04:00Z");
+    const tz = "America/New_York";
+    for (const o of [{ month: "short", day: "numeric" }, { weekday: "short", month: "short", day: "numeric" }, { hour: "numeric", minute: "2-digit" }] as const) {
+      expect(formatInTz(d, tz, o)).toBe(d.toLocaleString("en-US", { timeZone: tz, ...o }));
+    }
+    expect(formatInTz(new Date(Number.NaN), tz, { month: "short", day: "numeric" })).toBe("Invalid Date");
+    expect(formatInTz("not a date", tz, { hour: "numeric" })).toBe("Invalid Date");
+  });
+});
