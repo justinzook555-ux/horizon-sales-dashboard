@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_BUSINESS_RULES } from "@/lib/config/business-rules";
 import type { SyncStatus } from "@/lib/data/repository";
+import type { ChecklistOutcome } from "@/lib/data/checklist-types";
 import type { Dataset } from "@/lib/domain/types";
 import { SNAPSHOT_VERSION, snapshotSig, type SnapshotMeta } from "@/lib/data/snapshot";
 import { dataset, et, lead, REP_A, REPS } from "./helpers";
@@ -24,6 +25,22 @@ const getDataset = vi.fn(() => {
 });
 const noSync = { sources: [], lastSuccessfulSync: null, checkedAt: new Date(0).toISOString() } as unknown as SyncStatus;
 let sync: SyncStatus = noSync;
+const outcome = (key: string): ChecklistOutcome => ({
+  key,
+  repId: REP_A,
+  action: "first_contact",
+  recordType: "Lead",
+  recordId: key,
+  dueAt: "2026-12-14T14:00:00.000Z",
+  firstSeenAt: "2026-12-14T14:00:00.000Z",
+  state: "done",
+  verification: "verified",
+  review: null,
+  snoozeUntil: null,
+  closedReason: null,
+  evidenceKind: "call",
+});
+let outcomes: () => Promise<ChecklistOutcome[]> = async () => [];
 const repo = {
   mode: "live" as const,
   getRules: async () => DEFAULT_BUSINESS_RULES,
@@ -31,8 +48,17 @@ const repo = {
   getTargets: async () => [],
   getSyncStatus: vi.fn(async () => sync),
   getDataset,
+  getChecklistOutcomes: vi.fn((_since: Date) => outcomes()),
 };
 vi.mock("@/lib/data", () => ({ getRepository: () => repo }));
+// Bringing the Action Center up to date in the background (its own tests are in checklist.test.ts).
+const reconciles = vi.hoisted(() => ({ count: 0 }));
+vi.mock("@/lib/services/checklist", () => ({
+  reconcileChecklist: async () => {
+    reconciles.count++;
+    return { tasks: [], stored: new Map() };
+  },
+}));
 
 // The shared copy in Supabase Storage (snapshot-store.ts), kept in memory here.
 type Shared = { meta: SnapshotMeta; data: Dataset };
@@ -68,7 +94,9 @@ vi.mock("@/lib/metrics/context", async (orig) => {
   };
 });
 
-const { loadWorld, clearDatasetCache, warmDatasetCache, RELOAD_WAIT_MS } = await import("@/lib/services/world");
+const { loadWorld, clearDatasetCache, warmDatasetCache, forgetChecklistOutcomes, RELOAD_WAIT_MS, OUTCOMES_REUSE_MS, RECONCILE_EVERY_MS } = await import(
+  "@/lib/services/world"
+);
 
 const copy = (name: string): Dataset => ({ ...dataset({ leads: [lead({ id: name, ownerId: REP_A, createdAt: et("2026-12-01") })] }), isDemo: false });
 const leadIds = (w: Awaited<ReturnType<typeof loadWorld>>) => w.ctx.dataset.leads.map((l) => l.id);
@@ -87,6 +115,9 @@ beforeEach(() => {
   store.metaReads = 0;
   store.copyReads = 0;
   store.down = false;
+  outcomes = async () => [];
+  repo.getChecklistOutcomes.mockClear();
+  reconciles.count = 0;
 });
 afterEach(() => vi.useRealTimers());
 
@@ -310,5 +341,105 @@ describe("the shared copy of the records", () => {
     expect((store.copy as Shared).data.leads.map((l) => l.id)).toEqual(["synced"]);
     expect(leadIds(await loadWorld())).toEqual(["synced"]);
     expect(getDataset).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe("the Action Center items behind the score (Action items done)", () => {
+  const keys = (w: Awaited<ReturnType<typeof loadWorld>>) => w.ctx.checklist?.map((o) => o.key) ?? null;
+
+  it("are read with the records and handed to the measures, limited to the records' date range", async () => {
+    loads.push(async () => copy("one"));
+    outcomes = async () => [outcome("a"), outcome("b")];
+    const w = await loadWorld();
+    expect(keys(w)).toEqual(["a", "b"]);
+    expect(repo.getChecklistOutcomes).toHaveBeenCalledTimes(1);
+    expect(repo.getChecklistOutcomes.mock.calls[0][0].toISOString()).toBe(SINCE);
+  });
+
+  it("can't be read: the page still loads, and the category shows as missing data", async () => {
+    loads.push(async () => copy("one"));
+    outcomes = async () => {
+      throw new Error("relation action_tasks does not exist");
+    };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const w = await loadWorld();
+    errors.mockRestore();
+    expect(leadIds(w)).toEqual(["one"]);
+    expect(w.ctx.checklist).toBeNull();
+    // Not kept: the next view tries again.
+    outcomes = async () => [outcome("a")];
+    expect(keys(await loadWorld())).toEqual(["a"]);
+  });
+
+  it("one read serves a minute; after that the copy is used while a fresh one is read after the reply", async () => {
+    loads.push(async () => copy("one"));
+    outcomes = async () => [outcome("a")];
+    await loadWorld();
+    outcomes = async () => [outcome("a"), outcome("b")];
+    vi.setSystemTime(et("2026-12-15", "10:00").getTime() + OUTCOMES_REUSE_MS - 1000);
+    expect(keys(await loadWorld())).toEqual(["a"]);
+    expect(repo.getChecklistOutcomes).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(et("2026-12-15", "10:00").getTime() + OUTCOMES_REUSE_MS + 1000);
+    expect(keys(await loadWorld())).toEqual(["a"]);
+    await runAfterJobs();
+    expect(repo.getChecklistOutcomes).toHaveBeenCalledTimes(2);
+    expect(keys(await loadWorld())).toEqual(["a", "b"]);
+  });
+
+  it("a background read that was lost (never finished) doesn't leave the old copy in place for good", async () => {
+    loads.push(async () => copy("one"));
+    outcomes = async () => [outcome("a")];
+    await loadWorld();
+    vi.setSystemTime(et("2026-12-15", "10:00").getTime() + OUTCOMES_REUSE_MS + 1000);
+    await loadWorld();
+    afterJobs.length = 0; // the background read never runs
+    outcomes = async () => [outcome("a"), outcome("b")];
+    vi.setSystemTime(et("2026-12-15", "10:04"));
+    loads.push(async () => copy("two"));
+    expect(keys(await loadWorld())).toEqual(["a"]);
+    await runAfterJobs();
+    expect(keys(await loadWorld())).toEqual(["a", "b"]);
+  });
+
+  it("a check-off, approval or reconcile on this server is counted on the next view", async () => {
+    loads.push(async () => copy("one"));
+    outcomes = async () => [outcome("a")];
+    await loadWorld();
+    outcomes = async () => [outcome("a"), outcome("b")];
+    forgetChecklistOutcomes();
+    expect(keys(await loadWorld())).toEqual(["a", "b"]);
+  });
+
+  it("a background read that finishes after a check-off doesn't bring back the older items", async () => {
+    loads.push(async () => copy("one"));
+    outcomes = async () => [outcome("old")];
+    await loadWorld();
+    vi.setSystemTime(et("2026-12-15", "10:00").getTime() + OUTCOMES_REUSE_MS + 1000);
+    await loadWorld();
+    // The check-off happens before the background read finishes.
+    forgetChecklistOutcomes();
+    outcomes = async () => [outcome("new")];
+    expect(keys(await loadWorld())).toEqual(["new"]);
+    outcomes = async () => [outcome("stale")];
+    await runAfterJobs();
+    expect(keys(await loadWorld())).toEqual(["new"]);
+  });
+
+  it("are brought up to date after the reply at most every five minutes, without anyone opening the Action Center", async () => {
+    loads.push(async () => copy("one"));
+    await loadWorld();
+    await runAfterJobs();
+    expect(reconciles.count).toBe(1);
+    vi.setSystemTime(et("2026-12-15", "10:00").getTime() + RECONCILE_EVERY_MS - 1000);
+    await loadWorld();
+    await runAfterJobs();
+    expect(reconciles.count).toBe(1);
+    vi.setSystemTime(et("2026-12-15", "10:00").getTime() + RECONCILE_EVERY_MS + 1000);
+    loads.push(async () => copy("two"));
+    await loadWorld();
+    await runAfterJobs();
+    expect(reconciles.count).toBe(2);
   });
 });

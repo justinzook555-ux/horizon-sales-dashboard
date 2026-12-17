@@ -270,15 +270,16 @@ function scopeFor(w: World, viewer: Viewer, filters: Filters) {
 // ---------------------------------------------------------------------------
 
 /** Categories whose drill-down can list just the misses. */
-const MISS_LIST = new Set<ScoreMetricKey>(["first_contact", "follow_up", "engagement", "talk_before_quote"]);
+const MISS_LIST = new Set<ScoreMetricKey>(["first_contact", "follow_up", "talk_before_quote"]);
 
-/** Links from the scoreboard into the detail pages, keeping the selected filters. */
+/** Links from the scoreboard into the detail pages, keeping the selected filters. "Action items done" opens the Action Center. */
 export function boardLinks(filters: Filters): BoardLinks {
   const q = (extra: Record<string, string | null> = {}) => filterQuery({ preset: filters.preset, from: filters.from, to: filters.to, productLine: filters.productLine }, extra);
+  const actionCenter = (repId: string | null) => `/action-center${filterQuery({ productLine: filters.productLine, repId })}`;
   return {
     rep: (repId) => `/reps/${encodeURIComponent(repId)}${q()}`,
-    category: (key) => `/metrics/${key}${q()}`,
-    cell: (key, repId, missed) => `/metrics/${key}${q({ rep: repId, missed: missed && MISS_LIST.has(key) ? "1" : null })}#records`,
+    category: (key) => (SCORE_METRIC_DEFS[key].detail ? `/metrics/${key}${q()}` : actionCenter(null)),
+    cell: (key, repId, missed) => (SCORE_METRIC_DEFS[key].detail ? `/metrics/${key}${q({ rep: repId, missed: missed && MISS_LIST.has(key) ? "1" : null })}#records` : actionCenter(repId)),
   };
 }
 

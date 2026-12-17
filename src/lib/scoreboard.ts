@@ -20,7 +20,7 @@ export const BOARD_ORDER: ScoreMetricKey[] = [
   "talk_before_quote",
   "win_rate",
   "quotes_created",
-  "engagement",
+  "action_items",
 ];
 
 /** Column headings: plain words, no abbreviations. */
@@ -32,7 +32,7 @@ export const BOARD_LABEL: Record<ScoreMetricKey, string> = {
   talk_before_quote: "Talk Before Quote",
   win_rate: "Win Rate",
   quotes_created: "Quotes Created",
-  engagement: "Talk After Quote",
+  action_items: "Action Items Done",
 };
 
 export function inBoardOrder(keys: Iterable<ScoreMetricKey>): ScoreMetricKey[] {

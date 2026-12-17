@@ -18,7 +18,7 @@ const UNIT_HINT: Record<ScoreMetricKey, string> = {
   win_rate: "%",
   first_contact: "% same business day",
   follow_up: "%",
-  engagement: "%",
+  action_items: "% of items due",
   talk_before_quote: "%",
   outbound_calls: "calls per rep per week",
   talk_time: "hours per rep per week",
@@ -228,7 +228,7 @@ export async function ScorecardTab({ viewer }: { viewer: Viewer }) {
                 })}
               </div>
               <p className="mt-3 text-[12px] text-ink-3">
-                Recommended start: same-day contact 95%, follow-up 90%, talk after quote 75%, conversation before quote 75%, 50 outbound calls
+                Recommended start: same-day contact 95%, follow-up 90%, action items done 85%, conversation before quote 75%, 50 outbound calls
                 and 5 hours of talk time per week. Quote win rate is set per product line and quotes created per rep, below. New values are saved
                 with the status you choose; nothing counts toward scores until it is approved.
               </p>

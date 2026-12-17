@@ -10,7 +10,7 @@ import { RULE_GROUPS, businessRulesSchema, type BusinessRules, type FollowUpMile
 import { MEASURES, type MeasureKey } from "@/lib/config/metrics";
 import { PRODUCT_LINES, isPermanentlyExcludedName } from "@/lib/config/roster";
 import { RULE_FIELDS } from "@/lib/config/rule-fields";
-import { SCORE_METRICS, SCORE_METRIC_DEFS, type ScoreMetricKey } from "@/lib/config/scorecard";
+import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, type ScoreMetricKey } from "@/lib/config/scorecard";
 import { getRepository } from "@/lib/data";
 import { referenceTargetInputs } from "@/lib/data/reference-targets";
 import type { NewTargetInput } from "@/lib/data/repository";
@@ -281,12 +281,16 @@ export async function saveScorecardSettingsAction(form: FormData) {
   const current = await repo.getRules();
   const teamScoreTarget = Number(str(form, "teamScoreTarget"));
   if (!Number.isFinite(teamScoreTarget) || teamScoreTarget < 1 || teamScoreTarget > 100) done("scorecard", "error", "The team score goal must be between 1% and 100%.");
-  const scoredMetrics = SCORE_METRICS.filter((k) => form.get(`score:${k}`) === "on");
+  const scored = SCORE_METRICS.filter((k) => form.get(`score:${k}`) === "on");
+  // Keep data marks that aren't on this form: "engagement" (talk after quote) is no longer
+  // scored, but its mark still tells the Action Center to trust that data.
+  const kept = current.scorecard.scoredMetrics.filter((k) => !isScoreMetricKey(k));
+  const scoredMetrics = [...kept, ...scored];
   const parsed = businessRulesSchema.safeParse({ ...current, scorecard: { teamScoreTarget, scoredMetrics } });
   if (!parsed.success) done("scorecard", "error", parsed.error.issues[0].message);
   await repo.saveRules(parsed.data, actorOf(viewer));
   refresh();
-  done("scorecard", "ok", `Saved. ${scoredMetrics.length} of ${SCORE_METRICS.length} categories are marked verified and count toward scores.`);
+  done("scorecard", "ok", `Saved. ${scored.length} of ${SCORE_METRICS.length} categories are marked verified and count toward scores.`);
 }
 
 const SCORE_MEASURES = new Set<string>(SCORE_METRICS.map((k) => SCORE_METRIC_DEFS[k].measure));

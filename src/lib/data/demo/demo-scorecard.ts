@@ -41,7 +41,7 @@ const COMPANY_TARGETS: Partial<Record<ScoreMetricKey, number>> = {
   talk_time: 120,
   follow_up: 90,
   talk_before_quote: 40,
-  engagement: 75,
+  action_items: 85,
 };
 
 export function demoScorecardTargets(reps: SalesRep[], effectiveFrom: string): NewTargetInput[] {

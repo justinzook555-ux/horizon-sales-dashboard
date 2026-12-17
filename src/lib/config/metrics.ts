@@ -16,6 +16,7 @@ export type MeasureKey =
   | "engagement_pct"
   | "engagement_legacy_call14_pct"
   | "talk_before_quote_pct"
+  | "action_items_done_pct"
   | "monthly_quotes_created"
   | "monthly_sales_dollars"
   | "avg_deal_size"
@@ -99,6 +100,15 @@ export const MEASURES: Record<MeasureKey, MeasureDef> = {
     direction: "higher_is_better",
     targetable: false,
     description: "The older call-only measure behind the supplied engagement benchmarks. Not the same as talk after quote.",
+  },
+  action_items_done_pct: {
+    key: "action_items_done_pct",
+    label: "Action items done",
+    unit: "percent",
+    direction: "higher_is_better",
+    targetable: true,
+    description:
+      "Action Center items due in the period that are done: proved by Salesforce or RingCentral, or explained and approved by management. Late still counts; a postponed item counts on its new date.",
   },
   talk_before_quote_pct: {
     key: "talk_before_quote_pct",

@@ -1,4 +1,4 @@
-import type { ScoreMetricKey } from "@/lib/config/scorecard";
+import type { DataCategory, ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity, Lead } from "@/lib/domain/types";
 import { formatInTz } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
@@ -33,17 +33,21 @@ export const TASK_ACTION_LABEL: Record<TaskAction, string> = {
   check_in: "Check in on a high-value quote",
 };
 
-/** The scoreboard category each action's work counts toward (none: not scored). */
+/**
+ * The scoreboard category each action's work counts toward. Every item also
+ * counts toward "Action items done"; talking after the quote and checking in
+ * on a high-value quote count only there.
+ */
 export const TASK_CATEGORY: Record<TaskAction, ScoreMetricKey | null> = {
   first_contact: "first_contact",
   return_call: "outbound_calls",
   follow_up: "follow_up",
-  conversation: "engagement",
-  check_in: null,
+  conversation: "action_items",
+  check_in: "action_items",
 };
 
 /** The data each action relies on; the task is only trusted once management has verified that data. */
-export const TASK_DEPENDS_ON: Record<TaskAction, ScoreMetricKey> = {
+export const TASK_DEPENDS_ON: Record<TaskAction, DataCategory> = {
   first_contact: "first_contact",
   return_call: "outbound_calls",
   follow_up: "follow_up",
@@ -93,7 +97,7 @@ export interface ChecklistTask {
   /** The window that counts for the score has closed: doing it now won't change the score. */
   late: boolean;
   category: ScoreMetricKey | null;
-  dependsOn: ScoreMetricKey;
+  dependsOn: DataCategory;
   lastActivityAt: Date | null;
   /** The latest genuine contact on the customer's records, for the "Last touch" line. */
   lastTouch: Activity | null;

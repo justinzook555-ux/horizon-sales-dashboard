@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { BarTrendChart, TrendChart } from "@/components/charts/charts";
 import { KpiCard, chartUnitFor } from "@/components/dashboard/kpi-card";
 import { SimpleTableView } from "@/components/dashboard/simple-table";
@@ -30,10 +30,25 @@ const LEGACY: Partial<Record<KpiKey, ScoreMetricKey>> = { speed_to_contact: "fir
  * against target), or a reporting figure that is not scored (dollars sold).
  */
 function resolve(requested: string): { key: ScoreMetricKey | null; metric: KpiKey } | null {
-  if (isScoreMetricKey(requested)) return { key: requested, metric: SCORE_METRIC_DEFS[requested].detail };
+  if (isScoreMetricKey(requested)) {
+    const detail = SCORE_METRIC_DEFS[requested].detail;
+    return detail ? { key: requested, metric: detail } : null;
+  }
   if (!isKpiKey(requested)) return null;
   const key = LEGACY[requested] ?? null;
-  return key ? { key, metric: SCORE_METRIC_DEFS[key].detail } : { key: null, metric: requested };
+  const detail = key ? SCORE_METRIC_DEFS[key].detail : null;
+  return key && detail ? { key, metric: detail } : { key: null, metric: requested };
+}
+
+/** "Action items done" has no metric page: its items are in the Action Center (for the same rep and product line). */
+function actionCenterFor(sp: SearchParams): string {
+  const q = new URLSearchParams();
+  for (const k of ["rep", "pl"] as const) {
+    const v = sp[k];
+    if (typeof v === "string" && v) q.set(k, v);
+  }
+  const s = q.toString();
+  return `/action-center${s ? `?${s}` : ""}`;
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ metric: string }> }): Promise<Metadata> {
@@ -44,6 +59,7 @@ export async function generateMetadata({ params }: { params: Promise<{ metric: s
 
 export default async function MetricPage({ params, searchParams }: { params: Promise<{ metric: string }>; searchParams: Promise<SearchParams> }) {
   const { metric: requested } = await params;
+  if (isScoreMetricKey(requested) && !SCORE_METRIC_DEFS[requested].detail) redirect(actionCenterFor(await searchParams));
   const r = resolve(requested);
   if (!r) notFound();
   const { key, metric } = r;

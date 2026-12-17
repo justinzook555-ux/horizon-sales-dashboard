@@ -12,6 +12,7 @@ import {
 } from "@/lib/checklist-text";
 import {
   AWAITING_REVIEW,
+  agedOutReason,
   EVENT_LABEL,
   REVIEW_LABEL,
   isActiveStored,
@@ -30,7 +31,7 @@ import { addDaysToKey, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { frame } from "./dashboard";
 import { parseFilterState, resolveFilters, type SearchParams } from "./filters";
 import { readSummaries, summarizeLater, summaryJobFor, type SummaryJob } from "./summaries";
-import { loadWorld, type World } from "./world";
+import { forgetChecklistOutcomes, loadWorld, noteChecklistReconciled, type World } from "./world";
 import type { Activity } from "@/lib/domain/types";
 
 /**
@@ -206,7 +207,7 @@ export async function reconcileChecklist(w: World): Promise<Checklist> {
       changes.push({ prev: s, next: { ...s, state: "closed", closedReason: why }, event: { ...SYSTEM, taskKey: s.key, repId: s.repId, type: "superseded", reason: null, body: why, snoozeUntil: null, evidence: null } });
     } else if (ageKey(s, t) < windowStart) {
       // Too old: off the list, so nobody is buried in old work. The history keeps it.
-      const why = `More than ${ctx.rules.actionChecklistDays} days old, so it came off the checklist.`;
+      const why = agedOutReason(ctx.rules.actionChecklistDays);
       changes.push({ prev: s, next: { ...s, state: "closed", closedReason: why }, event: { ...SYSTEM, taskKey: s.key, repId: s.repId, type: "aged_out", reason: null, body: why, snoozeUntil: null, evidence: null } });
     } else {
       // Already on someone's list: it stays until done, even past the look-back.
@@ -225,6 +226,9 @@ export async function reconcileChecklist(w: World): Promise<Checklist> {
     });
   }
   if (events.length) await repo.addChecklistEvents(events);
+  noteChecklistReconciled();
+  // The score's "Action items done" reads these items: re-read them on the next view.
+  if (fresh.length || events.length) forgetChecklistOutcomes();
   return { tasks, stored };
 }
 
@@ -945,7 +949,10 @@ async function load(w: World, a: Actor, key: string): Promise<{ t: ChecklistTask
 
 async function save(w: World, prev: StoredTask, next: StoredTask, event: NewTaskEvent): Promise<boolean> {
   const ok = await w.repo.updateChecklistTask(next, prev.version);
-  if (ok) await w.repo.addChecklistEvents([event]);
+  if (ok) {
+    await w.repo.addChecklistEvents([event]);
+    forgetChecklistOutcomes();
+  }
   return ok;
 }
 

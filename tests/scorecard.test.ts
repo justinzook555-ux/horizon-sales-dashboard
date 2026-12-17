@@ -86,7 +86,7 @@ describe("the eight categories", () => {
       "win_rate",
       "first_contact",
       "follow_up",
-      "engagement",
+      "action_items",
       "talk_before_quote",
       "outbound_calls",
       "talk_time",
@@ -233,7 +233,7 @@ describe("computeScorecard", () => {
   });
 
   it("lists categories worst first, unscored ones last", () => {
-    expect(categoriesWorstFirst(card)).toEqual(["talk_before_quote", "quotes_created", "win_rate", "first_contact", "follow_up", "engagement", "outbound_calls", "talk_time"]);
+    expect(categoriesWorstFirst(card)).toEqual(["talk_before_quote", "quotes_created", "win_rate", "first_contact", "follow_up", "action_items", "outbound_calls", "talk_time"]);
     expect(weakestCategories(card)).toEqual(["talk_before_quote", "quotes_created"]);
   });
 

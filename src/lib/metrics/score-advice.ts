@@ -94,17 +94,13 @@ function rateWords(key: ScoreMetricKey, ctx: AdviceContext) {
         next: (f: number) => (f === 1 ? "Follow up on time on the next new quote to earn this point." : `Follow up on time on each of the next ${n(f)} new quotes to earn this point.`),
         both: (p: number, f: number) => `Follow up on all ${plural(p, "quote")} with an open window, then on time on each of the next ${n(f)} new quotes.`,
       };
-    case "engagement":
+    case "action_items":
       return {
-        item: "quote",
-        judged: `with a conversation within ${ctx.engagementWindowDays} days`,
-        pending: (s: number, p: number) =>
-          `Have a conversation with ${n(s)} of the ${plural(p, "customer")} quoted in the last ${ctx.engagementWindowDays} days to earn this point.`,
-        next: (f: number) =>
-          f === 1
-            ? `Have a conversation within ${ctx.engagementWindowDays} days with the next customer quoted to earn this point.`
-            : `Have a conversation within ${ctx.engagementWindowDays} days with each of the next ${n(f)} customers quoted to earn this point.`,
-        both: (p: number, f: number) => `Talk with all ${plural(p, "recently quoted customer")}, then with each of the next ${n(f)} within ${ctx.engagementWindowDays} days.`,
+        item: "action item",
+        judged: "done",
+        pending: (s: number, p: number) => `Finish ${n(s)} of the ${plural(p, "action item")} coming due to earn this point.`,
+        next: (f: number) => (f === 1 ? "Finish the next action item when it comes due to earn this point." : `Finish each of the next ${n(f)} action items when they come due to earn this point.`),
+        both: (p: number, f: number) => `Finish all ${plural(p, "action item")} coming due, then each of the next ${n(f)}.`,
       };
     default:
       return {
@@ -203,8 +199,7 @@ function actualSub(m: MetricScore, d: MeasureDetail | null): string | null {
         : `${durationText(d.total)} on connected calls in ${plural(d.workDays, "working day")}`;
     case "rate": {
       const w = rateWords(m.key, { todayKey: "", engagementWindowDays: 0 });
-      const judged = m.key === "engagement" ? "with a conversation in time" : w.judged;
-      return `${n(d.num)} of ${items(d.den, w.item)} ${judged}`;
+      return `${n(d.num)} of ${items(d.den, w.item)} ${w.judged}`;
     }
     case "wins":
       return `${n(d.won)} of ${plural(d.den, "mature quote")} won`;
@@ -282,12 +277,26 @@ function weeklyAdvice(m: MetricScore, d: Extract<MeasureDetail, { kind: "weekly"
 const PENDING_WHEN: Partial<Record<ScoreMetricKey, string>> = {
   first_contact: "Same business day",
   follow_up: "Before each window closes",
-  engagement: "Within the window",
 };
 
 function rateAdvice(m: MetricScore, d: Extract<MeasureDetail, { kind: "rate" }>, out: CircleAdvice, ctx: AdviceContext): CircleAdvice {
   const def = SCORE_METRIC_DEFS[m.key];
   const meets = (num: number, den: number) => den > 0 && (attainmentOf(def, (num / den) * 100, m.target) ?? 0) >= 1;
+  // Overdue action items still count once they're done: finishing them is the quickest way back.
+  if (m.key === "action_items") {
+    const behind = d.den - d.num;
+    const s = behind > 0 ? smallest(1, (x) => meets(d.num + x, d.den), behind) : null;
+    if (s !== null) {
+      return {
+        ...out,
+        action: `Finish ${n(s)} of the ${plural(behind, "overdue action item")} in the Action Center to earn this point.`,
+        note: "Late items count once they're done, or explained and approved.",
+        needed: s,
+        unit: "action items",
+        when: "Any time",
+      };
+    }
+  }
   const w = rateWords(m.key, ctx);
   const { won, lost, open: openNow } = d.pending;
   const num = d.num + won;

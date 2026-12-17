@@ -76,7 +76,7 @@ describe("team arithmetic", () => {
       "talk_before_quote",
       "win_rate",
     ]);
-    expect(inBoardOrder(["engagement", "outbound_calls", "quotes_created"])).toEqual(["outbound_calls", "quotes_created", "engagement"]);
+    expect(inBoardOrder(["action_items", "outbound_calls", "quotes_created"])).toEqual(["outbound_calls", "quotes_created", "action_items"]);
     expect(BOARD_ORDER).toHaveLength(Object.keys(SCORE_METRIC_DEFS).length);
   });
 });

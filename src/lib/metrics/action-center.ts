@@ -1,5 +1,5 @@
 import { formatPhone } from "@/lib/phone";
-import type { ScoreMetricKey } from "@/lib/config/scorecard";
+import type { DataCategory, ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity } from "@/lib/domain/types";
 import { businessDayDeadline, dateKeyInTz } from "@/lib/time/calendar";
 import { DAY_MS, type Scope } from "./common";
@@ -52,7 +52,7 @@ export const ACTION_REASON_LABELS: Record<ActionReasonCode, string> = {
  * then a rep may have done the work without it reaching Salesforce (for
  * example an email that wasn't imported, or a call not linked to the lead).
  */
-export const REASON_DEPENDS_ON: Record<ActionReasonCode, ScoreMetricKey> = {
+export const REASON_DEPENDS_ON: Record<ActionReasonCode, DataCategory> = {
   lead_not_contacted: "first_contact",
   lead_overdue: "first_contact",
   follow_up_due: "follow_up",
@@ -73,15 +73,19 @@ export const ACTION_TEXT: Record<ActionReasonCode, string> = {
   high_value_stale: "Check in on this high-value quote",
 };
 
-/** The scoreboard category the work counts toward (none for a stale high-value quote, which isn't scored). */
+/**
+ * The scoreboard category the work counts toward. Talking after the quote and
+ * checking in on a high-value quote have no category of their own; as
+ * Action Center items they count toward "Action items done".
+ */
 export const REASON_CATEGORY: Record<ActionReasonCode, ScoreMetricKey | null> = {
   lead_not_contacted: "first_contact",
   lead_overdue: "first_contact",
   follow_up_due: "follow_up",
   follow_up_missed: "follow_up",
-  no_engagement: "engagement",
+  no_engagement: "action_items",
   missed_inbound_call: "outbound_calls",
-  high_value_stale: null,
+  high_value_stale: "action_items",
 };
 
 export interface ActionReason {

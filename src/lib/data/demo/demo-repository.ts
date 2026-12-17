@@ -16,7 +16,7 @@ import type {
   SyncStatus,
 } from "../repository";
 import { demoReps, generateDemoWorld } from "./generator";
-import { isActiveStored, type EventQuery, type NewTaskEvent, type RepPasscode, type StoredTask, type TaskEvent, type TaskQuery } from "../checklist-types";
+import { isActiveStored, toOutcome, type ChecklistOutcome, type EventQuery, type NewTaskEvent, type RepPasscode, type StoredTask, type TaskEvent, type TaskQuery } from "../checklist-types";
 import type { ActivitySummary, SummaryClaim } from "../summary-types";
 
 /**
@@ -212,6 +212,10 @@ export class DemoRepository implements DataRepository {
       .filter((t) => !q.completedFrom || (t.completedAt !== null && t.completedAt >= q.completedFrom))
       .filter((t) => !q.completedTo || (t.completedAt !== null && t.completedAt <= q.completedTo))
       .map((t) => structuredClone(t));
+  }
+  async getChecklistOutcomes(since: Date): Promise<ChecklistOutcome[]> {
+    const from = since.toISOString();
+    return [...this.s.tasks.values()].filter((t) => (t.dueAt !== null && t.dueAt >= from) || t.firstSeenAt >= from).map(toOutcome);
   }
   async insertChecklistTasks(rows: StoredTask[]) {
     for (const r of rows) if (!this.s.tasks.has(r.key)) this.s.tasks.set(r.key, structuredClone(r));

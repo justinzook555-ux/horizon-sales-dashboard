@@ -274,7 +274,14 @@ export const RULE_GROUPS: {
     label: "Talk after quote",
     fields: ["engagementWindowDays", "talkAfterQuoteMinSeconds"],
     origin: "developer_default",
-    note: "14 days is from the specification. Management decision (16 December 2026): this category is talk after quote. A connected call longer than 60 seconds (either direction), a customer email reply or a logged conversation within the window counts; shorter calls don't.",
+    note: "14 days is from the specification. Management decision (16 December 2026): this category is talk after quote. A connected call longer than 60 seconds (either direction), a customer email reply or a logged conversation within the window counts; shorter calls don't. 17 December 2026: no longer part of the score (Action items done took its place); still shown as a supporting figure.",
+  },
+  {
+    key: "action_items",
+    label: "Action items done",
+    fields: [],
+    origin: "management",
+    note: "Management decision (17 December 2026): this score category replaced talk after quote, with a company target of 85%. It is the share of Action Center items due in the period that are done: proven by the data (Verified Complete), or explained by the salesperson and approved by a manager. An explanation still waiting for review doesn't count yet. An item done late still counts once it is done. A postponed item counts on its new date. Items that are no longer needed (the record was closed in Salesforce, the next follow-up window replaced it, or the record or salesperson left the data) are left out; an item that came off the list for being too old counts as not done. The Action Center's records begin on the date under Action Center thresholds (\"Daily checklist starts from\"), so earlier periods have no figure.",
   },
   {
     key: "after_hours_missed_calls",

@@ -204,9 +204,15 @@ same scores.
 
 ## 4. Talk after quote
 
+**Not part of the score since 17 December 2026**: management replaced it
+with Action items done (below). It is still worked out and shown as a
+supporting figure: rep pages, the leaderboard, the team table, reports and
+Data checks. Its data mark (Settings → Scorecard) is kept when that form
+is saved, because the Action Center only lists talk-after-quote items once
+that data is marked verified.
+
 Called "customer engagement" until 16 December 2026, when management
-renamed it and set the call length (the scorecard key is still
-`engagement`, so existing targets carry over).
+renamed it and set the call length (the key is still `engagement`).
 
 - A quoted opportunity passes if, within *14 days* after the first quote,
   the customer had a **real conversation** with the rep: a **connected call
@@ -220,6 +226,47 @@ renamed it and set the call length (the scorecard key is still
 - **Historical comparison:** the brief's figures (David 14.6%, Denise 22.6%,
   proposed target 25%) were call-only ("any logged call within 14 days"),
   shown separately as a historical measure.
+
+## 4a. Action items done (score category)
+
+Management's decision (17 December 2026): this category took the place of
+talk after quote on the scoreboard, with a company target of **85%**
+(set in Settings → Scorecard & targets, like every target). It reads the
+Action Center's own records (below).
+
+- **Rate** = items done ÷ items due in the period, per salesperson.
+- **Done** = **Verified Complete** (the data proved it, also when the
+  proof arrived after an explanation), or **explained and approved** by
+  the administrator. An explanation still waiting for review
+  (Pending Review, Pending Verification, or answered a clarification
+  request) counts as not done until it is approved.
+- **Late still counts:** an item done after its deadline counts as done.
+  An item done ahead of its deadline counts too.
+- **Postponed** (Follow Up Later): the item counts on the day it was
+  postponed to, not its original due date.
+- **Not done:** past its due day and still open, postponed past, reopened,
+  waiting on a clarification, or taken off the list for being more than
+  30 days old.
+- **Not counted at all:** items due today or later that aren't done yet
+  (they aren't judged until their day has passed); items the work no
+  longer needs (Salesforce closed the record first, such as a lead closed
+  or a quote won or lost; the next follow-up window replaced it; the record
+  or the salesperson left the data); items kept off salespeople's lists
+  because their data isn't marked verified; and other salespeople's items.
+- **Product lines:** an item follows its lead's or quote's product line.
+  A returned call from a number that matches no lead or quote has none, so
+  it counts only with "All product lines".
+- **When it starts:** the Action Center's records begin on 9 December 2026
+  ("Daily checklist starts from"), so earlier periods show no figure.
+- **Minimum:** like the other rates, a salesperson needs at least 10
+  judged items in the period for the circle to count.
+- **How fresh:** check-offs, explanations and approvals count on the next
+  page view. Without anyone opening the Action Center, the dashboard brings
+  its stored items up to date in the background every few minutes (items
+  the data now proves, new items, items that aged out), and re-reads them
+  at most once a minute.
+- **Clicking the category** (scoreboard heading or a rep's circle) opens
+  the Action Center for that salesperson and product line.
 
 ## 5. Talk before quote
 
@@ -304,17 +351,19 @@ default).
 
 ## Action Center checklist
 
-The Action Center is a daily checklist. It **never changes a score**:
-scores come only from the activity in Salesforce and RingCentral, so
-checking a box, writing an explanation, a management approval and Follow
-Up Later all leave every score exactly as it was. A missed deadline stays
+The Action Center is a daily checklist. Since 17 December 2026 its own
+records feed one score category, **Action items done** (section 4a), where
+items proved by the data or explained and approved count as done. Every
+other category comes only from the activity in Salesforce and RingCentral,
+so checking a box, writing an explanation, a management approval and
+Follow Up Later leave them exactly as they were. A missed deadline stays
 missed.
 
 - **One item per customer, action and milestone.** Contact a new lead
   (due by close of business the day it arrives); return a missed call;
   follow up on a quote, one item per window (within 2 business days, around
   day 7, around day 14), each appearing when its window opens; talk to the
-  customer after a quote (when that category is scored); check in on a
+  customer after a quote (when that data is marked verified); check in on a
   high-value quote gone quiet. Each item has a permanent key (for example
   `opp:<id>:follow_up:day7`), so it never appears twice, and one call or
   email can complete only one window (the same rule as the score). With

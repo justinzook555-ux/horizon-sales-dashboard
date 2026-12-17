@@ -1,7 +1,7 @@
 import "server-only";
 import { KPI_LABELS, KPI_ORDER, MEASURES, type KpiKey } from "@/lib/config/metrics";
 import { PRODUCT_LINES } from "@/lib/config/roster";
-import { ForbiddenError, canExport, canViewRep, type Viewer } from "@/lib/auth/permissions";
+import { ForbiddenError, canCompareReps, canExport, canViewRep, type Viewer } from "@/lib/auth/permissions";
 import { dateTime, formatDelta, formatMeasure } from "@/lib/format";
 import { TIMING_LABELS, buildActionItems } from "@/lib/metrics/action-center";
 import { computeCalls } from "@/lib/metrics/calls";
@@ -551,7 +551,13 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
       const requested = key.slice("metric_".length);
       const scoreKey = isScoreMetricKey(requested) ? requested : null;
       const metric = scoreKey ? SCORE_METRIC_DEFS[scoreKey].detail : requested;
-      if (!isKpiKey(metric)) throw new ReportInputError("Unknown metric.");
+      if (scoreKey && metric === null) {
+        // Action items done: who met the target (the items themselves are in the Action Center).
+        const { current } = scorecardsFor(w, f);
+        const visible = canCompareReps(viewer) ? allIds : allIds.filter((id) => id === viewer.repId);
+        return base(`${SCORE_METRIC_DEFS[scoreKey].label} detail`, `metric-${scoreKey.replace(/_/g, "-")}`, [metricRepsSection(current, scoreKey, visible)]);
+      }
+      if (metric === null || !isKpiKey(metric)) throw new ReportInputError("Unknown metric.");
       const d = await getMetricDetail(viewer, metric, sp, { uncohorted: scoreKey === "quotes_created", onlyMissed: sp.missed === "1" });
       const toSection = (title: string, t: NonNullable<typeof d.records>, nameCol?: string): ReportSection => {
         const cols = nameCol ? [{ key: "name", label: nameCol }, ...t.columns] : t.columns;

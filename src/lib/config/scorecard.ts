@@ -1,7 +1,8 @@
 import type { KpiKey, MeasureKey } from "./metrics";
 
 /**
- * The eight scorecard categories (management, December 2026). Each is worth
+ * The eight scorecard categories (management, December 2026; "Action items
+ * done" replaced "Talk after quote" on 17 December 2026). Each is worth
  * one point per rep: meeting or beating the rep's target earns the point,
  * anything less earns nothing. Every one is "higher is better".
  *
@@ -13,7 +14,7 @@ export const SCORE_METRICS = [
   "win_rate",
   "first_contact",
   "follow_up",
-  "engagement",
+  "action_items",
   "talk_before_quote",
   "outbound_calls",
   "talk_time",
@@ -24,6 +25,14 @@ export type ScoreMetricKey = (typeof SCORE_METRICS)[number];
 export function isScoreMetricKey(v: unknown): v is ScoreMetricKey {
   return typeof v === "string" && (SCORE_METRICS as readonly string[]).includes(v);
 }
+
+/**
+ * Whose data management marks verified (Settings → Scorecard). Every scored
+ * category, plus "engagement" (talk after quote): no longer scored since
+ * 17 December 2026, but its verified mark still decides whether the Action
+ * Center trusts the data behind "Talk with this customer about the quote".
+ */
+export type DataCategory = ScoreMetricKey | "engagement";
 
 /** How a target is compared with actual performance. */
 export type TargetBasis =
@@ -48,8 +57,8 @@ export interface ScoreMetricDef {
   measure: MeasureKey;
   unit: ScoreUnit;
   basis: TargetBasis;
-  /** The detailed page this metric drills into. */
-  detail: KpiKey;
+  /** The detailed page this metric drills into (none: Action items done, whose items are in the Action Center). */
+  detail: KpiKey | null;
   /** Minimum sample before the metric can be scored: the business rule it uses, or none. */
   sample: "min_sample" | null;
   /** What the sample counts, e.g. "quotes". */
@@ -107,17 +116,18 @@ export const SCORE_METRIC_DEFS: Record<ScoreMetricKey, ScoreMetricDef> = {
     sampleNoun: "quotes",
     recommendation: { text: "90%", scope: "company", value: 90 },
   },
-  engagement: {
-    key: "engagement",
-    label: "Talk after quote",
-    short: "Talk after",
-    measure: "engagement_pct",
+  action_items: {
+    key: "action_items",
+    label: "Action items done",
+    short: "Action items",
+    measure: "action_items_done_pct",
     unit: "percent",
     basis: "rate",
-    detail: "engagement",
+    // No metric page of its own: the work is listed in the Action Center.
+    detail: null,
     sample: "min_sample",
-    sampleNoun: "quotes",
-    recommendation: { text: "75%", scope: "company", value: 75 },
+    sampleNoun: "action items",
+    recommendation: { text: "85%", scope: "company", value: 85 },
   },
   talk_before_quote: {
     key: "talk_before_quote",

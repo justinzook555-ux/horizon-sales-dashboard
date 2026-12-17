@@ -4,6 +4,7 @@ import { cache } from "react";
 import type { BusinessRules } from "@/lib/config/business-rules";
 import { getRepository } from "@/lib/data";
 import type { DataRepository, SyncStatus } from "@/lib/data/repository";
+import type { ChecklistOutcome } from "@/lib/data/checklist-types";
 import type { Dataset, SalesRep } from "@/lib/domain/types";
 import { buildContext, type MetricContext } from "@/lib/metrics/context";
 import { SNAPSHOT_VERSION, snapshotSig } from "@/lib/data/snapshot";
@@ -62,6 +63,10 @@ const g = globalThis as unknown as {
   __hzRequire?: Requirement;
   /** When this server last looked for a newer shared copy. */
   __hzLookedAt?: number;
+  /** The stored Action Center items ("Action items done"), with when their read began. */
+  __hzOutcomes?: { at: number; since: string; promise: Promise<ChecklistOutcome[] | null>; refreshingAt?: number };
+  /** When this server last brought the stored Action Center items up to date. */
+  __hzReconciledAt?: number;
 };
 
 /** How long a page waits for an overdue reload before showing the older copy. */
@@ -70,6 +75,22 @@ export const RELOAD_WAIT_MS = 4_000;
 export const SYNC_STATUS_REUSE_MS = 15_000;
 /** A server looks for a newer shared copy at most this often (a small request each time). */
 export const SHARED_LOOK_EVERY_MS = 60_000;
+/** A server re-reads the stored Action Center items at most this often, unless a change on it says to sooner. */
+export const OUTCOMES_REUSE_MS = 60_000;
+/** A background re-read of those items that hasn't finished after this long is treated as lost, and another starts. */
+const OUTCOMES_REFRESH_GIVE_UP_MS = 2 * 60_000;
+/** Without anyone opening the Action Center, a server brings its stored items up to date at most this often. */
+export const RECONCILE_EVERY_MS = 5 * 60_000;
+
+/** Forget this server's copy of the stored Action Center items (after a check-off, an approval or a reconcile). */
+export function forgetChecklistOutcomes() {
+  delete g.__hzOutcomes;
+}
+
+/** Note that the stored Action Center items were just brought up to date on this server. */
+export function noteChecklistReconciled() {
+  g.__hzReconciledAt = Date.now();
+}
 
 /**
  * Forget this server's copy. By default (the Refresh button) the next view
@@ -82,6 +103,8 @@ export function clearDatasetCache(require: Requirement = "latest") {
   delete g.__hzContext;
   delete g.__hzSync;
   delete g.__hzLookedAt;
+  delete g.__hzOutcomes;
+  delete g.__hzReconciledAt;
   if (g.__hzRequire !== "database") g.__hzRequire = require;
 }
 
@@ -275,15 +298,73 @@ export async function warmDatasetCache(): Promise<boolean> {
   }
 }
 
+/**
+ * The stored Action Center items, for the "Action items done" score
+ * category. Live: one read is reused for a minute; after that the copy is
+ * still used while a fresh one is read after the reply. Null when they can't
+ * be read: the category then shows as missing data, never as a wrong figure.
+ */
+async function checklistOutcomes(repo: DataRepository, since: Date): Promise<ChecklistOutcome[] | null> {
+  const read = () =>
+    repo.getChecklistOutcomes(since).catch((e) => {
+      console.error("Could not read the Action Center items for the score:", e);
+      return null;
+    });
+  if (repo.mode !== "live") return read();
+  const key = since.toISOString();
+  const c = g.__hzOutcomes;
+  if (!c || c.since !== key) {
+    const entry = { at: Date.now(), since: key, promise: read() };
+    g.__hzOutcomes = entry;
+    const got = await entry.promise;
+    if (got === null && g.__hzOutcomes === entry) delete g.__hzOutcomes;
+    return got;
+  }
+  const now = Date.now();
+  if (now - c.at >= OUTCOMES_REUSE_MS && (c.refreshingAt === undefined || now - c.refreshingAt >= OUTCOMES_REFRESH_GIVE_UP_MS)) {
+    const started = now;
+    c.refreshingAt = started;
+    afterReply(async () => {
+      const got = await read();
+      // Skip if a change on this server cleared the copy meanwhile.
+      if (got !== null && g.__hzOutcomes === c) g.__hzOutcomes = { at: started, since: key, promise: Promise.resolve(got) };
+      else if (c.refreshingAt === started) delete c.refreshingAt;
+    });
+  }
+  return c.promise;
+}
+
+/**
+ * Bring the stored Action Center items up to date after the reply (live
+ * only, at most every RECONCILE_EVERY_MS per server), so items done in
+ * Salesforce, new items and items that aged out count toward "Action items
+ * done" even when nobody opens the Action Center.
+ */
+function reconcileLater(w: World) {
+  if (w.repo.mode !== "live") return;
+  const last = g.__hzReconciledAt;
+  if (last !== undefined && Date.now() - last < RECONCILE_EVERY_MS) return;
+  g.__hzReconciledAt = Date.now();
+  afterReply(async () => {
+    try {
+      // Loaded here, not at the top: the checklist service itself uses this file.
+      const { reconcileChecklist } = await import("./checklist");
+      await reconcileChecklist(w);
+    } catch (e) {
+      console.error("Could not bring the Action Center items up to date:", e);
+    }
+  });
+}
+
 /** Load everything needed to compute metrics, once per request. */
 export const loadWorld = cache(async (): Promise<World> => {
   const repo = getRepository();
   const asOf = new Date();
   const [rules, allReps, targets, sync] = await Promise.all([repo.getRules(), repo.getReps(), repo.getTargets(), syncStatus(repo)]);
   const since = datasetSince(rules, asOf);
-  const figures = await dataset(repo, since, snapshotSig(rules), sync);
-  const ctx = contextFor(figures.data, allReps, rules, asOf);
-  return {
+  const [figures, checklist] = await Promise.all([dataset(repo, since, snapshotSig(rules), sync), checklistOutcomes(repo, since)]);
+  const ctx: MetricContext = { ...contextFor(figures.data, allReps, rules, asOf), checklist };
+  const w: World = {
     repo,
     asOf,
     rules,
@@ -295,4 +376,6 @@ export const loadWorld = cache(async (): Promise<World> => {
     figuresAt: figures.at === null ? null : new Date(figures.at),
     figuresBehind: figures.behind,
   };
+  reconcileLater(w);
+  return w;
 });

@@ -1,3 +1,4 @@
+import type { ChecklistOutcome } from "@/lib/data/checklist-types";
 import type { BusinessRules } from "@/lib/config/business-rules";
 import type { Activity, Dataset, Lead, Opportunity, Quote, SaleTransaction, SalesRep } from "@/lib/domain/types";
 import { calendarFromRules, dateKeyInTz, startOfDayInTz, type BusinessCalendar } from "@/lib/time/calendar";
@@ -84,6 +85,11 @@ export interface MetricContext {
   phoneLinks(a: Activity): string[];
   /** How calls with nothing attached fared when matched by phone number. */
   phoneMatch: PhoneMatchStats;
+  /**
+   * The Action Center's stored items, for "Action items done" (lib/metrics/action-items.ts).
+   * Absent or null when they couldn't be read: that category then shows "Missing data".
+   */
+  checklist?: ChecklistOutcome[] | null;
 }
 
 export function includedReps(reps: SalesRep[]): SalesRep[] {

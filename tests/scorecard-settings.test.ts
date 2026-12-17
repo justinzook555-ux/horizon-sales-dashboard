@@ -65,6 +65,18 @@ describe("scorecard settings", () => {
     expect(rules.scorecard).toEqual({ teamScoreTarget: 85, scoredMetrics: ["win_rate", "follow_up"] });
   });
 
+  it("keeps the talk-after-quote data mark (no longer a category, but the Action Center still uses it)", async () => {
+    const repo = getRepository();
+    const rules = await repo.getRules();
+    await repo.saveRules({ ...rules, scorecard: { ...rules.scorecard, scoredMetrics: ["engagement", "follow_up"] } }, "test");
+    const r = await run(saveScorecardSettingsAction, { teamScoreTarget: "90", "score:follow_up": "on", "score:action_items": "on" });
+    expect(r.ok).toMatch(/2 of 8 categories/);
+    expect((await repo.getRules()).scorecard.scoredMetrics).toEqual(["engagement", "follow_up", "action_items"]);
+    // Unticking a category removes it; the kept mark stays.
+    await run(saveScorecardSettingsAction, { teamScoreTarget: "90", "score:action_items": "on" });
+    expect((await repo.getRules()).scorecard.scoredMetrics).toEqual(["engagement", "action_items"]);
+  });
+
   it("rejects an out-of-range team goal and leaves the rules alone", async () => {
     const before = (await getRepository().getRules()).scorecard;
     expect((await run(saveScorecardSettingsAction, { teamScoreTarget: "120" })).error).toMatch(/between 1% and 100%/);
@@ -113,24 +125,24 @@ describe("scorecard settings", () => {
   });
 
   it("applies the recommended company targets only where they differ", async () => {
-    await run(saveScorecardTargetsAction, { status: "approved", "t|engagement_pct|company|": "60" });
+    await run(saveScorecardTargetsAction, { status: "approved", "t|action_items_done_pct|company|": "60" });
     const r = await run(applyRecommendedTargetsAction, {});
     // The sample data uses the live targets (16 December 2026): calls, same-day, talk time and
-    // talk before quote differ from the recommendations, plus talk after quote changed above.
+    // talk before quote differ from the recommendations, plus action items done changed above.
     // Follow-up (90%) already matches, so it isn't added.
     expect(r.ok).toMatch(/Added 5 recommended company targets/);
-    expect((await open("engagement_pct", "company", null)).map((t) => [t.value, t.status])).toEqual([[75, "proposed"]]);
+    expect((await open("action_items_done_pct", "company", null)).map((t) => [t.value, t.status])).toEqual([[85, "proposed"]]);
     expect((await run(applyRecommendedTargetsAction, {})).ok).toMatch(/already in effect/);
   });
 
   it("approves the targets in effect for one scope, keeping their value and start date", async () => {
     await run(applyRecommendedTargetsAction, {});
-    await run(saveScorecardTargetsAction, { status: "proposed", "t|engagement_pct|company|": "70" });
-    const before = await open("engagement_pct", "company", null);
+    await run(saveScorecardTargetsAction, { status: "proposed", "t|action_items_done_pct|company|": "70" });
+    const before = await open("action_items_done_pct", "company", null);
     expect(before.map((t) => [t.value, t.status])).toEqual([[70, "proposed"]]);
     const r = await run(approveScorecardTargetsAction, { scope: "company" });
     expect(r.ok).toMatch(/Approved \d+ company-wide target/);
-    const after = await open("engagement_pct", "company", null);
+    const after = await open("action_items_done_pct", "company", null);
     expect(after.map((t) => [t.value, t.status, t.effectiveFrom])).toEqual([[70, "approved", before[0].effectiveFrom]]);
     expect(after[0].notes).toMatch(/Approved by Admin/);
     // Product-line and rep targets are untouched; a second approval finds nothing to do.

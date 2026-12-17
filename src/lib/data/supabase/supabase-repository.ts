@@ -22,7 +22,7 @@ import type {
   SyncSource,
   SyncStatus,
 } from "../repository";
-import type { EventQuery, NewTaskEvent, RepPasscode, StoredTask, TaskEvent, TaskQuery } from "../checklist-types";
+import type { ChecklistOutcome, EventQuery, NewTaskEvent, RepPasscode, StoredTask, TaskEvent, TaskQuery } from "../checklist-types";
 import type { ActivitySummary, SummaryClaim } from "../summary-types";
 
 // --- Action Center checklist rows ---
@@ -696,6 +696,29 @@ export class SupabaseRepository implements DataRepository {
     }
     const rows = await fetchAll<Row>((a, b) => build().order("key").range(a, b));
     return rows.map(rowToTask);
+  }
+
+  async getChecklistOutcomes(since: Date): Promise<ChecklistOutcome[]> {
+    const cols = "key, rep_id, action, record_type, record_id, due_at, first_seen_at, state, verification, review, snooze_until, closed_reason, evidence_kind:evidence->>kind";
+    const from = since.toISOString();
+    const rows = await fetchAll<Row>((a, b) =>
+      this.db.from("action_tasks").select(cols).or(`due_at.gte.${from},first_seen_at.gte.${from}`).order("key").range(a, b),
+    );
+    return rows.map((r) => ({
+      key: String(r.key),
+      repId: String(r.rep_id),
+      action: String(r.action) as ChecklistOutcome["action"],
+      recordType: String(r.record_type),
+      recordId: String(r.record_id),
+      dueAt: s(r.due_at),
+      firstSeenAt: String(r.first_seen_at),
+      state: String(r.state) as ChecklistOutcome["state"],
+      verification: (s(r.verification) as ChecklistOutcome["verification"]) ?? null,
+      review: (s(r.review) as ChecklistOutcome["review"]) ?? null,
+      snoozeUntil: s(r.snooze_until),
+      closedReason: s(r.closed_reason),
+      evidenceKind: s(r.evidence_kind),
+    }));
   }
 
   async insertChecklistTasks(rows: StoredTask[]) {

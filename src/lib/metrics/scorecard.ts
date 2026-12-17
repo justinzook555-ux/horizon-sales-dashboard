@@ -1,12 +1,12 @@
 import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, scoreBand, type ScoreBand, type ScoreMetricDef, type ScoreMetricKey } from "@/lib/config/scorecard";
 import { businessDaysInKeys, dateKeyInTz, firstOfMonthKey, isBusinessDay, lastOfMonthKey, nextBusinessDayKey } from "@/lib/time/calendar";
 import { maxKey, minKey, monthsBetween, type DateRange } from "@/lib/time/ranges";
+import { computeActionItems } from "./action-items";
 import { computeCalls } from "./calls";
 import { cohortRange, judgedSpan } from "./cohort";
 import type { Scope } from "./common";
 import type { MetricContext } from "./context";
 import { clipToCallCoverage } from "./coverage";
-import { computeEngagement } from "./engagement";
 import { computeFollowUp } from "./follow-up";
 import { computeSpeedToContact } from "./speed-to-contact";
 import { computeTalkBeforeQuote } from "./talk-before-quote";
@@ -209,12 +209,11 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
   const minSample = ctx.rules.minSampleSize;
   const winCohortRange = cohortRange(ctx, range, "win_rate");
   const fuRange = cohortRange(ctx, range, "follow_up");
-  const engRange = cohortRange(ctx, range, "engagement");
   const created = computeWinRate(ctx, scope, range);
   const win = winCohortRange.lagged ? computeWinRate(ctx, scope, winCohortRange.range) : created;
   const speed = computeSpeedToContact(ctx, scope, range);
   const fu = computeFollowUp(ctx, scope, fuRange.range);
-  const eng = computeEngagement(ctx, scope, engRange.range);
+  const items = computeActionItems(ctx, scope, range);
   const talk = computeTalkBeforeQuote(ctx, scope, range);
   const calls = computeCalls(ctx, scope, range);
   const lag = (c: { lagged: boolean; range: DateRange }) => (c.lagged ? c.range.label : null);
@@ -252,12 +251,6 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       else fuPending.open++;
     } else if (r.milestones.some((m) => m.status === "missed")) fuPending.lost++;
     else fuPending.open++;
-  }
-  const engPending = { won: 0, lost: 0, open: 0 };
-  for (const r of eng.rows) {
-    if (r.windowClosed) continue;
-    if (r.engaged) engPending.won++;
-    else engPending.open++;
   }
 
   // What lost the follow-up points: with "one window is enough", the quotes
@@ -313,15 +306,18 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       facts: missedFacts,
       detail: { kind: "rate", num: fu.passed.num, den: fu.passed.den, pending: fuPending, open: reaches(fuRange.range) },
     },
-    engagement: {
-      value: eng.rate.value,
-      sample: eng.rate.den,
+    action_items: {
+      value: items.rate.value,
+      sample: items.rate.den,
       minimum: minSample,
-      available: !eng.coverage.unavailable,
-      cohortLabel: lag(engRange),
-      judgedLabel: judged(eng.rows.filter((r) => r.windowClosed)),
-      facts: eng.unengaged > 0 ? [{ count: eng.unengaged, text: `quotes with no conversation (call over ${ctx.rules.talkAfterQuoteMinSeconds}s or email reply) within ${ctx.rules.engagementWindowDays} days` }] : [],
-      detail: { kind: "rate", num: eng.rate.num, den: eng.rate.den, pending: engPending, open: reaches(engRange.range) },
+      available: items.available,
+      cohortLabel: null,
+      judgedLabel: null,
+      facts: [
+        { count: items.notDone, text: "action items not done" },
+        { count: items.awaitingReview, text: "explained action items waiting for approval" },
+      ].filter((f) => f.count > 0),
+      detail: { kind: "rate", num: items.rate.num, den: items.rate.den, pending: { won: 0, lost: 0, open: items.pending }, open: reaches(range) },
     },
     talk_before_quote: {
       value: talk.rate.value,

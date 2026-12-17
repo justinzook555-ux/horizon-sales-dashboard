@@ -2,7 +2,8 @@ import type { Evidence, TaskAction } from "@/lib/metrics/checklist";
 
 /**
  * What the Action Center checklist keeps in the application's own database.
- * Nothing here is written to Salesforce. Scores never read any of it.
+ * Nothing here is written to Salesforce. One score category reads it:
+ * "Action items done" (lib/metrics/action-items.ts), through ChecklistOutcome.
  */
 
 /**
@@ -168,4 +169,49 @@ export interface RepPasscode {
 export function isActiveStored(t: StoredTask): boolean {
   if (t.state === "done") return t.review !== null && AWAITING_REVIEW.includes(t.review);
   return t.state !== "closed";
+}
+
+/** Why an item came off the list for being too old (it still counts as not done for "Action items done"). */
+export function agedOutReason(days: number): string {
+  return `More than ${days} days old, so it came off the checklist.`;
+}
+
+/**
+ * What the scorecard's "Action items done" reads about each stored item
+ * (lib/metrics/action-items.ts): only what decides whether it was done and
+ * when it was due, never the explanations or notes.
+ */
+export interface ChecklistOutcome {
+  key: string;
+  repId: string;
+  action: TaskAction;
+  recordType: string;
+  recordId: string;
+  dueAt: string | null;
+  firstSeenAt: string;
+  state: StoredTaskState;
+  verification: Verification | null;
+  review: ReviewState | null;
+  snoozeUntil: string | null;
+  closedReason: string | null;
+  /** The evidence's kind: "status" when Salesforce closed the record (the quote or lead was closed). */
+  evidenceKind: string | null;
+}
+
+export function toOutcome(t: StoredTask): ChecklistOutcome {
+  return {
+    key: t.key,
+    repId: t.repId,
+    action: t.action,
+    recordType: t.recordType,
+    recordId: t.recordId,
+    dueAt: t.dueAt,
+    firstSeenAt: t.firstSeenAt,
+    state: t.state,
+    verification: t.verification,
+    review: t.review,
+    snoozeUntil: t.snoozeUntil,
+    closedReason: t.closedReason,
+    evidenceKind: t.evidence?.kind ?? null,
+  };
 }

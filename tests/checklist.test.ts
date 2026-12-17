@@ -341,19 +341,34 @@ describe("Action Center checklist", () => {
     expect((await svc.checkOff(repA, K.fu(O3D, "day2"))).kind).toBe("verified");
   });
 
-  it("15. a manual completion (and its approval, and a postponement) never changes the score", async () => {
-    const score = async () => {
+  it("15. a manual completion changes no other category; once approved it counts toward Action items done only", async () => {
+    // Management decision (17 December 2026): "Action items done" counts items proved by the data
+    // or explained and approved. Every other category still reads only Salesforce and RingCentral.
+    const card = async () => {
       const w = await loadWorld();
-      const card = computeScorecard(w.ctx, w.targets, { repIds: [REP_A, REP_B], productLine: null, range: rangeFromKeys("2026-12-01", "2026-12-31", w.rules.timezone) });
-      return JSON.stringify(card);
+      return computeScorecard(w.ctx, w.targets, { repIds: [REP_A, REP_B], productLine: null, range: rangeFromKeys("2026-12-01", "2026-12-31", w.rules.timezone) });
+    };
+    type Card = Awaited<ReturnType<typeof card>>;
+    const otherCategories = (c: Card) =>
+      JSON.stringify({ ...c, reps: c.reps.map((r) => ({ ...r, metrics: { ...r.metrics, action_items: null } })), categories: { ...c.categories, action_items: null } });
+    const doneItems = (c: Card) => {
+      const d = c.reps.find((r) => r.repId === REP_A)!.metrics.action_items.detail;
+      return d?.kind === "rate" ? d.num : null;
     };
     await page(repA);
-    const before = await score();
+    const before = await card();
     await svc.explainCompletion(repA, K.lead(L2), "in_person", GOOD);
+    await page(repA);
+    const explained = await card();
+    expect(otherCategories(explained)).toBe(otherCategories(before));
+    // Waiting for review: not done yet.
+    expect(doneItems(explained)).toBe(doneItems(before));
     await svc.decide(admin, K.lead(L2), "approve", "");
     await svc.postpone(repA, K.fu(O1, "day7"), "2026-12-18", "Customer is away until Friday this week");
     await page(repA);
-    expect(await score()).toBe(before);
+    const after = await card();
+    expect(otherCategories(after)).toBe(otherCategories(before));
+    expect(doneItems(after)).toBe(doneItems(before)! + 1);
     // And the task list itself still shows the lead as not contacted in the data.
     expect(findTask((await loadWorld()).ctx, K.lead(L2))?.status).toBe("open");
   });
