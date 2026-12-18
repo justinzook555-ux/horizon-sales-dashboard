@@ -102,7 +102,7 @@ export const SCORE_METRIC_DEFS: Record<ScoreMetricKey, ScoreMetricDef> = {
     detail: "speed_to_contact",
     sample: "min_sample",
     sampleNoun: "leads",
-    recommendation: { text: "95% same business day", scope: "company", value: 95 },
+    recommendation: { text: "95% on time", scope: "company", value: 95 },
   },
   follow_up: {
     key: "follow_up",

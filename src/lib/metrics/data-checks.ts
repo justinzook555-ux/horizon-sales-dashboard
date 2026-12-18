@@ -257,7 +257,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
       { label: "New leads", value: int(leadRows.length) },
       { label: "Any activity", value: int(withAnyActivity) },
       { label: "Rep call or email", value: int(withContactActivity) },
-      { label: "Same business day", value: int(speed.sameDay) },
+      { label: "Contacted on time", value: int(speed.sameDay) },
     ],
   });
 
@@ -377,7 +377,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     { label: "Outcome known (deadline passed or contacted)", count: leadsJudged },
     { label: "Any linked activity", count: withAnyActivity },
     { label: "Rep call or email after arrival", count: withContactActivity },
-    { label: "Contacted the same business day", count: speed.sameDay },
+    { label: "Contacted on time", count: speed.sameDay },
   ];
   const followUpFunnel: FunnelStep[] = [
     { label: "Quotes judged (every follow-up window closed)", count: fuJudged.length },

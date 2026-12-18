@@ -292,7 +292,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       judgedLabel: null,
       facts: [
         { count: speed.overdue, text: "leads with no recorded contact" },
-        { count: speed.nextDay + speed.late, text: "leads contacted later than the same business day" },
+        { count: speed.nextDay + speed.late, text: "leads contacted after their deadline" },
       ].filter((f) => f.count > 0),
       detail: { kind: "rate", num: speed.sameDayRate.num, den: speed.sameDayRate.den, pending: { won: 0, lost: 0, open: speed.pending }, open: reaches(range) },
     },

@@ -274,19 +274,19 @@ describe("what earns a point: rates", () => {
     // 32 of 55 = 58.2%; 35 of 58 = 60.3%.
     const m = scored("first_contact", rate(32, 55), (32 / 55) * 100, 60);
     const a = adviseCircle(m, CTX);
-    expect(a.lines[0]).toEqual({ label: "Actual", value: "58.2%", sub: "32 of 55 leads contacted the same business day" });
+    expect(a.lines[0]).toEqual({ label: "Actual", value: "58.2%", sub: "32 of 55 leads contacted on time" });
     expect(a.lines[2]).toEqual({ label: "Gap", value: "1.8 percentage points" });
-    expect(a.action).toBe("Contact each of the next 3 new leads the same business day to earn this point.");
+    expect(a.action).toBe("Contact each of the next 3 new leads on time to earn this point.");
     expect(a.needed).toBe(3);
   });
 
   it("uses records still open first, with the changing denominator", () => {
     // 32 of 55, 3 leads still within the deadline: they join the 55, so all 3 are needed (35 of 58).
     const a = adviseCircle(scored("first_contact", rate(32, 55, true, { won: 0, lost: 0, open: 3 }), (32 / 55) * 100, 60), CTX);
-    expect(a.action).toBe("Contact 3 of the 3 new leads still within the same-day deadline to earn this point.");
+    expect(a.action).toBe("Contact 3 of the 3 new leads still within their deadline to earn this point.");
     // With 6 open, 4 of them are enough (36 of 61 = 59.0% is not; 37 of 61 = 60.7%).
     const b = adviseCircle(scored("first_contact", rate(32, 55, true, { won: 0, lost: 0, open: 6 }), (32 / 55) * 100, 60), CTX);
-    expect(b.action).toBe("Contact 5 of the 6 new leads still within the same-day deadline to earn this point.");
+    expect(b.action).toBe("Contact 5 of the 6 new leads still within their deadline to earn this point.");
   });
 
   it("follow-up: quotes already followed up count once their windows close", () => {

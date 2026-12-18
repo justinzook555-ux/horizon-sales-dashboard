@@ -44,6 +44,14 @@ export const businessRulesSchema = z.object({
   // --- First contact ---
   /** Being put on a sequence (the lead's Sequence History, sent or scheduled) counts as first contact. */
   firstContactCountsSequences: z.boolean(),
+  /**
+   * Same-Day Contact lunchtime cutoff (HH:MM). A lead arriving during business
+   * hours before it is due by the end of that business day; at or after it, by
+   * the same time on the next business day.
+   */
+  sameDayCutoff: timeOfDay,
+  /** The lunchtime cutoff applies to leads arriving on or after this date; earlier leads keep the end-of-day rule. */
+  sameDayCutoffFrom: dateKey,
 
   // --- Quote win rate ---
   /** Quotes younger than this are an "immature cohort" shown separately. */
@@ -160,6 +168,11 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   customerActivityByAnyUser: true,
   weekStartsOn: 1,
   firstContactCountsSequences: true,
+  // The maintainer's decision (18 December 2026): before 12:00 noon, the same day;
+  // after, within 24 hours (the same time the next business day). Only for leads
+  // from the day after it went live, so past weeks keep the rule they were scored on.
+  sameDayCutoff: "12:00",
+  sameDayCutoffFrom: "2026-12-19",
   quoteCohortMaturityDays: 90,
   quoteAmountBasis: "latest_revision",
   followUpMilestones: [
@@ -243,6 +256,13 @@ export const RULE_GROUPS: {
     fields: ["firstContactCountsSequences"],
     origin: "management",
     note: "Management decision (16 December 2026): a lead that asks for pricing and is put on a sequence has been contacted, from the moment it is put on the sequence, whether its messages are sent or still scheduled. A rep's outbound call (any length, voicemail included) or personal email counts too. Sequence messages, sent or scheduled, also count as follow-up after a quote once their date comes.",
+  },
+  {
+    key: "same_day_contact",
+    label: "Same-day contact deadline",
+    fields: ["sameDayCutoff", "sameDayCutoffFrom"],
+    origin: "management",
+    note: "Management decision (18 December 2026): a lead that arrives during business hours before lunchtime (12:00 noon) must be contacted by the end of that business day. One that arrives at or after lunchtime is due within 24 hours: by the same time on the next business day, so a Friday 2 PM lead is due Monday 2 PM and days off don't use up its time. A lead that arrives outside business hours counts as arriving when the office next opens, so it is due by the end of that day, as before. The rule covers leads that arrived on or after the start date; earlier leads keep the old rule (due by the end of the business day they arrived), so past weeks don't change.",
   },
   {
     key: "win_rate",

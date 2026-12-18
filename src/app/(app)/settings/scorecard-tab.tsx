@@ -16,7 +16,7 @@ import { applyRecommendedTargetsAction, approveScorecardTargetsAction, saveScore
 const UNIT_HINT: Record<ScoreMetricKey, string> = {
   quotes_created: "quotes per rep per month",
   win_rate: "%",
-  first_contact: "% same business day",
+  first_contact: "% contacted on time",
   follow_up: "%",
   action_items: "% of items due",
   talk_before_quote: "%",

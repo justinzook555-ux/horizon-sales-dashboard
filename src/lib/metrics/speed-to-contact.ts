@@ -1,6 +1,6 @@
 import type { Lead } from "@/lib/domain/types";
 import type { DateRange } from "@/lib/time/ranges";
-import { businessDayDeadline, businessHoursBetween } from "@/lib/time/calendar";
+import { businessHoursBetween, closeOfBusinessDay, dateKeyInTz, nextBusinessDayKey, sameDayContactDeadline } from "@/lib/time/calendar";
 import { inRange, mean, median, ratio, type Coverage, type Ratio, type Scope } from "./common";
 import { byAllowedUser, contactTimeFor, isFirstContactActivity } from "./classify";
 import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext } from "./context";
@@ -14,13 +14,18 @@ import { clipToCallCoverage } from "./coverage";
  * (Sequence History, messages sent or scheduled), related to the lead (or
  * the opportunity/contact/account it converted into).
  *
+ * Each lead's deadline (sameDayContactDeadline): a lead arriving during
+ * business hours before the lunchtime cutoff is due by close of that business
+ * day; at or after it, by the same time the next business day. Leads arriving
+ * after hours or on non-business days belong to the next business day. Leads
+ * from before the cutoff's start date keep the end-of-day rule.
+ *
  * Status of each lead:
- * - same_day: contacted by close of the business day the lead arrived
- *   (leads arriving after hours or on non-business days belong to the next business day)
- * - next_day: contacted by close of the following business day
+ * - same_day: contacted by its deadline ("on time")
+ * - next_day: contacted after it, by close of the business day after the deadline's
  * - late: contacted after that ("contacted after one business day")
- * - pending: not contacted yet, same-day deadline not reached
- * - overdue: not contacted, same-day deadline passed
+ * - pending: not contacted yet, deadline not reached
+ * - overdue: not contacted, deadline passed
  *
  * The same-day rate only counts leads whose outcome is known (contacted, or
  * deadline passed), so brand-new leads are not counted as failures.
@@ -86,8 +91,9 @@ function contactOutcome(ctx: MetricContext, lead: Lead): ContactOutcome {
     if (firstAt && a.occurredAt.getTime() >= firstAt.getTime()) break;
   }
 
-  const sameDayDeadline = businessDayDeadline(lead.createdAt, 0, ctx.cal);
-  const nextDayDeadline = businessDayDeadline(lead.createdAt, 1, ctx.cal);
+  const sameDayDeadline = sameDayContactDeadline(lead.createdAt, ctx.cal, ctx.rules);
+  // Up to a business day late: by close of the business day after the deadline's.
+  const nextDayDeadline = closeOfBusinessDay(nextBusinessDayKey(dateKeyInTz(sameDayDeadline, ctx.cal.timezone), ctx.cal), ctx.cal);
   let status: ContactStatus;
   let hours: number | null = null;
   if (firstAt) {

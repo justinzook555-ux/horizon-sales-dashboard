@@ -75,16 +75,16 @@ const UNSCORED_NOTE: Record<UnscoredReason, string> = {
   too_few: "Not counted: too few records to judge fairly.",
 };
 
-/** What a rate counts, for "32 of 55 leads contacted the same business day". */
+/** What a rate counts, for "32 of 55 leads contacted on time". */
 function rateWords(key: ScoreMetricKey, ctx: AdviceContext) {
   switch (key) {
     case "first_contact":
       return {
         item: "lead",
-        judged: "contacted the same business day",
-        pending: (s: number, p: number) => `Contact ${n(s)} of the ${plural(p, "new lead")} still within the same-day deadline to earn this point.`,
-        next: (f: number) => (f === 1 ? "Contact the next new lead the same business day to earn this point." : `Contact each of the next ${n(f)} new leads the same business day to earn this point.`),
-        both: (p: number, f: number) => `Contact all ${plural(p, "new lead")} still within the deadline, then each of the next ${n(f)} the same business day.`,
+        judged: "contacted on time",
+        pending: (s: number, p: number) => `Contact ${n(s)} of the ${plural(p, "new lead")} still within their deadline to earn this point.`,
+        next: (f: number) => (f === 1 ? "Contact the next new lead on time to earn this point." : `Contact each of the next ${n(f)} new leads on time to earn this point.`),
+        both: (p: number, f: number) => `Contact all ${plural(p, "new lead")} still within the deadline, then each of the next ${n(f)} on time.`,
       };
     case "follow_up":
       return {
@@ -283,7 +283,7 @@ function weeklyAdvice(m: MetricScore, d: Extract<MeasureDetail, { kind: "weekly"
 // --- Rates -------------------------------------------------------------------
 
 const PENDING_WHEN: Partial<Record<ScoreMetricKey, string>> = {
-  first_contact: "Same business day",
+  first_contact: "By each lead's deadline",
   follow_up: "Before each window closes",
 };
 

@@ -85,7 +85,7 @@ function actionText(code: ActionReasonCode, timing: NextAction["timing"], n: num
     case "lead_overdue":
       return `Contact ${s(n, "lead")} still waiting for a first contact`;
     case "lead_not_contacted":
-      return timing === "today" ? `Contact ${s(n, "new lead")} today` : `Contact ${s(n, "new lead")} before the same-day deadline`;
+      return timing === "today" ? `Contact ${s(n, "new lead")} today` : `Contact ${s(n, "new lead")} before their deadline`;
     case "missed_inbound_call":
       return timing === "today" ? `Return ${s(n, "missed call")} from today` : `Return ${s(n, "missed call")} not called back yet`;
     case "follow_up_due":

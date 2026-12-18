@@ -1,7 +1,7 @@
 import { formatPhone } from "@/lib/phone";
 import type { DataCategory, ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity } from "@/lib/domain/types";
-import { businessDayDeadline, dateKeyInTz } from "@/lib/time/calendar";
+import { dateKeyInTz, sameDayContactDeadline } from "@/lib/time/calendar";
 import { DAY_MS, type Scope } from "./common";
 import { byAllowedUser, contactTimeFor, engagementType, isFirstContactActivity } from "./classify";
 import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext } from "./context";
@@ -191,7 +191,7 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
         contactTimeFor(a, lead.createdAt, ctx.cal.timezone) !== null,
     );
     if (contacted) continue;
-    const deadline = businessDayDeadline(lead.createdAt, 0, ctx.cal);
+    const deadline = sameDayContactDeadline(lead.createdAt, ctx.cal, rules);
     const overdue = now > deadline.getTime();
     const code: ActionReasonCode = overdue ? "lead_overdue" : "lead_not_contacted";
     const timing = timingFor(deadline, lead.createdAt, ctx);

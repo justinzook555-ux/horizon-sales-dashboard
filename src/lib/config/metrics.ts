@@ -55,11 +55,11 @@ export const MEASURES: Record<MeasureKey, MeasureDef> = {
   },
   same_day_contact_pct: {
     key: "same_day_contact_pct",
-    label: "Leads contacted same business day",
+    label: "Leads contacted on time",
     unit: "percent",
     direction: "higher_is_better",
     targetable: true,
-    description: "Leads that got an outbound call or personal email, or were put on a sequence, by close of the business day the lead arrived.",
+    description: "Leads that got an outbound call or personal email, or were put on a sequence, by their deadline: close of the business day the lead arrived, or the same time the next business day if it arrived after lunchtime.",
   },
   median_response_hours: {
     key: "median_response_hours",

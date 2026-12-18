@@ -51,6 +51,16 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
     type: "bool",
     help: "Except where a phone call is required (the two rules below). Automated emails never count as talk after quote, and only sequence messages count as first contact (see First contact).",
   },
+  sameDayCutoff: {
+    label: "Lunchtime cutoff for same-day contact",
+    type: "time",
+    help: "A lead that arrives during business hours before this time is due by the end of that business day; at or after it, by the same time the next business day. Leads that arrive after hours are due by the end of the next business day. Setting it to the closing time above makes every lead due the same day.",
+  },
+  sameDayCutoffFrom: {
+    label: "Lunchtime cutoff applies to leads from",
+    type: "date",
+    help: "Leads that arrived before this date keep the earlier rule (due by the end of the business day they arrived), so past figures don't change. Moving this date re-scores the leads in between.",
+  },
   firstContactCountsSequences: {
     label: "Being put on a sequence counts as first contact",
     type: "bool",

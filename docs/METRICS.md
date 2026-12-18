@@ -238,11 +238,29 @@ Nothing else: no categories, no customers, no buttons.
   count as first contact.
 - A lead arriving after hours or on a non-business day starts the next
   business morning.
-- **Same-day contact rate** (headline, goal *90%*) = leads contacted by close
-  of the business day they arrived ÷ leads whose outcome is known (contacted,
-  or the same-day deadline has passed). Brand-new leads are not counted as
-  failures.
-- Also shown: median and average business hours, next-day, later, and still
+- **Each lead's deadline** (the maintainer's decision, 18 December 2026;
+  Settings → Rules → Same-day contact deadline):
+  - arriving during business hours **before lunchtime** (*12:00 noon*): by
+    **close of that business day**;
+  - arriving **at or after lunchtime**: within 24 hours, by the **same time
+    on the next business day**, so days off don't use up the time (Tuesday
+    2:00 PM is due Wednesday 2:00 PM; Friday 2:00 PM is due Monday 2:00 PM);
+  - arriving after hours or on a non-business day: it counts as arriving
+    when the office next opens (before lunchtime), so it is due by close of
+    that day, as before.
+  - The lunchtime rule covers leads that arrived **on or after its start
+    date** (*19 December 2026*, the day after it went live). Earlier leads
+    keep the old rule, due by close of the business day they arrived, so
+    past weeks' figures don't change. Moving the start date in Settings
+    re-scores the leads in between; changing the cutoff time re-scores
+    every lead since the start date.
+  - The Action Center's *Contact this new lead* items use the same deadline,
+    so the list and the score agree.
+- **Same-day contact rate** (headline, goal *90%*) = leads contacted by their
+  deadline ("on time") ÷ leads whose outcome is known (contacted, or the
+  deadline has passed). Brand-new leads are not counted as failures.
+- Also shown: median and average business hours, up to a business day late
+  (by close of the business day after the deadline's), later, and still
   uncontacted counts.
 
 ## 3. Follow-up compliance

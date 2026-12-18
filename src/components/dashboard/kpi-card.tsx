@@ -28,7 +28,7 @@ export function chartUnitFor(u: MeasureUnit): ChartUnit {
 /** Plain-language reading of the big number. */
 const CAPTION: Record<KpiCardData["key"], string> = {
   win_rate: "of mature quotes won",
-  speed_to_contact: "of new leads contacted the same business day",
+  speed_to_contact: "of new leads contacted on time",
   follow_up: "of quotes passed follow-up",
   engagement: "of quotes had a conversation within 14 days after the quote",
   talk_before_quote: "of quotes had a real conversation first",

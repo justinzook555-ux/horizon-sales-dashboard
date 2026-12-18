@@ -122,7 +122,8 @@ function definitionFor(key: KpiKey, w: World): string[] {
     case "speed_to_contact":
       return [
         `Time from lead creation to the first outbound call (any result or length) or personal outbound email${r.firstContactCountsSequences ? ", or to the lead being put on a sequence (its Sequence History, messages sent or scheduled)" : ""}, in business hours.`,
-        `Business hours: ${r.dayStart}–${r.dayEnd} (${r.timezone.replace("_", " ")}), ${weekdays(r.workDays)}, excluding company holidays. A lead that arrives after hours is due by the end of the next business day.`,
+        `Business hours: ${r.dayStart}–${r.dayEnd} (${r.timezone.replace("_", " ")}), ${weekdays(r.workDays)}, excluding company holidays.`,
+        `Deadline: a lead that arrives during business hours before ${r.sameDayCutoff} is due by the end of that business day; at or after ${r.sameDayCutoff}, by the same time the next business day (a Friday afternoon lead is due Monday at the same time). A lead that arrives after hours is due by the end of the next business day. Leads from before ${r.sameDayCutoffFrom} were due by the end of the business day they arrived.`,
         r.firstContactCountsSequences ? "Other automated emails and administrative activity never count as contact." : "Automated emails, sequence messages and administrative activity never count as contact.",
       ];
     case "follow_up":
@@ -187,8 +188,8 @@ function weekdays(days: number[]): string {
 }
 
 const CONTACT_LABEL: Record<ContactStatus, { text: string; tone: Cell["tone"] }> = {
-  same_day: { text: "Same day", tone: "good" },
-  next_day: { text: "Next business day", tone: "warn" },
+  same_day: { text: "On time", tone: "good" },
+  next_day: { text: "Up to a business day late", tone: "warn" },
   late: { text: "Later", tone: "bad" },
   pending: { text: "Not yet due", tone: null },
   overdue: { text: "Overdue, no recorded contact", tone: "bad" },
@@ -333,12 +334,12 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       });
       breakdown = {
         columns: [
-          { key: "rate", label: "Same-day rate", numeric: true },
+          { key: "rate", label: "On-time rate", numeric: true },
           { key: "median", label: "Median", numeric: true },
           { key: "avg", label: "Average", numeric: true },
           { key: "leads", label: "Leads", numeric: true },
-          { key: "sameDay", label: "Same day", numeric: true },
-          { key: "nextDay", label: "Next day", numeric: true },
+          { key: "sameDay", label: "On time", numeric: true },
+          { key: "nextDay", label: "Up to 1 day late", numeric: true },
           { key: "late", label: "Later", numeric: true },
           { key: "overdue", label: "Overdue", numeric: true },
           { key: "pending", label: "Not yet due", numeric: true },
@@ -349,7 +350,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       if (p.team.excludedBeforeCoverage) breakdownNote = `${num(p.team.excludedBeforeCoverage)} leads created before call data existed are left out.`;
       trend = months.map((b) => ({ label: b.label, value: computeSpeedToContact(w.ctx, teamOr(scope, teamScope), b).sameDayRate.value }));
       trendTitle = "Same-day contact rate by month";
-      missLabel = "Only leads with no recorded contact the same business day";
+      missLabel = "Only leads not contacted on time";
       const rr = computeSpeedToContact(w.ctx, recordScope, filters.range)
         .rows.filter((x) => !onlyMissed || (x.status !== "same_day" && x.status !== "pending"))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());

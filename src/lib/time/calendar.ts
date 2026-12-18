@@ -212,6 +212,33 @@ export function businessDayDeadline(instant: Date, n: number, cal: BusinessCalen
   return closeOfBusinessDay(addBusinessDaysToKey(businessDayKeyFor(instant, cal), n, cal), cal);
 }
 
+/**
+ * When a new lead that arrived at `instant` must be contacted (the Same-Day
+ * Contact rule; the maintainer's decision, 18 December 2026):
+ * - arriving during business hours before the lunchtime cutoff: by close of
+ *   that business day;
+ * - at or after the cutoff: by the same time on the next business day, so days
+ *   off don't use up its 24 hours (Friday 2 PM is due Monday 2 PM);
+ * - outside business hours: it counts as arriving when the office next opens.
+ * Leads that arrived before `sameDayCutoffFrom` keep the earlier rule: close of
+ * the business day they belong to.
+ */
+export function sameDayContactDeadline(
+  instant: Date,
+  cal: BusinessCalendar,
+  rules: Pick<BusinessRules, "sameDayCutoff" | "sameDayCutoffFrom">,
+): Date {
+  if (dateKeyInTz(instant, cal.timezone) < rules.sameDayCutoffFrom) return businessDayDeadline(instant, 0, cal);
+  const key = businessDayKeyFor(instant, cal);
+  const inHours = isWithinBusinessHours(instant, cal);
+  const minutes = inHours ? minutesOfDayInTz(instant, cal.timezone) : cal.startMinutes;
+  if (minutes < parseHm(rules.sameDayCutoff)) return closeOfBusinessDay(key, cal);
+  // The same clock time (seconds included) on the next business day.
+  const arrived = inHours ? instant.getTime() : openOfBusinessDay(key, cal).getTime();
+  const intoMinute = arrived - zonedInstant(key, minutes, cal.timezone).getTime();
+  return new Date(zonedInstant(nextBusinessDayKey(key, cal), minutes, cal.timezone).getTime() + intoMinute);
+}
+
 /** Business-hours time elapsed between two instants, in milliseconds. */
 export function businessMillisBetween(a: Date, b: Date, cal: BusinessCalendar): number {
   if (b.getTime() <= a.getTime()) return 0;

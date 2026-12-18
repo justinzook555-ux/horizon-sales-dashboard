@@ -2,7 +2,7 @@ import type { DataCategory, ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity, Lead } from "@/lib/domain/types";
 import { formatInTz } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
-import { addDaysToKey, businessDayDeadline, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
+import { addDaysToKey, dateKeyInTz, sameDayContactDeadline, startOfDayInTz } from "@/lib/time/calendar";
 import { DAY_MS, type Scope } from "./common";
 import { timingFor, type Timing } from "./action-center";
 import { byAllowedUser, contactTimeFor, engagementType, isFirstContactActivity, isFromSequence } from "./classify";
@@ -295,7 +295,7 @@ function closedEvidence(q: QuotedOpportunity): Evidence {
   };
 }
 
-/** The new-lead task: contacted by the end of the business day it arrived (the Same-Day Contact rule). */
+/** The new-lead task: contacted by its Same-Day Contact deadline (the end of the business day it arrived, or the same time the next business day if it arrived after lunchtime). */
 export function leadTask(ctx: MetricContext, lead: Lead): ChecklistTask | null {
   const now = ctx.asOf.getTime();
   const rules = ctx.rules;
@@ -306,7 +306,7 @@ export function leadTask(ctx: MetricContext, lead: Lead): ChecklistTask | null {
     .map((a) => ({ a, at: contactTimeFor(a, lead.createdAt, ctx.cal.timezone) }))
     .filter((x): x is { a: Activity; at: Date } => x.at !== null)
     .sort((x, y) => x.at.getTime() - y.at.getTime())[0];
-  const deadline = businessDayDeadline(lead.createdAt, 0, ctx.cal);
+  const deadline = sameDayContactDeadline(lead.createdAt, ctx.cal, rules);
   const last = acts.filter(genuine).at(-1);
   const link = { object: "Lead", id: lead.id };
   const ignored = lead.status && rules.actionIgnoreLeadStatuses.some((s) => s.toLowerCase() === lead.status!.toLowerCase());
