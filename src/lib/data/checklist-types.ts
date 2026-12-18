@@ -196,6 +196,10 @@ export interface ChecklistOutcome {
   closedReason: string | null;
   /** The evidence's kind: "status" when Salesforce closed the record (the quote or lead was closed). */
   evidenceKind: string | null;
+  /** When it was completed (checked off, explained, or proved by the data); null if not done. */
+  completedAt: string | null;
+  /** When it was taken off the list without being done (closed items: their last change); null otherwise. */
+  closedAt: string | null;
 }
 
 export function toOutcome(t: StoredTask): ChecklistOutcome {
@@ -213,5 +217,7 @@ export function toOutcome(t: StoredTask): ChecklistOutcome {
     snoozeUntil: t.snoozeUntil,
     closedReason: t.closedReason,
     evidenceKind: t.evidence?.kind ?? null,
+    completedAt: t.completedAt,
+    closedAt: t.state === "closed" ? t.updatedAt : null,
   };
 }

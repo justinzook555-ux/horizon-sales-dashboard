@@ -770,7 +770,7 @@ export class SupabaseRepository implements DataRepository {
   }
 
   async getChecklistOutcomes(since: Date): Promise<ChecklistOutcome[]> {
-    const cols = "key, rep_id, action, record_type, record_id, due_at, first_seen_at, state, verification, review, snooze_until, closed_reason, evidence_kind:evidence->>kind";
+    const cols = "key, rep_id, action, record_type, record_id, due_at, first_seen_at, state, verification, review, snooze_until, closed_reason, evidence_kind:evidence->>kind, completed_at, updated_at";
     const from = since.toISOString();
     const rows = await fetchAll<Row>((a, b) =>
       this.db.from("action_tasks").select(cols).or(`due_at.gte.${from},first_seen_at.gte.${from}`).order("key").range(a, b),
@@ -789,6 +789,9 @@ export class SupabaseRepository implements DataRepository {
       snoozeUntil: s(r.snooze_until),
       closedReason: s(r.closed_reason),
       evidenceKind: s(r.evidence_kind),
+      completedAt: s(r.completed_at),
+      // A closed item isn't changed again, so its last change is when it came off the list.
+      closedAt: String(r.state) === "closed" ? s(r.updated_at) : null,
     }));
   }
 

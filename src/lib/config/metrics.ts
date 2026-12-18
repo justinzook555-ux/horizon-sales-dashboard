@@ -108,7 +108,7 @@ export const MEASURES: Record<MeasureKey, MeasureDef> = {
     direction: "higher_is_better",
     targetable: true,
     description:
-      "Action Center items due in the period that are done: proved by Salesforce or RingCentral, or explained and approved by management. Late still counts; a postponed item counts on its new date.",
+      "Of everything on the Action Center list for the period (items due in it, plus overdue items from before that were still open when it began), the share done: proved by Salesforce or RingCentral, or explained and approved by management. Open items count straight away as not done yet. Late still counts once done; a postponed item counts on its new date.",
   },
   talk_before_quote_pct: {
     key: "talk_before_quote_pct",

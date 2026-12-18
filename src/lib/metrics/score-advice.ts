@@ -1,6 +1,6 @@
 import { SCORE_METRIC_DEFS, type ScoreMetricKey } from "@/lib/config/scorecard";
-import { circleNumber, dayText, durationText, targetText } from "@/lib/scoreboard";
-import { attainmentOf, type MeasureDetail, type MetricScore, type UnscoredReason } from "./scorecard";
+import { actionItemShares, circleNumber, dayText, durationText, targetText } from "@/lib/scoreboard";
+import { attainmentOf, type ActionItemList, type MeasureDetail, type MetricScore, type UnscoredReason } from "./scorecard";
 
 /**
  * What a circle means and, when it is red, what would turn it green: worked
@@ -138,15 +138,16 @@ export function adviseCircle(m: MetricScore, ctx: AdviceContext): CircleAdvice {
   // --- Not counted -------------------------------------------------------
   if (m.point === null) {
     const lines: AdviceLine[] = [];
-    if (m.value !== null) lines.push({ label: "Actual", value: actualText(m, d) ?? circleNumber(key, m.value, m.target) });
+    if (m.value !== null) lines.push(...measuredLines(m, d, false));
     if (m.target !== null) lines.push({ label: "Target", value: targetLine(m, d) });
     lines.push(points);
     let note = m.reason ? UNSCORED_NOTE[m.reason] : "Not counted.";
     if (m.reason === "too_few") note = `Not counted: too few records to judge fairly (${n(m.sample)} of the ${n(m.minimum)} ${def.sampleNoun} needed).`;
+    if (m.reason === "no_data" && key === "action_items" && m.available) note = "Not counted: nothing was on the Action Center list for this period, so there is no figure.";
     return { ...base, state: "excluded", lines, note };
   }
 
-  const lines: AdviceLine[] = [{ label: "Actual", value: actualText(m, d) ?? circleNumber(key, m.value, m.target), sub: actualSub(m, d) ?? undefined }];
+  const lines: AdviceLine[] = measuredLines(m, d, true);
   lines.push({ label: "Target", value: targetLine(m, d) });
   const gap = gapLine(m, d);
   if (gap) lines.push(gap);
@@ -170,6 +171,37 @@ export function adviseCircle(m: MetricScore, ctx: AdviceContext): CircleAdvice {
 }
 
 // --- Lines -------------------------------------------------------------------
+
+/** The figure the circle was judged on ("Actual"); for action items, done and left. */
+function measuredLines(m: MetricScore, d: MeasureDetail | null, withSub: boolean): AdviceLine[] {
+  if (m.value === null) return [];
+  if (d?.kind === "rate" && d.list) return listLines(d, d.list);
+  return [{ label: "Actual", value: actualText(m, d) ?? circleNumber(m.key, m.value, m.target), sub: withSub ? (actualSub(m, d) ?? undefined) : undefined }];
+}
+
+/**
+ * Action items done: the period's list split by where each item is now
+ * (done; left, meaning still to do in the Action Center; pending review;
+ * taken off as too old), adding up to 100%, then what the list is made of,
+ * so the circle explains its own numbers.
+ */
+function listLines(d: Extract<MeasureDetail, { kind: "rate" }>, l: ActionItemList): AdviceLine[] {
+  const toDo = l.overdue + l.dueLater;
+  // One decimal; never 100% or 0% for a share that isn't the whole list or empty.
+  const shares = actionItemShares({ done: d.num, left: toDo, pending: l.awaitingReview, takenOff: l.agedOut }, null, "detail")!;
+  const of = (k: number) => `${n(k)} of ${n(d.den)}`;
+  const dueIn = d.den - l.carriedIn;
+  const counted = `${n(dueIn)} due ${l.period}` + (l.carriedIn > 0 ? ` + ${n(l.carriedIn)} overdue from before, carried over` : "");
+  const parts = [l.overdue > 0 ? `${n(l.overdue)} overdue` : null, l.dueLater > 0 ? `${n(l.dueLater)} due later` : null].filter((x): x is string => x !== null);
+  const lines: AdviceLine[] = [
+    { label: "Done", value: shares.done, sub: `${n(d.num)} of ${plural(d.den, "action item")}` },
+    { label: "Left", value: shares.left, sub: toDo > 0 ? `${of(toDo)} still to do in the Action Center: ${parts.join(" · ")}` : "Nothing left to do in the Action Center" },
+  ];
+  if (shares.pending) lines.push({ label: "Pending review", value: shares.pending, sub: `${of(l.awaitingReview)}: completed by the salesperson, waiting for a manager's approval or for the data to confirm it` });
+  if (shares.takenOff) lines.push({ label: "Taken off", value: shares.takenOff, sub: `${of(l.agedOut)}: taken off the Action Center as too old, so not done` });
+  lines.push({ label: "On the list", value: plural(d.den, "action item"), sub: counted });
+  return lines;
+}
 
 const isCalls = (m: MetricScore) => m.key === "outbound_calls";
 
@@ -290,20 +322,22 @@ const PENDING_WHEN: Partial<Record<ScoreMetricKey, string>> = {
 function rateAdvice(m: MetricScore, d: Extract<MeasureDetail, { kind: "rate" }>, out: CircleAdvice, ctx: AdviceContext): CircleAdvice {
   const def = SCORE_METRIC_DEFS[m.key];
   const meets = (num: number, den: number) => den > 0 && (attainmentOf(def, (num / den) * 100, m.target) ?? 0) >= 1;
-  // Overdue action items still count once they're done: finishing them is the quickest way back.
+  // Action items: everything on the period's list is already in the figure. Late items still
+  // count once they're done, so finishing what's left is the way to the point.
   if (m.key === "action_items") {
-    const behind = d.den - d.num;
-    const s = behind > 0 ? smallest(1, (x) => meets(d.num + x, d.den), behind) : null;
-    if (s !== null) {
-      return {
-        ...out,
-        action: `Finish ${n(s)} of the ${plural(behind, "overdue action item")} in the Action Center to earn this point.`,
-        note: "Late items count once they're done, or explained and approved.",
-        needed: s,
-        unit: "action items",
-        when: "Any time",
-      };
-    }
+    const todo = d.list ? d.list.overdue + d.list.dueLater : d.den - d.num;
+    const waiting = d.list ? d.list.awaitingReview : 0;
+    const s = todo + waiting > 0 ? smallest(1, (x) => meets(d.num + x, d.den), todo + waiting) : null;
+    if (s === null) return { ...out, final: "Even with every item still on the list done, this period stays below target: items taken off as too old count as not done." };
+    // "4 of the 5 action items", or "all 4 action items" when every one is needed.
+    const some = (k: number, of: number, one: string) => (k < of ? `${n(k)} of the ${plural(of, one)}` : of === 1 ? `the 1 ${one}` : `all ${n(of)} ${one}s`);
+    const action =
+      s <= todo
+        ? `Finish ${some(s, todo, "action item")} still to do in the Action Center to earn this point.`
+        : todo === 0
+          ? `Get ${some(s, waiting, "explained item")} approved to earn this point.`
+          : `Finish the ${plural(todo, "action item")} still to do and get ${some(s - todo, waiting, "explained item")} approved to earn this point.`;
+    return { ...out, action, note: "Late items count once they're done; explanations once a manager approves them.", needed: s, unit: "action items", when: "Any time" };
   }
   const w = rateWords(m.key, ctx);
   const { won, lost, open: openNow } = d.pending;

@@ -567,7 +567,7 @@ export default async function ActionCenterPage({ searchParams }: { searchParams:
       )}
 
       <p className="mt-6 text-[11px] text-ink-3">
-        How items count toward Action items done: an item counts as done once Salesforce or RingCentral shows the work (verified automatically) or management approves the explanation. Checking an item off without proof, waiting for approval or verification, a clarification request, a reopened item and Follow Up Later don&apos;t count as done; each item counts once. Approvals affect Action items done only; every other score comes from Salesforce and RingCentral activity. Explanations, approvals and Follow Up Later are kept as a permanent record and can&apos;t be edited or deleted.
+        How items count toward Action items done: for the dates chosen on the scoreboard, it is the share done of everything on the list, that is, the items due in those dates plus overdue items from before that were still open when they began. Open items count straight away as not done yet. An item counts as done once Salesforce or RingCentral shows the work (verified automatically) or management approves the explanation. Checking an item off without proof, waiting for approval or verification, a clarification request, a reopened item and Follow Up Later don&apos;t count as done. Approvals affect Action items done only; every other score comes from Salesforce and RingCentral activity. Explanations, approvals and Follow Up Later are kept as a permanent record and can&apos;t be edited or deleted.
       </p>
     </>
   );

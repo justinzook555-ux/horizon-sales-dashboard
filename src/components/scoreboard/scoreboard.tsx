@@ -114,8 +114,17 @@ export function CircleCell({ cell, size = "md" }: { cell: BoardCell; size?: "md"
           <Circle color={cell.color} size={size} />
           <span className="text-[18px] leading-none font-bold whitespace-nowrap text-ink tabular-nums">
             {cell.number}
+            {cell.shares && <span className="text-[12px] font-semibold text-ink-3"> done</span>}
             {cell.target && <span className="text-[13px] font-medium text-ink-3"> / {cell.target}</span>}
           </span>
+          {/* Action items: the rest of the same list by where it is now, so the figures add up to 100%. */}
+          {cell.shares && (
+            <span className="flex flex-col items-center gap-0.5 leading-none whitespace-nowrap tabular-nums">
+              <span className="text-[12px] font-semibold text-ink-2">{cell.shares.left} left</span>
+              {cell.shares.pending && <span className="text-[11px] font-medium text-ink-3">{cell.shares.pending} pending review</span>}
+              {cell.shares.takenOff && <span className="text-[11px] font-medium text-ink-3">{cell.shares.takenOff} taken off</span>}
+            </span>
+          )}
         </Link>
       </PopoverAnchor>
       <PopoverContent

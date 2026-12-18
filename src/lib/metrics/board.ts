@@ -8,10 +8,13 @@ import {
   exclusionText,
   formulaText,
   inBoardOrder,
+  actionItemShares,
   percentText,
   remainingText,
   tally,
   targetText,
+  type ActionItemCounts,
+  type ActionItemShares,
   type ExclusionGroup,
   type Tally,
 } from "@/lib/scoreboard";
@@ -33,6 +36,8 @@ export interface BoardCell {
   color: CircleColor;
   /** The number under the circle. */
   number: string;
+  /** Action items done only: the period's list split into % done, % left (still to do in the Action Center), % pending review and % taken off; null otherwise or with an empty list. */
+  shares: ActionItemShares | null;
   /** This salesperson's target, when targets differ by rep or product line. */
   target: string | null;
   advice: CircleAdvice;
@@ -132,9 +137,22 @@ function sortRows(rows: BoardRow[]): BoardRow[] {
   });
 }
 
-function cellLabel(name: string, col: string, m: MetricScore, number: string, target: string): string {
+/** Action items done: where each item on the period's list is now (done, still to do, pending review, taken off as too old). */
+function listCounts(m: MetricScore): ActionItemCounts | null {
+  const d = m.detail;
+  if (m.key !== "action_items" || d?.kind !== "rate" || !d.list) return null;
+  return { done: d.num, left: d.list.overdue + d.list.dueLater, pending: d.list.awaitingReview, takenOff: d.list.agedOut };
+}
+
+/** "45% done, 36% left, 9% pending review, 9% taken off". */
+export function sharesText(s: ActionItemShares): string {
+  return [`${s.done} done`, `${s.left} left`, s.pending && `${s.pending} pending review`, s.takenOff && `${s.takenOff} taken off`].filter(Boolean).join(", ");
+}
+
+function cellLabel(name: string, col: string, m: MetricScore, number: string, target: string, shares: ActionItemShares | null): string {
   const result = m.point === 1 ? "Met, 1 point" : m.point === 0 ? "Missed, 0 points" : "Not counted";
-  return `${name}, ${col}: ${number}, target ${target}. ${result}.`;
+  const figure = shares === null ? number : sharesText(shares);
+  return `${name}, ${col}: ${figure}, target ${target}. ${result}.`;
 }
 
 export function buildBoard(card: Scorecard, ctx: AdviceContext, links: BoardLinks, visibleRepIds?: Set<string>): Board {
@@ -167,17 +185,20 @@ export function buildBoard(card: Scorecard, ctx: AdviceContext, links: BoardLink
     for (const col of columns) {
       const m = r.metrics[col.key];
       const number = circleNumber(col.key, m.value, m.target);
+      const counts = listCounts(m);
+      const shares = counts ? actionItemShares(counts, m.target) : null;
       const own = col.varies && m.target !== null ? cellTargetText(col.key, m.target) : null;
       cells[col.key] = {
         key: col.key,
         color: toCircle(m.color),
         number,
+        shares,
         value: m.value,
         attainment: m.attainment,
         target: own,
         advice: adviseCircle(m, ctx),
         title: `${name} — ${col.label}`.toUpperCase(),
-        label: cellLabel(name, col.label, m, number, own ?? col.target),
+        label: cellLabel(name, col.label, m, number, own ?? col.target, shares),
         href: links.cell(col.key, r.repId, m.point === 0),
       };
     }

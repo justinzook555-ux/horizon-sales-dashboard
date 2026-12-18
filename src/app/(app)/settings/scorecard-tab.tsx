@@ -18,7 +18,7 @@ const UNIT_HINT: Record<ScoreMetricKey, string> = {
   win_rate: "%",
   first_contact: "% contacted on time",
   follow_up: "%",
-  action_items: "% of items due",
+  action_items: "% of the period's list done",
   talk_before_quote: "%",
   outbound_calls: "calls per rep per week",
   talk_time: "hours per rep per week",

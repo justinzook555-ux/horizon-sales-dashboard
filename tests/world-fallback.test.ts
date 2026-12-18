@@ -39,6 +39,8 @@ const outcome = (key: string): ChecklistOutcome => ({
   snoozeUntil: null,
   closedReason: null,
   evidenceKind: "call",
+  completedAt: "2026-12-14T15:00:00.000Z",
+  closedAt: null,
 });
 let outcomes: () => Promise<ChecklistOutcome[]> = async () => [];
 const repo = {

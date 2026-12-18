@@ -1,7 +1,7 @@
 import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, scoreBand, type ScoreBand, type ScoreMetricDef, type ScoreMetricKey } from "@/lib/config/scorecard";
 import { businessDaysInKeys, dateKeyInTz, firstOfMonthKey, isBusinessDay, lastOfMonthKey, nextBusinessDayKey } from "@/lib/time/calendar";
 import { maxKey, minKey, monthsBetween, type DateRange } from "@/lib/time/ranges";
-import { computeActionItems } from "./action-items";
+import { computeActionItems, periodWords } from "./action-items";
 import { computeCalls } from "./calls";
 import { cohortRange, judgedSpan } from "./cohort";
 import type { Scope } from "./common";
@@ -88,6 +88,22 @@ export interface Measured {
   detail: MeasureDetail | null;
 }
 
+/** The period's Action Center list, for "Action items done" (see lib/metrics/action-items.ts). */
+export interface ActionItemList {
+  /** Not done: past the deadline. */
+  overdue: number;
+  /** Not done: deadline still ahead. */
+  dueLater: number;
+  /** Explained, waiting for approval. */
+  awaitingReview: number;
+  /** Taken off the list as too old. */
+  agedOut: number;
+  /** Items due before the period, still on the list when it began. */
+  carriedIn: number;
+  /** The period after "due": "today", "this week", "from Dec 1 – Dec 31, 2026". */
+  period: string;
+}
+
 /**
  * The counts behind a measured value.
  * - weekly: total (calls, or talk minutes) over working days elapsed; the
@@ -112,7 +128,15 @@ export type MeasureDetail =
       /** The next working day inside the period, when today isn't one. */
       nextWorkDayKey: string | null;
     }
-  | { kind: "rate"; num: number; den: number; pending: { won: number; lost: number; open: number }; open: boolean }
+  | {
+      kind: "rate";
+      num: number;
+      den: number;
+      pending: { won: number; lost: number; open: number };
+      open: boolean;
+      /** Action items done only: what is on the period's list besides the done items. */
+      list?: ActionItemList;
+    }
   | { kind: "wins"; won: number; den: number; stillOpen: number }
   | { kind: "volume"; total: number; open: boolean; periodEndKey: string };
 
@@ -314,10 +338,27 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       cohortLabel: null,
       judgedLabel: null,
       facts: [
-        { count: items.notDone, text: "action items not done" },
+        { count: items.overdue, text: "action items past their deadline, not done" },
+        { count: items.dueLater, text: "action items not done yet, deadline still ahead" },
         { count: items.awaitingReview, text: "explained action items waiting for approval" },
+        { count: items.agedOut, text: "action items taken off the list as too old" },
       ].filter((f) => f.count > 0),
-      detail: { kind: "rate", num: items.rate.num, den: items.rate.den, pending: { won: 0, lost: 0, open: items.pending }, open: reaches(range) },
+      // Every item on the period's list is in the figure already: nothing is waiting to be judged.
+      detail: {
+        kind: "rate",
+        num: items.rate.num,
+        den: items.rate.den,
+        pending: { won: 0, lost: 0, open: 0 },
+        open: reaches(range),
+        list: {
+          overdue: items.overdue,
+          dueLater: items.dueLater,
+          awaitingReview: items.awaitingReview,
+          agedOut: items.agedOut,
+          carriedIn: items.carriedIn,
+          period: periodWords(range),
+        },
+      },
     },
     talk_before_quote: {
       value: talk.rate.value,

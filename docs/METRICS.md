@@ -341,36 +341,96 @@ renamed it and set the call length (the key is still `engagement`).
 ## 4a. Action items done (score category)
 
 Management's decision (17 December 2026): this category took the place of
-talk after quote on the scoreboard, with a company target of **85%**
-(set in Settings → Scorecard & targets, like every target). It reads the
-Action Center's own records (below).
+talk after quote on the scoreboard. Its target is set in Settings →
+Scorecard & targets, like every target. It reads the Action Center's own records (below).
 
-- **Rate** = items done ÷ items due in the period, per salesperson.
+Management's decision (18 December 2026): the figure shows how much of the
+salesperson's Action Center list for the selected dates is done, as it
+stands now, so it can't read 100% while open items remain.
+
+- **The period's list** (per salesperson):
+  - every item **due in the period** (a postponed item: on the day it was
+    postponed to), whether its deadline has passed yet or not; and
+  - overdue items **carried in**: due before the period and still on the
+    list when it began, that is, not yet done or taken off by then (or
+    added to the list during the period). These are the Action Center's
+    "overdue" items. An overdue item therefore counts in every period it
+    sat on the list: on its due day, and in each later day or week until
+    it was done.
+- **Rate** = items done ÷ items on the list, × 100.
 - **Done** = **Verified Complete** (the data proved it, also when the
   proof arrived after an explanation), or **explained and approved** by
-  the administrator. An explanation still waiting for review
-  (Pending Review, Pending Verification, or answered a clarification
-  request) counts as not done until it is approved.
-- **Late still counts:** an item done after its deadline counts as done.
-  An item done ahead of its deadline counts too.
-- **Postponed** (Follow Up Later): the item counts on the day it was
-  postponed to, not its original due date.
-- **Not done:** past its due day and still open, postponed past, reopened,
-  waiting on a clarification, or taken off the list for being more than
-  30 days old.
-- **Not counted at all:** items due today or later that aren't done yet
-  (they aren't judged until their day has passed); items the work no
-  longer needs (Salesforce closed the record first, such as a lead closed
-  or a quote won or lost; the next follow-up window replaced it; the record
-  or the salesperson left the data); items kept off salespeople's lists
-  because their data isn't marked verified; and other salespeople's items.
+  the administrator. Late still counts: an item done after its deadline
+  counts as done; one done ahead of its deadline counts too.
+- **On the list, not done yet** (in the total, not in the done count):
+  - still open with its deadline passed ("overdue"), or still open with
+    its deadline later in the period ("due later"); this includes items
+    reopened by management, waiting on a clarification, or back from
+    Follow Up Later;
+  - explained but still waiting for review (Pending Review, Pending
+    Verification, or answered a clarification request), until approved;
+  - taken off the list for being more than 30 days old.
+- **Not on the list:** items due after the period, or postponed past it;
+  overdue items done (or explained) or taken off before the period began;
+  items the work no longer needs (Salesforce closed the record first,
+  such as a lead closed or a quote won or lost; the next follow-up window
+  replaced it; the record or the salesperson left the data); items kept
+  off salespeople's lists because their data isn't marked verified; and
+  other salespeople's items.
+- **Empty list:** no figure (not 0%, not 100%); the circle isn't counted.
+- **Today, early in the day:** items due later today are on the list as
+  "due later", so the figure starts low and rises as the day's work is
+  done; it reaches 100% only when nothing on the list is left.
+- **When an item left the list:** the time it was completed (checked off,
+  explained, or proved by the data), or for an item taken off, the time
+  it was closed. If that time is unknown, the item counts on its own due
+  day only.
 - **Product lines:** an item follows its lead's or quote's product line.
   A returned call from a number that matches no lead or quote has none, so
   it counts only with "All product lines".
 - **When it starts:** the Action Center's records begin on 9 December 2026
   ("Daily checklist starts from"), so earlier periods show no figure.
 - **Minimum:** like the other rates, a salesperson needs at least 10
-  judged items in the period for the circle to count.
+  items on the period's list for the circle to count.
+- **What each salesperson's cell shows:** the period's list split by
+  where each item is now, adding up to 100%:
+  - **% done** (the number under the circle, which the point is judged
+    on);
+  - **% left**: still to do in the Action Center, meaning My Actions
+    (including questions from management and items back from Follow Up
+    Later) or Scheduled (postponed to a later day inside the period);
+  - **% pending review**, only when there are any: completed by the
+    salesperson and now in the Completed tab as Pending Review, Pending
+    Verification or Clarified (and in the manager's Needs My Review). Not
+    in the Action Center to do, and not done until approved or proved;
+  - **% taken off**, only when there are any: taken off the Action Center
+    as too old. No longer anywhere to do; counted as not done.
+
+  So "45% done, 36% left" means 45% of the list is done and 36% is still
+  waiting in the Action Center; the rest is pending review or taken off,
+  and the cell says which. The score still judges % done only. An empty
+  list shows "—" and no split.
+- **Rounding never hides an item:** only a list that is all done shows
+  100% done, and a share with any items never reads 0%: where the usual
+  rounding would reach 100% or 0%, the figures get one decimal (199 of
+  200: 99.5% done, 0.5% left), and past that a bound (9,999 of 10,000:
+  ">99.9%" done, "<0.1%" left; 1 of 10,000: "<0.1%" done). % done is
+  rounded as the circle always has; the rest of the list is then shared
+  out between left, pending review and taken off so the figures add up to
+  100% (largest remainders first). The same % done is shown on the
+  leaderboard and in the list of categories not counting toward the
+  score.
+- **What the circle's details say:** "Done", "Left" (with how many are
+  overdue and due later), "Pending review" and "Taken off" when there are
+  any, each with "K of M", all to one decimal, then "On the list" (M,
+  split into items due in the period and overdue items carried over).
+- **How it lines up with the Action Center:** "left" for Today is the
+  salesperson's My Actions items in Today and Overdue (with questions
+  from management due by today), excluding Upcoming items due after
+  today. For a longer period it also includes Scheduled items postponed
+  to a day inside it. Both use the same verified-data and product-line
+  filters. The dashboard reads the stored items at most once a minute,
+  so a check-off can take a minute to show.
 - **How fresh:** check-offs, explanations and approvals count on the next
   page view. Without anyone opening the Action Center, the dashboard brings
   its stored items up to date in the background every few minutes (items
