@@ -17,6 +17,10 @@ import { quotedOppsInScope } from "./win-rate";
  * conversation, or a personal email from the rep (not on a 3-D builder
  * quote, which needs a call).
  *
+ * Only the quote rep's own activity counts (management decision, 18 Dec
+ * 2026; talkBeforeQuoteRepOnly), not a colleague's on the same customer or
+ * account. With that setting off, "Contact by any user counts" decides.
+ *
  * A customer with several quotes counts once (management decision, 16 Dec
  * 2026): quotes whose opportunities share a lead, contact or account are one
  * customer, judged by the first of them, with the activity of all of them.
@@ -54,17 +58,32 @@ export type TalkMiss = { kind: "nothing" } | { kind: "after"; at: Date; what: st
 
 const TALK_KINDS = new Set<Activity["kind"]>(["call", "email_outbound", "email_inbound", "conversation"]);
 
-function activityLabel(a: Activity): string {
+/**
+ * Whose activity counts for the quote's rep: only their own (and their
+ * sequences, which run on their behalf) when talkBeforeQuoteRepOnly is on;
+ * otherwise "Contact by any user counts" decides.
+ */
+export function byQuoteRep(a: Activity, ownerId: string, rules: BusinessRules): boolean {
+  if (!rules.talkBeforeQuoteRepOnly) return byAllowedUser(a, ownerId, rules);
+  return isFromSequence(a) || a.ownerId === ownerId;
+}
+
+function kindLabel(a: Activity): string {
   if (a.kind === "call") return a.direction === "inbound" ? "Inbound call" : "Outbound call";
   if (a.kind === "email_inbound") return "Customer email";
-  if (a.kind === "email_outbound") return a.isAutomated ? "Automated email" : "Email from the rep";
+  if (a.kind === "email_outbound") return a.isAutomated ? "Automated email" : "Email";
   return "Logged conversation";
 }
 
+function activityLabel(a: Activity, ownerId: string): string {
+  if (a.kind === "email_outbound" && !a.isAutomated) return a.ownerId === ownerId ? "Email from the rep" : "Email from someone other than the rep";
+  return kindLabel(a);
+}
+
 function notCounted(a: Activity, rules: BusinessRules, is3d: boolean, ownerId: string): string {
-  if (!byAllowedUser(a, ownerId, rules)) return `${activityLabel(a)} by someone other than the rep`;
-  if (a.isAdministrative) return `${activityLabel(a)}, marked administrative`;
-  if (a.isAutomated) return isFromSequence(a) ? "Sequence email (automated emails don't count)" : `${activityLabel(a)} (automated, doesn't count)`;
+  if (!byQuoteRep(a, ownerId, rules)) return `${kindLabel(a)} by someone other than the rep`;
+  if (a.isAdministrative) return `${activityLabel(a, ownerId)}, marked administrative`;
+  if (a.isAutomated) return isFromSequence(a) ? "Sequence email (automated emails don't count)" : `${activityLabel(a, ownerId)} (automated, doesn't count)`;
   if (a.kind === "call" && a.direction === "inbound") {
     if (a.result === "missed") return "Inbound call, missed";
     if (a.result === "voicemail") return "Inbound call, went to voicemail";
@@ -74,7 +93,7 @@ function notCounted(a: Activity, rules: BusinessRules, is3d: boolean, ownerId: s
   if (a.kind === "call") return "Outbound call (outbound calls don't count under the current rules)";
   if (a.kind === "email_inbound") return "Customer email (only the rep's emails count)";
   if (a.kind === "email_outbound") return is3d ? "Email (a 3-D builder quote needs a call)" : "Email (rep emails don't count under the current rules)";
-  return activityLabel(a);
+  return activityLabel(a, ownerId);
 }
 
 /** What was found for a customer with no talk before the quote (see TalkMiss). `acts` oldest first. */
@@ -85,7 +104,7 @@ export function talkMiss(acts: Activity[], t0: number, rules: BusinessRules, is3
   const pick = [...before].reverse().find((a) => a.kind === "call") ?? before[before.length - 1];
   if (pick) return { kind: "not_counted", at: pick.occurredAt, what: notCounted(pick, rules, is3d, ownerId) };
   const after = relevant.find((a) => a.occurredAt.getTime() >= t0);
-  if (after) return { kind: "after", at: after.occurredAt, what: activityLabel(after) };
+  if (after) return { kind: "after", at: after.occurredAt, what: activityLabel(after, ownerId) };
   return { kind: "nothing" };
 }
 
@@ -149,7 +168,7 @@ export function computeTalkBeforeQuote(ctx: MetricContext, scope: Scope, range: 
     let convo: { at: Date; type: TalkType } | null = null;
     const acts = ctx.activitiesFor(keys);
     for (const a of acts) {
-      if (a.occurredAt.getTime() >= t0 || !byAllowedUser(a, first.ownerId, rules)) continue;
+      if (a.occurredAt.getTime() >= t0 || !byQuoteRep(a, first.ownerId, rules)) continue;
       const type = talkBeforeQuoteType(a, rules, is3d);
       if (type && (!convo || a.occurredAt.getTime() < convo.at.getTime())) convo = { at: a.occurredAt, type };
     }

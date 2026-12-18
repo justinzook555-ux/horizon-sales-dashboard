@@ -28,7 +28,7 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
   holidays: { label: "Company holidays", type: "dates", help: "One date per line (YYYY-MM-DD). Not counted as business days." },
   weekStartsOn: { label: "Week starts on", type: "weekday" },
   callDataAvailableFrom: { label: "Call data available from", type: "date", help: "Periods before this date show N/A for call measures, never zero." },
-  customerActivityByAnyUser: { label: "Contact by any user counts", type: "bool", help: "Yes: a call or email by anyone counts as contact on a rep's lead or quote. No: only the owner's own activity counts." },
+  customerActivityByAnyUser: { label: "Contact by any user counts", type: "bool", help: "Yes: a call or email by anyone counts as contact on a rep's lead or quote. No: only the owner's own activity counts. Talk before quote has its own setting." },
   quoteCohortMaturityDays: { label: "Days before a quote can be judged won/lost", type: "int" },
   quoteAmountBasis: { label: "Quote value uses", type: "amount_basis" },
   followUpMilestones: { label: "Follow-up windows", type: "milestones", help: "Offsets count from the moment the first quote is sent." },
@@ -89,6 +89,11 @@ export const RULE_FIELDS: Record<Exclude<keyof BusinessRules, "confirmedRules" |
     label: "A personal email from the rep before the quote counts",
     type: "bool",
     help: "Not on 3-D builder quotes, which need a call. Automated emails, sequences included, never count.",
+  },
+  talkBeforeQuoteRepOnly: {
+    label: "Only the quote rep's own calls and emails count",
+    type: "bool",
+    help: "Yes: a call, email or logged conversation by anyone else, even on the same customer or account, doesn't count. No: \"Contact by any user counts\" decides.",
   },
   talkBeforeQuoteOncePerCustomer: {
     label: "Count each customer once",

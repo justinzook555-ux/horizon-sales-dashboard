@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { BusinessRules } from "@/lib/config/business-rules";
+import { DEFAULT_BUSINESS_RULES, RULE_GROUPS, businessRulesSchema, type BusinessRules } from "@/lib/config/business-rules";
+import { RULE_FIELDS } from "@/lib/config/rule-fields";
 import { computeEngagement } from "@/lib/metrics/engagement";
 import { computeTalkBeforeQuote } from "@/lib/metrics/talk-before-quote";
-import { ONLY_A, REP_A, activity, call, ctx, email, et, lead, opp, quote, range } from "./helpers";
+import { ONLY_A, REP_A, REP_B, activity, call, ctx, email, et, lead, opp, quote, range } from "./helpers";
 
 const asOf = et("2026-12-11", "12:00");
 const Q = et("2026-10-06", "10:00");
@@ -245,5 +246,76 @@ describe("talk before quote: each customer counts once", () => {
     expect(r.quotes).toBe(2);
     // The call was logged on the first opportunity only, so the second quote counts as a miss.
     expect(r.withConversation).toBe(1);
+  });
+});
+
+describe("talk before quote: only the quote rep's own contact counts (18 Dec 2026)", () => {
+  const ACC = "001ACC000000001AAA";
+  const OFFICE = "005Z00000000009AAA"; // a Salesforce user who isn't on the sales roster
+  const before = et("2026-10-03", "11:00");
+  // REP_A's quote on an account, and another deal on the same account owned by REP_B (never quoted).
+  function run(acts: (ids: { opp: string; lead: string; otherOpp: string }) => ReturnType<typeof call>[], rules: Partial<BusinessRules> = {}) {
+    const l = lead({ ownerId: REP_A, createdAt: et("2026-10-01"), isConverted: true, convertedAccountId: ACC });
+    const o = opp({ ownerId: REP_A, leadId: l.id, createdAt: et("2026-10-01"), accountId: ACC });
+    const o2 = opp({ ownerId: REP_B, createdAt: et("2026-09-20"), accountId: ACC });
+    const r = computeTalkBeforeQuote(
+      ctx({ leads: [l], opportunities: [o, o2], quotes: [quote(o.id, Q)], activities: acts({ opp: o.id, lead: l.id, otherOpp: o2.id }) }, asOf, rules),
+      ONLY_A,
+      R,
+    );
+    return r.rows[0];
+  }
+
+  it("is the decided default; the other measures still count anyone's contact", () => {
+    expect(DEFAULT_BUSINESS_RULES.talkBeforeQuoteRepOnly).toBe(true);
+    expect(DEFAULT_BUSINESS_RULES.customerActivityByAnyUser).toBe(true);
+    expect(RULE_GROUPS.find((g) => g.key === "talk_before_quote")!.fields).toContain("talkBeforeQuoteRepOnly");
+    expect(RULE_FIELDS.talkBeforeQuoteRepOnly.type).toBe("bool");
+  });
+
+  it("another salesperson's email linked through the same account doesn't count", () => {
+    const row = run(() => [email({ ownerId: REP_B, occurredAt: before, kind: "email_outbound", accountId: ACC })]);
+    expect(row).toMatchObject({ talked: false, miss: { kind: "not_counted", what: "Email by someone other than the rep" } });
+  });
+
+  it("nor one on another deal of the same account, nor one by office staff", () => {
+    expect(run(({ otherOpp }) => [email({ ownerId: REP_B, occurredAt: before, kind: "email_outbound", opportunityId: otherOpp, accountId: ACC })]).talked).toBe(false);
+    expect(run(() => [email({ ownerId: OFFICE, occurredAt: before, kind: "email_outbound", accountId: ACC })]).talked).toBe(false);
+  });
+
+  it("another salesperson's call doesn't count either: a voicemail, or a long answered call", () => {
+    const vm = run(() => [call({ ownerId: REP_B, occurredAt: before, direction: "outbound", result: "voicemail", durationSeconds: 20, accountId: ACC })]);
+    expect(vm).toMatchObject({ talked: false, miss: { kind: "not_counted", what: "Outbound call by someone other than the rep" } });
+    expect(run(({ opp: id }) => [call({ ownerId: REP_B, occurredAt: before, direction: "inbound", result: "connected", durationSeconds: 600, opportunityId: id })]).talked).toBe(false);
+    expect(run(({ opp: id }) => [activity({ ownerId: REP_B, occurredAt: before, kind: "conversation", opportunityId: id })]).talked).toBe(false);
+  });
+
+  it("the rep's own email or voicemail still counts, on the account or on another deal of it", () => {
+    expect(run(() => [email({ ownerId: REP_A, occurredAt: before, kind: "email_outbound", accountId: ACC })])).toMatchObject({ talked: true, conversationType: "email" });
+    const vm = run(({ otherOpp }) => [call({ ownerId: REP_A, occurredAt: before, direction: "outbound", result: "voicemail", durationSeconds: 20, opportunityId: otherOpp, accountId: ACC })]);
+    expect(vm).toMatchObject({ talked: true, conversationType: "outbound_call" });
+  });
+
+  it("a colleague's earlier contact is skipped: the rep's own later call before the quote is the one shown", () => {
+    const row = run(({ opp: id }) => [
+      email({ ownerId: REP_B, occurredAt: et("2026-10-02"), kind: "email_outbound", accountId: ACC }),
+      call({ ownerId: REP_A, occurredAt: et("2026-10-04"), direction: "outbound", result: "voicemail", durationSeconds: 15, opportunityId: id }),
+    ]);
+    expect(row).toMatchObject({ talked: true, conversationType: "outbound_call", conversationAt: et("2026-10-04") });
+  });
+
+  it("with the setting off, \"Contact by any user counts\" decides", () => {
+    const colleague = () => [email({ ownerId: REP_B, occurredAt: before, kind: "email_outbound", accountId: ACC })];
+    expect(run(colleague, { talkBeforeQuoteRepOnly: false }).talked).toBe(true);
+    expect(run(colleague, { talkBeforeQuoteRepOnly: false, customerActivityByAnyUser: false }).talked).toBe(false);
+  });
+
+  it("rules saved before this change load with the decided default", () => {
+    const saved: Record<string, unknown> = { ...DEFAULT_BUSINESS_RULES, talkBeforeQuoteMinSeconds: 90 };
+    delete saved.talkBeforeQuoteRepOnly;
+    // The same merge the database layer does when it reads the saved rules.
+    const loaded = businessRulesSchema.parse({ ...DEFAULT_BUSINESS_RULES, ...saved });
+    expect(loaded.talkBeforeQuoteRepOnly).toBe(true);
+    expect(loaded.talkBeforeQuoteMinSeconds).toBe(90);
   });
 });

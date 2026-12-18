@@ -31,7 +31,8 @@ management confirms them. The code for each metric is in
   installments, final invoice) count as one deal.
 - **Who gets credit for contact.** By default *a call or email by any user*
   counts as contact on a rep's lead or quote; the lead or quote stays with
-  its current Salesforce owner.
+  its current Salesforce owner. Talk before quote is the exception: only the
+  quote rep's own contact counts (see section 5).
 - **What counts as an activity.** Automated, marketing, auto-reply and
   system-generated emails, and administrative tasks, don't count, with one
   exception: automated emails such as sequences count as follow-up (see
@@ -452,20 +453,31 @@ stands now, so it can't read 100% while open items remain.
   - a connected call longer than *60 seconds* or a logged conversation
     always counts. Automated emails, sequences included, never count.
   (The specification asked for connected calls over 60 seconds only.)
+- **Only the quote rep's own contact counts** (management decision, 18
+  December 2026; Settings → Rules → Talk before quote → "Only the quote
+  rep's own calls and emails count"). A call, email or logged conversation
+  by anyone else (another salesperson, or office staff) doesn't count, even
+  when it is on the same customer, contact or account. The quote rep is the
+  quote's current Salesforce owner, so if a quote was reassigned, the
+  earlier owner's contact no longer counts for it. With the setting off,
+  "Contact by any user counts" decides, as for the other measures.
 - **Each customer counts once**: quotes whose opportunities share a lead,
   contact or account are one customer (a customer who asked twice and got
   two quotes needs one conversation), judged by their first quote in the
   period, with the activity of all of them. If any of them is a 3-D builder
   quote, a call is needed.
-- Looks at the opportunity and the lead it came from (and that lead's
-  contact/account).
+- Looks at the opportunity, the lead it came from, and their contact and
+  account: a call or email logged on any of them counts (one logged on
+  another deal counts when Salesforce records the same account on it), as
+  long as the quote rep made it.
 - Opportunities whose history starts before call data exists are
   **excluded** (we can't know whether a call happened), not counted as
   "no conversation". The number excluded is shown.
 - Each customer without a conversation shows **what was found**: a call or
   email before the quote that doesn't count and why (for example a missed
-  inbound call, or an email on a 3-D builder quote), the first call or
-  email after the quote, or nothing linked to the customer at all.
+  inbound call, an email on a 3-D builder quote, or an email by someone
+  other than the rep), the first call or email after the quote, or nothing
+  linked to the customer at all.
 
 ## 6. Dollars sold and average deal size
 

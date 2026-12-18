@@ -32,9 +32,9 @@ export const businessRulesSchema = z.object({
   callDataAvailableFrom: dateKey,
 
   /**
-   * Customer-facing metrics (first contact, follow-up, engagement, talk
-   * before quote): count contact made by ANY Salesforce user, or only by the
-   * record's owner.
+   * Customer-facing metrics (first contact, follow-up, engagement): count
+   * contact made by ANY Salesforce user, or only by the record's owner. Talk
+   * before quote has its own rule (talkBeforeQuoteRepOnly).
    */
   customerActivityByAnyUser: z.boolean(),
 
@@ -92,6 +92,12 @@ export const businessRulesSchema = z.object({
   talkBeforeQuoteCountsRepEmails: z.boolean(),
   /** A customer with several quotes counts once (quotes sharing a lead, contact or account). */
   talkBeforeQuoteOncePerCustomer: z.boolean(),
+  /**
+   * Only the quote rep's own calls, emails and logged conversations count, not
+   * anyone else's on the same customer or account. Off: "Contact by any user
+   * counts" (customerActivityByAnyUser) decides, as for the other measures.
+   */
+  talkBeforeQuoteRepOnly: z.boolean(),
 
   // --- Calls ---
   /** "Connected calls over N seconds" benchmark threshold. */
@@ -196,6 +202,8 @@ export const DEFAULT_BUSINESS_RULES: BusinessRules = {
   talkBeforeQuoteCountsAnsweredInboundCalls: true,
   talkBeforeQuoteCountsRepEmails: true,
   talkBeforeQuoteOncePerCustomer: true,
+  // The maintainer's decision (18 December 2026): only the quote rep's own contact counts.
+  talkBeforeQuoteRepOnly: true,
   meaningfulCallSeconds: 60,
   ignoreAfterHoursMissedCalls: true,
   amberBandPercent: 10,
@@ -248,7 +256,7 @@ export const RULE_GROUPS: {
     label: "Who gets credit for customer contact",
     fields: ["customerActivityByAnyUser"],
     origin: "developer_default",
-    note: "Default: a call or email by any user counts as contact on a lead or quote; the lead or quote stays attributed to its current Salesforce owner. Confirm, and confirm how reassigned records should be credited.",
+    note: "Default: a call or email by any user counts as contact on a lead or quote; the lead or quote stays attributed to its current Salesforce owner. Confirm, and confirm how reassigned records should be credited. Talk before quote has its own rule (only the quote rep's own contact counts, decided 18 December 2026).",
   },
   {
     key: "first_contact",
@@ -318,11 +326,12 @@ export const RULE_GROUPS: {
       "talkBeforeQuoteCountsAnsweredInboundCalls",
       "talkBeforeQuoteCountsRepEmails",
       "talkBeforeQuoteOncePerCustomer",
+      "talkBeforeQuoteRepOnly",
       "talkBeforeQuoteMinSeconds",
       "meaningfulCallSeconds",
     ],
     origin: "management",
-    note: "The specification asked for calls longer than 60 seconds. Management decision (16 December 2026): any logged outbound call before the quote counts, whatever its length (it may have reached voicemail), as does an answered inbound call; a personal email from the rep counts too, except on a 3-D builder quote, which needs a call. A customer with several quotes (the same lead, contact or account) counts once. A connected call longer than the length below always counts, and is the phone conversation after which follow-up must be by phone.",
+    note: "The specification asked for calls longer than 60 seconds. Management decision (16 December 2026): any logged outbound call before the quote counts, whatever its length (it may have reached voicemail), as does an answered inbound call; a personal email from the rep counts too, except on a 3-D builder quote, which needs a call. A customer with several quotes (the same lead, contact or account) counts once. A connected call longer than the length below always counts, and is the phone conversation after which follow-up must be by phone. Management decision (18 December 2026): only the quote rep's own calls, emails and logged conversations count; someone else's, even on the same customer or account, doesn't.",
   },
   {
     key: "status",
