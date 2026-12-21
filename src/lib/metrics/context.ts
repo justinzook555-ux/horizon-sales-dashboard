@@ -347,9 +347,43 @@ function linksFrom(a: Activity, donors: Activity[], customerOf?: (key: string) =
 }
 
 /**
+ * How to read logs that may be copies of one leg. Default: every group of
+ * logs one person has in one call is one leg logged several times.
+ * separateLegs: every log is its own leg. separate: per group (by its copy
+ * key), for checking each mix of readings.
+ */
+export interface DedupeReading {
+  separateLegs?: boolean;
+  separate?: (groupKey: string) => boolean;
+  /** No leg of a session is left out (the session rule not applied). */
+  keepAllLegs?: boolean;
+  /** Which customer a record belongs to (see customerOfKeys), so logs naming one customer's records combine their links. */
+  customerOf?: (key: string) => string | undefined;
+}
+
+/** Logs with the same key may be one leg logged several times: same session id, person and direction, or without a session id the same minute, length and number. */
+export function copyGroupKey(a: Activity): string {
+  return a.callKey
+    ? `ck:${a.callKey}|${a.ownerId}|${a.direction}`
+    : `cmp:${a.ownerId}|${a.direction}|${Math.floor(a.occurredAt.getTime() / 60000)}|${a.durationSeconds ?? ""}|${a.phoneNumber ?? ""}`;
+}
+
+/** What a call's kept logs say, for telling whether two readings differ. */
+function keptSignature(kept: Activity[]): string {
+  return kept
+    .filter((a) => a.kind === "call")
+    .map((a) => `${a.id}:${a.result ?? ""}:${[...activityKeys(a)].sort().join(",")}`)
+    .sort()
+    .join("|");
+}
+
+/** Mixes of readings checked per call session; more groups than this in one call are treated as unsettled. */
+const MAX_GROUPS_TO_SETTLE = 4;
+
+/**
  * Removes call logs that would count one piece of work twice, or count work
- * that was not the person's. The result does not depend on the order the
- * logs are read in.
+ * that was not the person's. Which logs are kept doesn't depend on the order
+ * the logs are read in; the result lists them in that order (see below).
  *
  * Assumption (not proven by the data): RingCentral logs a call once per
  * phone it reached, each leg its own Salesforce task, and the field mapped as
@@ -394,40 +428,6 @@ function linksFrom(a: Activity, donors: Activity[], customerOf?: (key: string) =
  * its links). When the logs name different records, each keeps its own and
  * the call is counted in conflictingLinks.
  */
-/**
- * How to read logs that may be copies of one leg. Default: every group of
- * logs one person has in one call is one leg logged several times.
- * separateLegs: every log is its own leg. separate: per group (by its copy
- * key), for checking each mix of readings.
- */
-export interface DedupeReading {
-  separateLegs?: boolean;
-  separate?: (groupKey: string) => boolean;
-  /** No leg of a session is left out (the session rule not applied). */
-  keepAllLegs?: boolean;
-  /** Which customer a record belongs to (see customerOfKeys), so logs naming one customer's records combine their links. */
-  customerOf?: (key: string) => string | undefined;
-}
-
-/** Logs with the same key may be one leg logged several times: same session id, person and direction, or without a session id the same minute, length and number. */
-export function copyGroupKey(a: Activity): string {
-  return a.callKey
-    ? `ck:${a.callKey}|${a.ownerId}|${a.direction}`
-    : `cmp:${a.ownerId}|${a.direction}|${Math.floor(a.occurredAt.getTime() / 60000)}|${a.durationSeconds ?? ""}|${a.phoneNumber ?? ""}`;
-}
-
-/** What a call's kept logs say, for telling whether two readings differ. */
-function keptSignature(kept: Activity[]): string {
-  return kept
-    .filter((a) => a.kind === "call")
-    .map((a) => `${a.id}:${a.result ?? ""}:${[...activityKeys(a)].sort().join(",")}`)
-    .sort()
-    .join("|");
-}
-
-/** Mixes of readings checked per call session; more groups than this in one call are treated as unsettled. */
-const MAX_GROUPS_TO_SETTLE = 4;
-
 export function dedupeActivities(activities: Activity[], opts: DedupeReading = {}): DedupedActivities {
   const removedLegs = new Map<string, RemovedCallLeg>();
   const isCall = (a: Activity) => a.kind === "call";
@@ -570,7 +570,9 @@ export function dedupeActivities(activities: Activity[], opts: DedupeReading = {
     }
   }
 
-  // Original order, so nothing downstream sees a different order than before.
+  // Every activity keeps its place in the input, a kept log its own place. (Before 21 Dec 2026, calls came
+  // after all other activities, each where its first log was.) Uses that need an order sort by time; at the
+  // same moment this order stays unless the use breaks the tie (call-back proof takes the lower id first).
   const out: Activity[] = [];
   let copiesRemoved = 0;
   let routedLegsRemoved = 0;

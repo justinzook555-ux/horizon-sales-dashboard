@@ -3,9 +3,8 @@ import type { DateRange } from "@/lib/time/ranges";
 import { addDaysToKey, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { isProvisionalCallback, parseTaskKey, removedCallReason, TASK_DEPENDS_ON } from "./checklist";
 import { returnProof } from "./return-proof";
-import { activityKeys, leadTouchedByUncertainCalls, oppTouchedByUncertainCalls, rawActivity } from "./context";
+import { activityKeys, leadProductLine, leadTouchedByUncertainCalls, matchesProductLine, oppTouchedByUncertainCalls, rawActivity, type MetricContext } from "./context";
 import { DAY_MS, type Scope } from "./common";
-import { leadProductLine, matchesProductLine, type MetricContext } from "./context";
 
 /**
  * Scorecard category "Action items done": how much of each salesperson's

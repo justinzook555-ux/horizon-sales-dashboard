@@ -59,6 +59,8 @@ function callsWithNumber(ctx: MetricContext, phone: string | null): Activity[] {
  * a call logged on the other reached. Numbers compare by their 10 digits, however they are written; a
  * value that isn't a usable number proves nothing.
  * When such a log is the only candidate, `unclear` names it, for a person to check.
+ * Logs at the same moment are taken in id order (the lower first), so the evidence and the log named
+ * don't depend on the order the logs were read in.
  */
 export function returnProof(ctx: MetricContext, c: Activity): ReturnProof {
   let cache = proofCache.get(ctx);
@@ -73,7 +75,7 @@ export function returnProof(ctx: MetricContext, c: Activity): ReturnProof {
   const seen = new Set<string>([c.id]);
   const later = [...onRecords, ...callsWithNumber(ctx, c.phoneNumber)]
     .filter((a) => a.occurredAt.getTime() > t && a.occurredAt.getTime() <= now && !seen.has(a.id) && (seen.add(a.id), true))
-    .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+    .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   let back: Activity | null = null;
   let unclear: Activity | null = null;
   let unclearWhy: ReturnProof["unclearWhy"] = null;

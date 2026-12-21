@@ -159,6 +159,18 @@ export function rateBounds<T>(
   return { low: (pass / most) * 100, high: ((pass + u) / most) * 100, fewestItems: den + sure, uncertainItems: u };
 }
 
+/**
+ * The talk-time range as a fact, in hours to a tenth. Two figures that round to the same tenth are under
+ * 6 minutes apart: said so, rather than "1.6 to 1.6 hours".
+ */
+export function talkHoursRangeFact(lowSeconds: number, highSeconds: number): Fact {
+  const low = Math.round(lowSeconds / 360) / 10;
+  const high = Math.round(highSeconds / 360) / 10;
+  return low !== high
+    ? { count: low, text: `to ${high} hours by how some call logs are read (the data can't tell)` }
+    : { count: low, text: "hours either way by how some call logs are read (under 6 minutes apart; the data can't tell)" };
+}
+
 /** A fact for a rate scored from a range: how many rows could count differently, and the range (widened to whole percents). */
 function rangeFact(b: { low: number | null; high: number | null; uncertainItems: number } | null, rows: string): Fact[] {
   if (!b || b.low === null || b.high === null) return [];
@@ -507,9 +519,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
               count: Math.round(calls.talkSeconds / 360) / 10,
               text: `hours on connected calls in ${calls.businessDays} working days${weeklyAverage(calls.perWeek.talkMinutes === null ? null : calls.perWeek.talkMinutes / 60, calls.repCount, " hours")}`,
             },
-            ...(cb && cb.low.talkSeconds !== cb.high.talkSeconds
-              ? [{ count: Math.round(cb.low.talkSeconds / 360) / 10, text: `to ${Math.round(cb.high.talkSeconds / 360) / 10} hours by how some call logs are read (the data can't tell)` }]
-              : []),
+            ...(cb && cb.low.talkSeconds !== cb.high.talkSeconds ? [talkHoursRangeFact(cb.low.talkSeconds, cb.high.talkSeconds)] : []),
           ]
         : [],
       detail: talkOk && calls.repCount === 1 ? weekly(calls.talkSeconds / 60) : null,

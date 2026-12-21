@@ -62,15 +62,8 @@ export interface CallsResult {
   afterHoursMissedInbound: number;
   daily: DailyCalls[];
   coverage: Coverage;
-  /** Some figure here differs if calls with several logs for one person are separate calls (see otherReading). */
+  /** Some count or talk time here differs between the readings in bounds, so the figures shown are provisional. */
   provisional: boolean;
-  /**
-   * The same figures if this scope's calls with several logs for one person
-   * are all separate legs rather than copies (the data can't tell which);
-   * null when no such call falls in the scope and dates. Every mix of the
-   * two readings lies between these and the figures above, so they are a
-   * range, and the figures above are provisional.
-   */
   /**
    * When some calls here can be read more than one way (see
    * MetricContext.callsLow / callsHigh): the figures with the fewest and the
@@ -101,6 +94,18 @@ export function callsInScope(ctx: MetricContext, scope: Scope, range: DateRange)
 
 /** The raw counts that can differ between the two readings of uncertain call logs (outbound and inbound make up total). */
 const CALL_FIGURES = ["total", "connected", "meaningfulOutbound", "missed", "voicemail", "unknownResult", "missedOrVoicemailInbound", "talkSeconds", "afterHoursMissedInbound"] as const;
+
+/**
+ * Two talk times in words, to the whole minute. Two figures that round to the same minute are under a
+ * minute apart: said so, rather than "12 to 12 talk minutes".
+ */
+export function talkMinutesSpan(lowSeconds: number, highSeconds: number): string {
+  const low = Math.round(lowSeconds / 60);
+  const high = Math.round(highSeconds / 60);
+  if (low !== high) return `${low} to ${high} talk minutes`;
+  if (low === 0) return "under a minute of talk either way";
+  return `about ${low} talk ${low === 1 ? "minute" : "minutes"} either way (under a minute apart)`;
+}
 
 /** Whether a figure of these calls could differ by how some call logs are read (see CallsResult.bounds). */
 export function callFigureDiffers(r: CallsResult, pick: (x: CallFigures) => number | null): boolean {
@@ -197,10 +202,7 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange,
   const differs = bounds !== null && CALL_FIGURES.some((k) => bounds.low[k] !== bounds.high[k]);
   const span = (k: "outbound" | "inbound" | "missedOrVoicemailInbound", what: string) =>
     bounds && bounds.low[k] !== bounds.high[k] ? `${bounds.low[k]} to ${bounds.high[k]} ${what}` : null;
-  const talkSpan =
-    bounds && bounds.low.talkSeconds !== bounds.high.talkSeconds
-      ? `${Math.round(bounds.low.talkSeconds / 60)} to ${Math.round(bounds.high.talkSeconds / 60)} talk minutes`
-      : null;
+  const talkSpan = bounds && bounds.low.talkSeconds !== bounds.high.talkSeconds ? talkMinutesSpan(bounds.low.talkSeconds, bounds.high.talkSeconds) : null;
   const provisionalNote = differs
     ? `Provisional: some call logs can be read more than one way (one call logged twice or separate calls; a missed leg answered on another phone or not), and the data can't tell which. Any reading gives ${[span("outbound", "outbound"), span("inbound", "inbound"), span("missedOrVoicemailInbound", "missed or voicemail inbound"), talkSpan].filter(Boolean).join(", ") || "different call counts"}; rates and per-week figures change with them.`
     : null;

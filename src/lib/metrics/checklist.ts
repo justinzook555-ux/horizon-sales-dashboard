@@ -416,7 +416,7 @@ export function returnCallTask(ctx: MetricContext, c: Activity): ChecklistTask |
           : unclear && unclear.id !== nearby?.id
             ? ` · a call with this caller at ${at(unclear)} may be part of this same call (no call session id to tell), so it doesn't prove a call back; if it was a separate call back, explain it`
             : ""),
-      proof: "A call back to this customer or number (an outbound call, or a call that connected). An email doesn't count.",
+      proof: `A later, separate call back to this customer or number: an outbound call, or a call that connected. Another log of this same call doesn't count, nor does a call to the number logged on another customer's record, or to a number on more than ${MAX_CUSTOMERS_PER_NUMBER} customers' records. An email doesn't count.`,
       openedAt: c.occurredAt,
       due: null,
       late: false,
