@@ -1,4 +1,4 @@
-import { formatPhone } from "@/lib/phone";
+import { formatPhone, normalizePhone } from "@/lib/phone";
 import type { DataCategory, ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity } from "@/lib/domain/types";
 import { dateKeyInTz, sameDayContactDeadline } from "@/lib/time/calendar";
@@ -6,6 +6,7 @@ import { DAY_MS, type Scope } from "./common";
 import { byAllowedUser, contactTimeFor, engagementType, isFirstContactActivity } from "./classify";
 import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext } from "./context";
 import { evaluateMilestones, followUpEvents } from "./follow-up";
+import { returnProof } from "./return-proof";
 
 /**
  * Action Center: open leads and quotes that need attention now.
@@ -307,7 +308,11 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
 
   // --- Missed inbound calls not returned (only where the caller is identifiable) ---
   const callCutoff = now - rules.missedCallLookbackDays * DAY_MS;
-  for (const c of ctx.calls) {
+  // Plus calls needing a call back only under another reading (MetricContext.checkFirstCalls): listed unverified.
+  const counted = new Set(ctx.calls.map((c) => c.id));
+  for (const c of [...ctx.calls, ...ctx.checkFirstCalls]) {
+    const unsure = ctx.provisionalCallIds.has(c.id);
+    const why = ctx.removedCallLegs.get(c.id);
     if (c.direction !== "inbound" || (c.result !== "missed" && c.result !== "voicemail")) continue;
     if (!scopeHasRep(scope, c.ownerId)) continue;
     const t = c.occurredAt.getTime();
@@ -322,7 +327,7 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
       ].filter((k): k is string => Boolean(k)),
       ...ctx.phoneLinks(c),
     ];
-    if (!keys.length && !c.phoneNumber) continue;
+    if (!keys.length && !normalizePhone(c.phoneNumber)) continue;
     const linkedId = (kind: string) => keys.find((k) => k.startsWith(`${kind}:`))?.slice(kind.length + 1);
     const oppId = c.opportunityId ?? linkedId("opp");
     const leadId = c.leadId ?? linkedId("lead");
@@ -330,14 +335,9 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
     const lead = leadId ? ctx.leadById.get(leadId) : undefined;
     const pl = opp?.productLine ?? (lead ? leadProductLine(ctx, lead) : null);
     if (scope.productLine && pl !== scope.productLine) continue;
-    const sameNumber = c.phoneNumber ? ctx.calls.filter((x) => x.phoneNumber === c.phoneNumber) : [];
-    const returned = [...(keys.length ? ctx.activitiesFor(keys) : []), ...sameNumber].some(
-      (a) =>
-        a.occurredAt.getTime() > t &&
-        a.kind === "call" &&
-        (a.direction === "outbound" || a.result === "connected"),
-    );
-    if (returned) continue;
+    // The same proof as the Action Center's (a separate later call), so the two lists agree.
+    const proof = returnProof(ctx, c);
+    if (proof.back) continue;
     items.push({
       id: `call:${c.id}`,
       recordType: oppId ? "Opportunity" : leadId ? "Lead" : "Task",
@@ -350,15 +350,34 @@ export function buildActionItems(ctx: MetricContext, scope: Scope): ActionItem[]
       reasons: [
         {
           code: "missed_inbound_call",
-          label: c.result === "voicemail" ? "Inbound voicemail not returned" : ACTION_REASON_LABELS.missed_inbound_call,
+          label:
+            (c.result === "voicemail" ? "Inbound voicemail not returned" : ACTION_REASON_LABELS.missed_inbound_call) +
+            (unsure
+              ? ctx.answeredNearbyWithoutSession.has(c.id)
+                ? " (check first: another phone may have answered this same call or taken a voicemail; no session id to tell)"
+                : counted.has(c.id)
+                ? " (check first: rang several people; whose call to return is unclear)"
+                : why === "answered_elsewhere"
+                  ? " (check first: another phone on this call answered or took a voicemail; may be a separate call)"
+                  : why === "unanswered_repeat"
+                    ? " (check first: another missed leg of this call is listed; may be a separate call)"
+                    : " (check first: may be a second log of a call already counted)"
+              : "") +
+            (proof.unclearWhy === "other_customer"
+              ? " (check: a later call to this number was logged on another customer's record)"
+              : proof.unclearWhy === "common_number"
+              ? " (check: a later call to this number, which is on too many customers' records to tell who)"
+              : proof.unclear && proof.unclear.id !== ctx.answeredNearbyWithoutSession.get(c.id)?.id
+                ? " (check: a call with this caller right after may be this same call, not a call back)"
+                : ""),
           priority: "high",
-          verified: true,
+          verified: !unsure,
           due: null,
           timing: timingFor(null, c.occurredAt, ctx),
         },
       ],
       priority: "high",
-      verified: true,
+      verified: !unsure,
       timing: timingFor(null, c.occurredAt, ctx),
       due: null,
       flaggedAt: c.occurredAt,

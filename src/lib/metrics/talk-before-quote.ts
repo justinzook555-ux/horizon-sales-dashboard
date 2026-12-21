@@ -3,7 +3,7 @@ import { ratio, type Coverage, type Ratio, type Scope } from "./common";
 import type { BusinessRules } from "@/lib/config/business-rules";
 import type { Activity } from "@/lib/domain/types";
 import { byAllowedUser, isFromSequence, talkBeforeQuoteType, type TalkType } from "./classify";
-import type { MetricContext, QuotedOpportunity } from "./context";
+import { oppTouchedByUncertainCalls, withCallLogsNote, type MetricContext, type QuotedOpportunity } from "./context";
 import { clipToCallCoverage } from "./coverage";
 import { quotedOppsInScope } from "./win-rate";
 
@@ -47,6 +47,8 @@ export interface TalkRow {
   conversationType: TalkType | null;
   /** When nothing counted: what was found instead, so a "No" can be checked. */
   miss: TalkMiss | null;
+  /** A call log on this customer can't be told apart from another (see MetricContext.uncertainCallIds): its result is provisional. */
+  callLogsUnclear: boolean;
 }
 
 /**
@@ -117,6 +119,8 @@ export interface TalkResult {
   excludedBeforeCoverage: number;
   coverage: Coverage;
   rows: TalkRow[];
+  /** Some row is provisional (callLogsUnclear): figures here are provisional and not scored. */
+  callLogsUnclear: boolean;
 }
 
 /**
@@ -185,18 +189,20 @@ export function computeTalkBeforeQuote(ctx: MetricContext, scope: Scope, range: 
       conversationAt: convo?.at ?? null,
       conversationType: convo?.type ?? null,
       miss: convo ? null : talkMiss(acts, t0, rules, is3d, first.ownerId),
+      callLogsUnclear: group.some((q) => oppTouchedByUncertainCalls(ctx, q.opp.id)),
     };
   });
 
   const withC = rows.filter((r) => r.talked).length;
   const partial = excluded > 0;
+  const callLogsUnclear = rows.some((r) => r.callLogsUnclear);
   return {
     quotes: rows.length,
     withConversation: withC,
     withoutConversation: rows.length - withC,
     rate: ratio(withC, rows.length),
     excludedBeforeCoverage: excluded,
-    coverage:
+    coverage: withCallLogsNote(
       partial && !coverage.unavailable
         ? {
             unavailable: rows.length === 0,
@@ -204,6 +210,9 @@ export function computeTalkBeforeQuote(ctx: MetricContext, scope: Scope, range: 
             note: `${excluded} quote${excluded === 1 ? "" : "s"} excluded: the customer relationship started before call data was available.`,
           }
         : coverage,
+      callLogsUnclear,
+    ),
     rows,
+    callLogsUnclear,
   };
 }

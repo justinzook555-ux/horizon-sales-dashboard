@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { computeCalls } from "@/lib/metrics/calls";
+import { dedupeActivities, leadTouchedByUncertainCalls, oppTouchedByUncertainCalls } from "@/lib/metrics/context";
 import { computeSales, salesSnapshot } from "@/lib/metrics/sales";
-import { ALL, MARK, ONLY_A, REP_A, REP_B, call, ctx, et, range, sale } from "./helpers";
+import { ALL, MARK, ONLY_A, REP_A, REP_B, call, ctx, et, lead, opp, range, sale } from "./helpers";
 
 vi.mock("server-only", () => ({}));
 
@@ -110,22 +111,63 @@ describe("dollars sold and average deal size", () => {
 describe("calls and talk time", () => {
   const R = range("2026-12-07", "2026-12-11"); // 5 business days, asOf Friday noon
 
-  it("de-duplicates the same RingCentral call logged twice", () => {
-    const c = ctx(
-      {
-        activities: [
-          call({ ownerId: REP_A, occurredAt: et("2026-12-08", "10:00"), direction: "outbound", callKey: "RC-1", leadId: "00Q1" }),
-          call({ ownerId: REP_A, occurredAt: et("2026-12-08", "10:00"), direction: "outbound", callKey: "RC-1", opportunityId: "0061" }),
-          call({ ownerId: REP_A, occurredAt: et("2026-12-08", "11:00"), direction: "outbound", callKey: "RC-2" }),
-        ],
-      },
-      asOf,
-    );
+  // One call (one session id, one person, one direction) logged twice, once on each of two records. Whether the
+  // two logs' links are combined depends on whether Salesforce shows the records are one customer.
+  const twoLogs = (first: { leadId?: string; opportunityId?: string }, second: { leadId?: string; opportunityId?: string }) => [
+    call({ ownerId: REP_A, occurredAt: et("2026-12-08", "10:00"), direction: "outbound", callKey: "RC-1", ...first }),
+    call({ ownerId: REP_A, occurredAt: et("2026-12-08", "10:00"), direction: "outbound", callKey: "RC-1", ...second }),
+    call({ ownerId: REP_A, occurredAt: et("2026-12-08", "11:00"), direction: "outbound", callKey: "RC-2" }),
+  ];
+
+  it("de-duplicates the same RingCentral call logged twice, on a lead and on the opportunity that lead was converted into: the kept log counts for both (positive control)", () => {
+    // Evidence they are one customer: the lead's ConvertedOpportunityId names the opportunity.
+    const L = lead({ id: "00Q1", ownerId: REP_A, createdAt: et("2026-12-01", "09:00"), isConverted: true, convertedOpportunityId: "0061" });
+    const O = opp({ id: "0061", ownerId: REP_A });
+    const acts = twoLogs({ leadId: "00Q1" }, { opportunityId: "0061" });
+    const c = ctx({ leads: [L], opportunities: [O], activities: acts }, asOf);
     expect(computeCalls(c, ONLY_A, R).outbound).toBe(2);
-    expect(c.dataQuality.duplicateCallsRemoved).toBe(1);
-    // The surviving record keeps both links.
+    expect(c.dataQuality).toMatchObject({ duplicateCallsRemoved: 1, callsWithConflictingLinks: 0 });
     const kept = c.calls.find((x) => x.callKey === "RC-1");
     expect([kept?.leadId, kept?.opportunityId]).toEqual(["00Q1", "0061"]);
+    // As shown, both records have the call as evidence; read as two legs, each log still names one of them.
+    expect(c.activitiesFor(["opp:0061"]).map((a) => a.id)).toEqual([kept!.id]);
+    expect(c.activitiesFor(["lead:00Q1"]).map((a) => a.id)).toEqual([kept!.id]);
+    const asLegs = dedupeActivities(acts, { separateLegs: true }).kept.filter((a) => a.callKey === "RC-1");
+    expect(asLegs.map((a) => [a.leadId, a.opportunityId])).toEqual([["00Q1", null], [null, "0061"]]);
+  });
+
+  it("does not combine the links of two logs of one call naming two unrelated customers' records (negative control): each record is evidence under one reading only", () => {
+    // Nothing links the lead and the opportunity (no conversion; different account).
+    const L = lead({ id: "00Q1", ownerId: REP_A, createdAt: et("2026-12-01", "09:00") });
+    const O = opp({ id: "0062", ownerId: REP_A, accountId: "0012" });
+    const acts = twoLogs({ leadId: "00Q1" }, { opportunityId: "0062" });
+    const c = ctx({ leads: [L], opportunities: [O], activities: acts }, asOf);
+    expect(computeCalls(c, ONLY_A, R).outbound).toBe(2);
+    expect(c.dataQuality).toMatchObject({ duplicateCallsRemoved: 1, callsWithConflictingLinks: 1, ambiguousCallCopies: 1 });
+    // The kept log (the session rule's tie-break: as many links, lower id) keeps its own link only.
+    const kept = c.calls.find((x) => x.callKey === "RC-1");
+    expect([kept?.id, kept?.leadId, kept?.opportunityId]).toEqual([acts[0].id, "00Q1", null]);
+    // As shown, the opportunity has no call; read as two legs, it has one. So it is marked as touched by an unclear call.
+    expect(c.activitiesFor(["opp:0062"])).toEqual([]);
+    expect(dedupeActivities(acts, { separateLegs: true }).kept.filter((a) => a.opportunityId === "0062")).toHaveLength(1);
+    expect(oppTouchedByUncertainCalls(c, "0062")).toBe(true);
+    // The lead has the call either way, but it is named by logs that may be one call or two, so it is marked too.
+    expect(c.activitiesFor(["lead:00Q1"]).map((a) => a.id)).toEqual([kept!.id]);
+    expect(leadTouchedByUncertainCalls(c, "00Q1")).toBe(true);
+  });
+
+  it("records not in the data can't be shown to be one customer: their links aren't combined either", () => {
+    const c = ctx({ activities: twoLogs({ leadId: "00Q1" }, { opportunityId: "0061" }) }, asOf);
+    const kept = c.calls.find((x) => x.callKey === "RC-1");
+    expect([kept?.leadId, kept?.opportunityId]).toEqual(["00Q1", null]);
+    expect(c.dataQuality.callsWithConflictingLinks).toBe(1);
+  });
+
+  it("de-duplicates the same RingCentral call logged twice with links that agree: the kept log takes the fuller set", () => {
+    const c = ctx({ activities: twoLogs({ leadId: "00Q1" }, { leadId: "00Q1", opportunityId: "0061" }) }, asOf);
+    const kept = c.calls.find((x) => x.callKey === "RC-1");
+    expect([kept?.leadId, kept?.opportunityId]).toEqual(["00Q1", "0061"]);
+    expect(c.dataQuality.callsWithConflictingLinks).toBe(0);
   });
 
   it("de-duplicates calls without a session id by user, time, direction, duration and number", () => {

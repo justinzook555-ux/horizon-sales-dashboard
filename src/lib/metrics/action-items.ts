@@ -1,8 +1,10 @@
 import type { ChecklistOutcome } from "@/lib/data/checklist-types";
 import type { DateRange } from "@/lib/time/ranges";
 import { addDaysToKey, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
-import { TASK_DEPENDS_ON } from "./checklist";
-import type { Scope } from "./common";
+import { isProvisionalCallback, parseTaskKey, removedCallReason, TASK_DEPENDS_ON } from "./checklist";
+import { returnProof } from "./return-proof";
+import { activityKeys, leadTouchedByUncertainCalls, oppTouchedByUncertainCalls, rawActivity } from "./context";
+import { DAY_MS, type Scope } from "./common";
 import { leadProductLine, matchesProductLine, type MetricContext } from "./context";
 
 /**
@@ -29,7 +31,9 @@ import { leadProductLine, matchesProductLine, type MetricContext } from "./conte
  * - Not on the list: items due after the period (or postponed past it);
  *   overdue items done or taken off before the period began; items no
  *   longer needed (Salesforce closed the record first, the next follow-up
- *   window replaced it, the record or salesperson left the data); items
+ *   window replaced it, the record or salesperson left the data, or a
+ *   "Return this missed call" item's call turned out to be answered on
+ *   another phone or a second log of a call, 21 Dec 2026); items
  *   resting on data management hasn't verified (kept off salespeople's
  *   lists); other salespeople's items.
  * - Nothing on the list: no figure (not 0% and not 100%), so not scored.
@@ -142,6 +146,22 @@ export interface ActionItemsResult {
   carriedIn: number;
   /** done ÷ (done + not done + waiting for approval) × 100; null when the list is empty. */
   rate: { num: number; den: number; value: number | null };
+  /**
+   * An item in the period could be needed, or done, or not, depending on how
+   * uncertain call logs are read (a call back for such a log, or a record
+   * one touches): the rate isn't scored. See lib/metrics/scorecard.ts.
+   */
+  callLogsUnclear: boolean;
+  /**
+   * When callLogsUnclear: the lowest and highest rate any reading could give,
+   * and the fewest items it could count. Each uncertain item (one counted or
+   * not by how call logs are read, or a call back needed only under some
+   * reading) could be on the list done, on it not done, or off it; every
+   * other item counts the same under every reading. Adding an item not done
+   * never raises the rate and adding one done never lowers it, so the lowest
+   * counts every uncertain item as not done, the highest as done.
+   */
+  bounds: { low: number | null; high: number | null; fewestItems: number; uncertainItems: number } | null;
   /** False before the checklist began, or when its records couldn't be read. */
   available: boolean;
 }
@@ -176,10 +196,25 @@ function productLineOf(ctx: MetricContext, o: ChecklistOutcome): string | null {
   return null;
 }
 
+function touchesUncertainCalls(ctx: MetricContext, o: { key: string; recordType: string; recordId: string }): boolean {
+  const p = parseTaskKey(o.key);
+  if (p?.kind === "call") {
+    if (ctx.uncertainCallIds.has(p.id) || ctx.provisionalCallIds.has(p.id)) return true;
+    // Whether it was called back: a later call to the same records or number, which an uncertain log could be.
+    const c = rawActivity(ctx, p.id);
+    // Whether a call back was made rests on whether a later log was part of the same call (no session id to tell).
+    if (c && returnProof(ctx, c).unclear) return true;
+    if (c && ctx.touchedByUncertainCalls([...activityKeys(c), ...ctx.phoneLinks(c)], [c.phoneNumber ? [c.phoneNumber] : []])) return true;
+  }
+  if (o.recordType === "Lead") return leadTouchedByUncertainCalls(ctx, o.recordId);
+  if (o.recordType === "Opportunity") return oppTouchedByUncertainCalls(ctx, o.recordId);
+  return false;
+}
+
 export function computeActionItems(ctx: MetricContext, scope: Scope, range: Pick<DateRange, "startKey" | "endKey">): ActionItemsResult {
   const items = ctx.checklist;
   const available = !!items && range.endKey >= ctx.rules.actionChecklistStart;
-  const r: ActionItemsResult = { done: 0, overdue: 0, dueLater: 0, awaitingReview: 0, agedOut: 0, notDone: 0, carriedIn: 0, rate: { num: 0, den: 0, value: null }, available };
+  const r: ActionItemsResult = { done: 0, overdue: 0, dueLater: 0, awaitingReview: 0, agedOut: 0, notDone: 0, carriedIn: 0, rate: { num: 0, den: 0, value: null }, available, callLogsUnclear: false, bounds: null };
   if (!items || !available) return r;
   const tz = ctx.cal.timezone;
   const period = periodBounds(range, tz);
@@ -187,20 +222,62 @@ export function computeActionItems(ctx: MetricContext, scope: Scope, range: Pick
   const reps = new Set(scope.repIds);
   // Only what salespeople are shown (the Action Center hides items resting on unverified data).
   const verified = new Set<string>(ctx.rules.scorecard.scoredMetrics);
+  let uncertain = 0;
+  let certainDone = 0;
+  let certainDen = 0;
   for (const o of items) {
     if (!reps.has(o.repId)) continue;
     if (!verified.has(TASK_DEPENDS_ON[o.action])) continue;
     const on = onPeriodList(o, countsOn(o, tz), period);
     if (!on) continue;
     if (scope.productLine !== null && !matchesProductLine(scope, productLineOf(ctx, o))) continue;
+    // Could count differently by how uncertain call logs are read (including a call back left out below): not scored.
+    // (A call back that may be part of the same call counts here even when no other log is uncertain.)
+    const unsure = touchesUncertainCalls(ctx, o);
+    if (unsure) {
+      r.callLogsUnclear = true;
+      uncertain++;
+    }
+    // A call back for a call log that isn't counted (answered on another phone, or a second log of a call) was never needed.
+    if (o.action === "return_call" && removedCallReason(ctx, o.key) !== null) continue;
+    // Needed only if its log is a separate call: listed in the Action Center, counted neither way.
+    if (isProvisionalCallback(ctx, o.key)) continue;
     const out = outcomeOf(o, ctx.asOf, tz, todayKey);
     if (out === "excluded") continue;
+    if (!unsure) {
+      certainDen++;
+      if (out === "done") certainDone++;
+    }
     if (out === "done") r.done++;
     else if (out === "awaiting_review") r.awaitingReview++;
     else if (out === "overdue") r.overdue++;
     else if (out === "due_later") r.dueLater++;
     else r.agedOut++;
     if (on === "carried_in") r.carriedIn++;
+  }
+  // A call that needs a call back only under some reading (no item counted for it) could add one to a rep's
+  // list on its day, or carried into a later period while open: not scored over that span. A conservative
+  // span: from the period's start less the missed-call lookback, to its end.
+  // A call with a saved item is judged by that item above (its key is the same under every reading).
+  if (verified.has(TASK_DEPENDS_ON.return_call) && ctx.callbackReadingDiffs.size) {
+    const from = period.startMs - ctx.rules.missedCallLookbackDays * DAY_MS;
+    const saved = new Set(items.map((o) => parseTaskKey(o.key)).filter((p) => p?.kind === "call").map((p) => p!.id));
+    for (const id of reps) {
+      for (const c of ctx.callbackReadingDiffs.get(id) ?? []) {
+        if (c.at < from || c.at >= period.endMs || saved.has(c.id)) continue;
+        r.callLogsUnclear = true;
+        uncertain++;
+      }
+    }
+  }
+  if (r.callLogsUnclear) {
+    const most = certainDen + uncertain;
+    r.bounds = {
+      low: most ? (certainDone / most) * 100 : null,
+      high: most ? ((certainDone + uncertain) / most) * 100 : null,
+      fewestItems: certainDen,
+      uncertainItems: uncertain,
+    };
   }
   r.notDone = r.overdue + r.dueLater + r.agedOut;
   const den = r.done + r.notDone + r.awaitingReview;

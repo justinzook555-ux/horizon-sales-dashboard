@@ -4,6 +4,7 @@ import { canCompareReps, canViewRep, visibleRepIds, type Viewer } from "@/lib/au
 import { salesforceRecordUrl } from "@/lib/env";
 import { NA, dateOnly, dateTime, hours, minutes, money, num, num1, pct, seconds } from "@/lib/format";
 import { callsInScope, computeCalls } from "@/lib/metrics/calls";
+import { CALL_LOGS_UNCLEAR_NOTE } from "@/lib/metrics/context";
 import { returnCallTask } from "@/lib/metrics/checklist";
 import { cohortMaturityDays, cohortRange, lastMatureKey } from "@/lib/metrics/cohort";
 import type { Scope } from "@/lib/metrics/common";
@@ -232,6 +233,8 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
   const onlyMissed = !!opts.onlyMissed;
   let judgedLabel = "";
   let judgedOn = false;
+  // Some figure or record here could differ by how uncertain call logs are read (see MetricContext.uncertainCallIds).
+  let callLogsUnclear = false;
   let secondary: MetricDetail["secondary"] = null;
   const span = formatKeySpan(filters.range.startKey, filters.range.endKey);
   const todayKey = dateKeyInTz(w.asOf, tz);
@@ -321,6 +324,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
 
     case "speed_to_contact": {
       const p = per((s) => computeSpeedToContact(w.ctx, s, filters.range));
+      callLogsUnclear ||= p.team.callLogsUnclear || p.reps.some((r) => r.v.callLogsUnclear);
       const row = (v: ReturnType<typeof computeSpeedToContact>) => ({
         rate: c(pct(v.sameDayRate.value)),
         median: c(hours(v.medianHours)),
@@ -344,7 +348,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "overdue", label: "Overdue", numeric: true },
           { key: "pending", label: "Not yet due", numeric: true },
         ],
-        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(`${rep.name}${v.callLogsUnclear ? " *" : ""}`), ...row(v) } })),
         total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
       };
       if (p.team.excludedBeforeCoverage) breakdownNote = `${num(p.team.excludedBeforeCoverage)} leads created before call data existed are left out.`;
@@ -369,7 +373,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         rows: rr.slice(0, MAX_RECORDS).map((x) => ({
           id: x.leadId,
           cells: {
-            name: c(x.name, { href: leadUrl(x.leadId) }),
+            name: c(`${x.name}${x.callLogsUnclear ? " *" : ""}`, { href: leadUrl(x.leadId) }),
             rep: c(repName(x.ownerId)),
             pl: c(x.productLine ?? "—"),
             created: cAt(x.createdAt, (d) => dateTime(d, tz)),
@@ -385,6 +389,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     case "follow_up": {
       const range = cohortRange(w.ctx, filters.range, "follow_up").range;
       const p = per((s) => computeFollowUp(w.ctx, s, range));
+      callLogsUnclear ||= p.team.callLogsUnclear || p.reps.some((r) => r.v.callLogsUnclear);
       const ms = w.rules.followUpMilestones;
       const row = (v: ReturnType<typeof computeFollowUp>) => ({
         all: c(pct(v.passed.value)),
@@ -401,7 +406,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "legacy", label: "Call within 14 days (historical measure)", numeric: true },
           { key: "quotes", label: "Quotes", numeric: true },
         ],
-        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(`${rep.name}${v.callLogsUnclear ? " *" : ""}`), ...row(v) } })),
         total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
       };
       trend = months.map((b) => ({ label: b.label, value: computeFollowUp(w.ctx, teamOr(scope, teamScope), b).passed.value }));
@@ -454,7 +459,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           rows: due.slice(0, MAX_RECORDS).map((r) => ({
             id: `${r.x.opportunityId}:${r.m.key}`,
             cells: {
-              name: c(r.x.name, { href: oppUrl(r.x.opportunityId) }),
+              name: c(`${r.x.name}${r.x.callLogsUnclear ? " *" : ""}`, { href: oppUrl(r.x.opportunityId) }),
               rep: c(repName(r.x.ownerId)),
               sent: cAt(r.x.firstQuoteAt, (d) => dateOnly(d, tz)),
               amount: cMoney(r.x.amount),
@@ -494,7 +499,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         rows: rr.slice(0, MAX_RECORDS).map((x) => ({
           id: x.opportunityId,
           cells: {
-            name: c(x.name, { href: oppUrl(x.opportunityId) }),
+            name: c(`${x.name}${x.callLogsUnclear ? " *" : ""}`, { href: oppUrl(x.opportunityId) }),
             rep: c(repName(x.ownerId)),
             sent: cAt(x.firstQuoteAt, (d) => dateOnly(d, tz)),
             amount: cMoney(x.amount),
@@ -516,6 +521,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     case "engagement": {
       const range = cohortRange(w.ctx, filters.range, "engagement").range;
       const p = per((s) => computeEngagement(w.ctx, s, range));
+      callLogsUnclear ||= p.team.callLogsUnclear || p.reps.some((r) => r.v.callLogsUnclear);
       const row = (v: ReturnType<typeof computeEngagement>) => ({
         rate: c(pct(v.rate.value)),
         engaged: c(num(v.engaged)),
@@ -535,7 +541,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "open", label: "Window still open", numeric: true },
           { key: "legacy", label: "Any call (historical measure)", numeric: true },
         ],
-        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(`${rep.name}${v.callLogsUnclear ? " *" : ""}`), ...row(v) } })),
         total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
       };
       trend = months.map((b) => ({ label: b.label, value: computeEngagement(w.ctx, teamOr(scope, teamScope), b).rate.value }));
@@ -559,7 +565,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         rows: rr.slice(0, MAX_RECORDS).map((x) => ({
           id: x.opportunityId,
           cells: {
-            name: c(x.name, { href: oppUrl(x.opportunityId) }),
+            name: c(`${x.name}${x.callLogsUnclear ? " *" : ""}`, { href: oppUrl(x.opportunityId) }),
             rep: c(repName(x.ownerId)),
             sent: cAt(x.firstQuoteAt, (d) => dateOnly(d, tz)),
             amount: cMoney(x.amount),
@@ -573,6 +579,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
 
     case "talk_before_quote": {
       const p = per((s) => computeTalkBeforeQuote(w.ctx, s, filters.range));
+      callLogsUnclear ||= p.team.callLogsUnclear || p.reps.some((r) => r.v.callLogsUnclear);
       const row = (v: ReturnType<typeof computeTalkBeforeQuote>) => ({
         rate: c(pct(v.rate.value)),
         yes: c(num(v.withConversation)),
@@ -586,7 +593,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "no", label: "Without", numeric: true },
           { key: "quotes", label: w.rules.talkBeforeQuoteOncePerCustomer ? "Customers quoted" : "Quotes", numeric: true },
         ],
-        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(`${rep.name}${v.callLogsUnclear ? " *" : ""}`), ...row(v) } })),
         total: { cells: { name: c(repFilter ? "Selected" : "Team total"), ...row(p.team) } },
       };
       if (p.team.excludedBeforeCoverage) breakdownNote = `${num(p.team.excludedBeforeCoverage)} quotes whose lead began before call data existed are left out.`;
@@ -613,7 +620,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
         rows: rr.slice(0, MAX_RECORDS).map((x) => ({
           id: x.opportunityId,
           cells: {
-            name: c(`${x.name}${x.is3d ? " (3-D)" : ""}`, { href: oppUrl(x.opportunityId) }),
+            name: c(`${x.name}${x.is3d ? " (3-D)" : ""}${x.callLogsUnclear ? " *" : ""}`, { href: oppUrl(x.opportunityId) }),
             rep: c(repName(x.ownerId)),
             sent: cAt(x.firstQuoteAt, (d) => dateOnly(d, tz)),
             quotes: c(num(x.opportunityIds.length)),
@@ -680,6 +687,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
 
     case "calls": {
       const p = per((s) => computeCalls(w.ctx, s, filters.range));
+      callLogsUnclear ||= p.team.provisional || p.reps.some((r) => r.v.provisional);
       const row = (v: ReturnType<typeof computeCalls>) => {
         const na = v.coverage.unavailable;
         const f = (x: number | null, fmt: (n: number) => string) => c(na || x === null ? NA : fmt(x));
@@ -706,7 +714,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
           { key: "missed", label: "Inbound missed or voicemail", numeric: true },
           { key: "avg", label: "Avg call", numeric: true },
         ],
-        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(rep.name), ...row(v) } })),
+        rows: p.reps.map(({ rep, v }) => ({ id: rep.id, cells: { name: c(`${rep.name}${v.provisional ? " *" : ""}`), ...row(v) } })),
         total: { cells: { name: c(repFilter ? "Selected (per rep)" : "Team (per rep)"), ...row(p.team) } },
       };
       breakdownNote = p.team.coverage.note;
@@ -780,6 +788,12 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       };
       break;
     }
+  }
+
+  if (callLogsUnclear) {
+    const note = `* ${CALL_LOGS_UNCLEAR_NOTE}`;
+    breakdownNote = [breakdownNote, key === "calls" ? "* Provisional for this rep (see above)." : note].filter(Boolean).join(" ");
+    if (records) recordsNote = [recordsNote, note].filter(Boolean).join(" ");
   }
 
   if (!compare) {

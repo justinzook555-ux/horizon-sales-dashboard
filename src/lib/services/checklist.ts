@@ -27,7 +27,21 @@ import {
 import { getRepository } from "@/lib/data";
 import { salesforceRecordUrl } from "@/lib/env";
 import { formatInTz } from "@/lib/format";
-import { buildChecklist, checklistWindowStart, describeActivity, describeTouch, findTask, isLoggedCall, taskActivity, TASK_ACTION_LABEL, TASK_ACTIONS, type ChecklistTask, type Evidence, type TaskAction } from "@/lib/metrics/checklist";
+import {
+  buildChecklist,
+  checklistWindowStart,
+  describeActivity,
+  describeTouch,
+  findTask,
+  isLoggedCall,
+  removedCallReason,
+  taskActivity,
+  TASK_ACTION_LABEL,
+  TASK_ACTIONS,
+  type ChecklistTask,
+  type Evidence,
+  type TaskAction,
+} from "@/lib/metrics/checklist";
 import { addDaysToKey, dateKeyInTz, startOfDayInTz } from "@/lib/time/calendar";
 import { frame } from "./dashboard";
 import { parseFilterState, resolveFilters, type SearchParams } from "./filters";
@@ -157,7 +171,8 @@ interface ChecklistPlan {
 }
 
 /** What reconciling would do, without saving anything. Adds the new tasks to `stored`. */
-function planChecklist(ctx: World["ctx"], open: ChecklistTask[], stored: Map<string, StoredTask>): ChecklistPlan {
+/** Exported for tests only. */
+export function planChecklist(ctx: World["ctx"], open: ChecklistTask[], stored: Map<string, StoredTask>): ChecklistPlan {
   const openByKey = new Map(open.map((t) => [t.key, t]));
   const fresh = open.filter((t) => !stored.has(t.key)).map((t) => newStored(t));
   for (const f of fresh) stored.set(f.key, f);
@@ -200,7 +215,7 @@ function planChecklist(ctx: World["ctx"], open: ChecklistTask[], stored: Map<str
       continue;
     }
     if (!t || !ctx.repById.has(t.repId)) {
-      const why = t ? "The salesperson is no longer on the roster." : "The customer record is no longer in the data.";
+      const why = t ? "The salesperson is no longer on the roster." : (removedCallReason(ctx, s.key) ?? "The customer record is no longer in the data.");
       changes.push({ prev: s, next: { ...s, state: "closed", closedReason: why }, event: { ...SYSTEM, taskKey: s.key, repId: s.repId, type: "dropped", reason: null, body: why, snoozeUntil: null, evidence: null } });
     } else if (proved) {
       const ev = storedEvidence(t.evidence);

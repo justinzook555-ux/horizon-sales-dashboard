@@ -152,6 +152,17 @@ describe("Salesforce records → dashboard rows", () => {
     });
   });
 
+  it("stores a call's number as its 10 digits however RingCentral wrote it: the caller's on inbound calls, the number dialed on outbound", () => {
+    const m = verifiedMapping();
+    for (const form of ["+1 (215) 555-0303", "215.555.0303", "12155550303", "2155550303"]) {
+      const inbound = taskRow(call({ CallType: "Inbound", CallDisposition: "Missed", rcsfl__from_number__c: form, rcsfl__to_number__c: "6105550000" }), ctx(m));
+      const outbound = taskRow(call({ rcsfl__to_number__c: form, rcsfl__from_number__c: "6105550000" }), ctx(m));
+      expect([inbound?.direction, inbound?.phone_number, outbound?.direction, outbound?.phone_number]).toEqual(["inbound", "2155550303", "outbound", "2155550303"]);
+    }
+    // Not a usable number: stored empty, so it matches nothing.
+    expect(taskRow(call({ rcsfl__to_number__c: "555-0303" }), ctx(m))?.phone_number).toBeNull();
+  });
+
   it("turns a call logged by hand (Log a Call) into an outbound call of unknown result, dated when it was logged", () => {
     // What Salesforce stores for "Log a Call": a Call task with none of the phone system's fields.
     const logged = { Id: "00T000000000009", OwnerId: "005000000000001", CreatedById: "005000000000001", CreatedDate: "2026-12-10T15:05:00.000+0000", Subject: "Call", TaskSubtype: "Call", WhoId: "003000000000001", WhatId: "001000000000001", AccountId: "001000000000001", IsDeleted: false, SystemModstamp: "2026-12-10T15:05:01.000+0000" };

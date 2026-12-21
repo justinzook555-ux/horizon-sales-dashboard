@@ -1,7 +1,7 @@
 import type { DateRange } from "@/lib/time/ranges";
 import { DAY_MS, ratio, type Coverage, type Ratio, type Scope } from "./common";
 import { byAllowedUser, engagementType, isLegacyEngagementCall, type EngagementType } from "./classify";
-import type { MetricContext } from "./context";
+import { oppTouchedByUncertainCalls, withCallLogsNote, type MetricContext } from "./context";
 import { clipToCallCoverage } from "./coverage";
 import { quotedOppsInScope } from "./win-rate";
 
@@ -30,6 +30,8 @@ export interface EngagementRow {
   types: EngagementType[];
   windowClosed: boolean;
   legacyAnyCall: boolean | null;
+  /** A call log on this customer can't be told apart from another (see MetricContext.uncertainCallIds): its result is provisional. */
+  callLogsUnclear: boolean;
 }
 
 export interface EngagementResult {
@@ -45,6 +47,8 @@ export interface EngagementResult {
   excludedBeforeCoverage: number;
   coverage: Coverage;
   rows: EngagementRow[];
+  /** Some row is provisional (callLogsUnclear): figures here are provisional. */
+  callLogsUnclear: boolean;
 }
 
 export function computeEngagement(ctx: MetricContext, scope: Scope, range: DateRange): EngagementResult {
@@ -90,6 +94,8 @@ export function computeEngagement(ctx: MetricContext, scope: Scope, range: DateR
       types,
       windowClosed,
       legacyAnyCall: legacy,
+      // Its historical "any call" figure counts missed inbound legs too.
+      callLogsUnclear: oppTouchedByUncertainCalls(ctx, q.opp.id, true),
     });
   }
 
@@ -105,7 +111,8 @@ export function computeEngagement(ctx: MetricContext, scope: Scope, range: DateR
     inProgress: rows.length - final.length,
     legacyCallWithin14: ratio(legacyNum, legacyDen),
     excludedBeforeCoverage: excluded,
-    coverage,
+    coverage: withCallLogsNote(coverage, rows.some((r) => r.callLogsUnclear)),
     rows,
+    callLogsUnclear: rows.some((r) => r.callLogsUnclear),
   };
 }

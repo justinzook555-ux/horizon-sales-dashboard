@@ -247,7 +247,7 @@ async function LegacyBoard({ viewer, d, extra }: { viewer: Awaited<ReturnType<ty
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-5 py-3">
           <h2 className="text-[16px] font-semibold">{result.def.label}</h2>
           <div className="text-[13px] text-ink-2">
-            {result.teamValueLabel}: <span className="font-medium text-ink tabular">{fmt(result.teamValue, unit)}</span>
+            {result.teamValueLabel}: <span className="font-medium text-ink tabular">{fmt(result.teamValue, unit)}{result.teamProvisional && "*"}</span>
             {result.def.lowerIsBetter && <span className="ml-2 text-ink-3">Lower is better</span>}
             {result.minimumSample !== null && (
               <span className="ml-2 text-ink-3">
@@ -277,7 +277,10 @@ async function LegacyBoard({ viewer, d, extra }: { viewer: Awaited<ReturnType<ty
                   )}
                 </div>
                 <div className="text-right">
-                  <div className="text-[14px] font-semibold tabular">{fmt(e.value, unit)}</div>
+                  <div className="text-[14px] font-semibold tabular" title={e.provisional ? (result.provisionalNote ?? undefined) : undefined}>
+                    {fmt(e.value, unit)}
+                    {e.provisional && "*"}
+                  </div>
                   <div className="text-[11px] text-ink-3 tabular">
                     {num(e.sample)} {result.def.sampleLabel}
                   </div>
@@ -292,6 +295,7 @@ async function LegacyBoard({ viewer, d, extra }: { viewer: Awaited<ReturnType<ty
             <span className="inline-block h-3 border-l-[1.5px] border-dashed border-navy/60" aria-hidden /> Dashed line: {result.teamValueLabel.toLowerCase()}
           </div>
         )}
+        {result.provisionalNote && <div className="border-t border-line px-5 py-2 text-[11px] text-ink-3">{result.provisionalNote}</div>}
       </Card>
 
       {result.unranked.length > 0 && (

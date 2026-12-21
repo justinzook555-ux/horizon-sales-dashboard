@@ -232,6 +232,9 @@ export async function DataChecksTab({ viewer, preset }: { viewer: Viewer; preset
           <CardContent className="pt-4">
             <ul className="grid gap-1 text-[13px] text-ink-2 sm:grid-cols-2">
               <li>Duplicate call logs removed: {q.duplicateCallsRemoved.toLocaleString()}</li>
+              <li>Call legs answered on another phone (not counted): {q.routedCallLegsRemoved.toLocaleString()}</li>
+              <li>Calls with more than one log for one person (figures they affect are provisional): {q.ambiguousCallCopies.toLocaleString()}</li>
+              <li>Calls whose logs name different records (links not combined): {q.callsWithConflictingLinks.toLocaleString()}</li>
               <li>Quote revisions grouped into one quote: {q.quoteRevisionsGrouped.toLocaleString()}</li>
               <li>Payments grouped into single deals: {q.transactionsGroupedIntoDeals.toLocaleString()}</li>
               <li>Records owned by people outside the roster (excluded): {q.recordsOwnedByNonRoster.toLocaleString()}</li>

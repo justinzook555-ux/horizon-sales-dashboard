@@ -11,7 +11,7 @@ import { computeFollowUp } from "@/lib/metrics/follow-up";
 import { buildKpiCards, computeKpiRaw, kpiValue, type KpiCardData } from "@/lib/metrics/kpis";
 import { LEADERBOARDS, computeLeaderboard, isLeaderboardKey } from "@/lib/metrics/leaderboard";
 import { computeSales } from "@/lib/metrics/sales";
-import { computeTeamTable, type TeamRow } from "@/lib/metrics/team-table";
+import { TEAM_COLUMNS, computeTeamTable, type TeamRow } from "@/lib/metrics/team-table";
 import { UNSCORED_LABEL, categoriesWorstFirst, type MetricScore, type Scorecard } from "@/lib/metrics/scorecard";
 import { SCORE_METRICS, SCORE_METRIC_DEFS, isScoreMetricKey, type ScoreMetricKey, type ScoreUnit } from "@/lib/config/scorecard";
 import { percentWhole, scoreGap, scoreValue } from "@/lib/scorecard-format";
@@ -166,10 +166,15 @@ function teamSection(rows: TeamRow[], total: TeamRow | null): ReportSection {
     x.outboundPerWeek,
     x.inboundCalls,
     x.talkMinutes,
+    TEAM_COLUMNS.filter((c) => x.provisional[c.key]).map((c) => c.label).join(", "),
   ];
   return {
     title: "By representative",
-    note: "Team row combines everyone's records (not an average of rep percentages). Blank call figures mean no call data for the range.",
+    note:
+      "Team row combines everyone's records (not an average of rep percentages). Blank call figures mean no call data for the range." +
+      ([...rows, ...(total ? [total] : [])].some((x) => Object.keys(x.provisional).length)
+        ? " Figures named under \"Provisional\" could differ: some call logs can't be told apart (one call logged twice, or separate calls)."
+        : ""),
     columns: [
       { label: "Rep", unit: "text" },
       { label: "Product lines", unit: "text" },
@@ -188,6 +193,7 @@ function teamSection(rows: TeamRow[], total: TeamRow | null): ReportSection {
       { label: "Outbound per rep per week", unit: "decimal" },
       { label: "Inbound calls", unit: "count" },
       { label: "Talk time (minutes)", unit: "minutes" },
+      { label: "Provisional", unit: "text" },
     ],
     rows: [...rows.map(r), ...(total ? [r(total)] : [])],
   };
@@ -478,6 +484,7 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
           na || unmapped ? null : calls.inboundMissedRate.value,
           na || unmapped ? null : calls.talkSeconds / 60,
           na || unmapped ? null : calls.perWeek.talkMinutes,
+          !na && calls.provisional ? "Provisional" : "",
         ];
       };
       const deals = computeSales(w.ctx, { repIds: reps.map((r) => r.id), productLine: f.productLine }, f.range).rows;
@@ -497,6 +504,7 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
             { label: "Inbound missed or voicemail (%)", unit: "percent" },
             { label: "Talk time (minutes)", unit: "minutes" },
             { label: "Talk time per week (minutes)", unit: "minutes" },
+            { label: "Call figures provisional (call logs unclear)", unit: "text" },
           ],
           rows: [...reps.map((r) => row(r.name, { repIds: [r.id], productLine: f.productLine })), row("Team total", { repIds: reps.map((r) => r.id), productLine: f.productLine })],
         },
@@ -626,15 +634,18 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
       return base(`Leaderboard: ${def.label}`, `leaderboard-${board.replace(/_/g, "-")}`, [
         {
           title: def.label,
-          note: r.minimumSample !== null ? `Ranked only with at least ${r.minimumSample} ${def.sampleLabel}. ${r.teamValueLabel}: ${r.teamValue ?? "n/a"}.` : `${r.teamValueLabel}: ${r.teamValue ?? "n/a"}.`,
+          note:
+            (r.minimumSample !== null ? `Ranked only with at least ${r.minimumSample} ${def.sampleLabel}. ${r.teamValueLabel}: ${r.teamValue ?? "n/a"}.` : `${r.teamValueLabel}: ${r.teamValue ?? "n/a"}.`) +
+            (r.provisionalNote ? ` ${r.provisionalNote.replace(/^\* /, "")} Rows marked "Provisional" are affected.` : ""),
           columns: [
             { label: "Rank", unit: "count" },
             { label: "Rep", unit: "text" },
             { label: def.label, unit },
             { label: `Records (${def.sampleLabel})`, unit: "count" },
             { label: "Not ranked because", unit: "text" },
+            { label: "Provisional", unit: "text" },
           ],
-          rows: [...r.ranked, ...r.unranked].map((e) => [e.rank, e.name, e.value, e.sample, e.reason]),
+          rows: [...r.ranked, ...r.unranked].map((e) => [e.rank, e.name, e.value, e.sample, e.reason, e.provisional ? "Provisional" : ""]),
         },
       ]);
     }

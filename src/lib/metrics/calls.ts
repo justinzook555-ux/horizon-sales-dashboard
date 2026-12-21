@@ -1,3 +1,4 @@
+import type { Activity } from "@/lib/domain/types";
 import type { DateRange } from "@/lib/time/ranges";
 import { shortKey } from "@/lib/time/ranges";
 import { addDaysToKey, businessDaysInKeys, dateKeyInTz, isBusinessDay, isWithinBusinessHours } from "@/lib/time/calendar";
@@ -29,6 +30,9 @@ export interface DailyCalls {
   talkMinutes: number;
 }
 
+/** The figures of one reading of the calls (see CallsResult.bounds). */
+export type CallFigures = Omit<CallsResult, "bounds" | "daily" | "coverage" | "provisional">;
+
 export interface CallsResult {
   total: number;
   outbound: number;
@@ -58,6 +62,23 @@ export interface CallsResult {
   afterHoursMissedInbound: number;
   daily: DailyCalls[];
   coverage: Coverage;
+  /** Some figure here differs if calls with several logs for one person are separate calls (see otherReading). */
+  provisional: boolean;
+  /**
+   * The same figures if this scope's calls with several logs for one person
+   * are all separate legs rather than copies (the data can't tell which);
+   * null when no such call falls in the scope and dates. Every mix of the
+   * two readings lies between these and the figures above, so they are a
+   * range, and the figures above are provisional.
+   */
+  /**
+   * When some calls here can be read more than one way (see
+   * MetricContext.callsLow / callsHigh): the figures with the fewest and the
+   * most calls any plausible reading counts. Every count and talk time of
+   * every reading lies between them; rates don't. Null when nothing here is
+   * uncertain.
+   */
+  bounds: { low: CallFigures; high: CallFigures } | null;
 }
 
 /**
@@ -78,7 +99,16 @@ export function callsInScope(ctx: MetricContext, scope: Scope, range: DateRange)
   return { calls, effective, coverage, repIds, afterHoursMissedInbound: inScope.length - calls.length };
 }
 
-export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange): CallsResult {
+/** The raw counts that can differ between the two readings of uncertain call logs (outbound and inbound make up total). */
+const CALL_FIGURES = ["total", "connected", "meaningfulOutbound", "missed", "voicemail", "unknownResult", "missedOrVoicemailInbound", "talkSeconds", "afterHoursMissedInbound"] as const;
+
+/** Whether a figure of these calls could differ by how some call logs are read (see CallsResult.bounds). */
+export function callFigureDiffers(r: CallsResult, pick: (x: CallFigures) => number | null): boolean {
+  return r.bounds !== null && pick(r.bounds.low) !== pick(r.bounds.high);
+}
+
+/** figuresOnly: the counts alone, for a reading's range (no day-by-day breakdown, which a range doesn't use). */
+export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange, figuresOnly = false): CallsResult {
   const { calls, effective, coverage, repIds, afterHoursMissedInbound } = callsInScope(ctx, scope, range);
   const tz = ctx.cal.timezone;
   const todayKey = dateKeyInTz(ctx.asOf, tz);
@@ -98,14 +128,17 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange)
     const out = c.direction === "outbound";
     if (out) outbound++;
     else inbound++;
-    const key = dateKeyInTz(c.occurredAt, tz);
-    let d = daily.get(key);
-    if (!d) {
-      d = { dateKey: key, label: shortKey(key), outbound: 0, inbound: 0, connected: 0, talkMinutes: 0 };
-      daily.set(key, d);
+    let d: DailyCalls | undefined;
+    if (!figuresOnly) {
+      const key = dateKeyInTz(c.occurredAt, tz);
+      d = daily.get(key);
+      if (!d) {
+        d = { dateKey: key, label: shortKey(key), outbound: 0, inbound: 0, connected: 0, talkMinutes: 0 };
+        daily.set(key, d);
+      }
+      if (out) d.outbound++;
+      else d.inbound++;
     }
-    if (out) d.outbound++;
-    else d.inbound++;
 
     switch (c.result) {
       case "connected": {
@@ -113,8 +146,10 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange)
         else connectedIn++;
         const secs = c.durationSeconds ?? 0;
         talk += secs;
-        d.connected++;
-        d.talkMinutes += secs / 60;
+        if (d) {
+          d.connected++;
+          d.talkMinutes += secs / 60;
+        }
         if (out && secs > ctx.rules.meaningfulCallSeconds) meaningful++;
         break;
       }
@@ -134,7 +169,7 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange)
   // Fill every business day in the covered range so gaps show as real zeros
   // (a day with data but no calls), distinct from days before coverage.
   const days: DailyCalls[] = [];
-  if (effective && startKey <= endKey) {
+  if (!figuresOnly && effective && startKey <= endKey) {
     for (let k = startKey, i = 0; k <= endKey && i < 2000; k = addDaysToKey(k, 1), i++) {
       const d = daily.get(k);
       if (d) days.push({ ...d, talkMinutes: Math.round(d.talkMinutes * 10) / 10 });
@@ -148,8 +183,30 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange)
   const perWeek = (n: number) => (repWeeks > 0 ? n / repWeeks : null);
   const perDay = (n: number) => (repDays > 0 ? n / repDays : null);
   const known = (r: Ratio): Ratio => (resultMappingMissing ? { ...r, value: null } : r);
+
+  // The fewest and the most calls any plausible reading counts (see MetricContext.callsLow / callsHigh).
+  const touched = [...repIds].some((id) => (ctx.callReadingDiffs.get(id) ?? []).some((t) => t >= range.start.getTime() && t < range.end.getTime()));
+  let bounds: CallsResult["bounds"] = null;
+  if (touched) {
+    const figures = (calls: Activity[]): CallFigures => {
+      const { daily: _d, coverage: _c, provisional: _p, bounds: _b, ...rest } = computeCalls({ ...ctx, calls, callReadingDiffs: new Map() }, scope, range, true);
+      return rest;
+    };
+    bounds = { low: figures(ctx.callsLow), high: figures(ctx.callsHigh) };
+  }
+  const differs = bounds !== null && CALL_FIGURES.some((k) => bounds.low[k] !== bounds.high[k]);
+  const span = (k: "outbound" | "inbound" | "missedOrVoicemailInbound", what: string) =>
+    bounds && bounds.low[k] !== bounds.high[k] ? `${bounds.low[k]} to ${bounds.high[k]} ${what}` : null;
+  const talkSpan =
+    bounds && bounds.low.talkSeconds !== bounds.high.talkSeconds
+      ? `${Math.round(bounds.low.talkSeconds / 60)} to ${Math.round(bounds.high.talkSeconds / 60)} talk minutes`
+      : null;
+  const provisionalNote = differs
+    ? `Provisional: some call logs can be read more than one way (one call logged twice or separate calls; a missed leg answered on another phone or not), and the data can't tell which. Any reading gives ${[span("outbound", "outbound"), span("inbound", "inbound"), span("missedOrVoicemailInbound", "missed or voicemail inbound"), talkSpan].filter(Boolean).join(", ") || "different call counts"}; rates and per-week figures change with them.`
+    : null;
   const notes = [
     coverage.note,
+    provisionalNote,
     resultMappingMissing ? "Call outcomes (connected / missed / voicemail) are not mapped yet." : null,
     afterHoursMissedInbound > 0
       ? `${afterHoursMissedInbound} inbound ${afterHoursMissedInbound === 1 ? "call" : "calls"} missed outside office hours ${afterHoursMissedInbound === 1 ? "is" : "are"} not counted.`
@@ -191,5 +248,7 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange)
     afterHoursMissedInbound,
     daily: days,
     coverage: notes.length ? { ...coverage, note: notes.join(" ") } : coverage,
+    provisional: differs,
+    bounds,
   };
 }

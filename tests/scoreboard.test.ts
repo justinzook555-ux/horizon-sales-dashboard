@@ -6,6 +6,7 @@ import {
   BOARD_ORDER,
   circleNumber,
   displayNames,
+  exclusionGroup,
   exclusionText,
   formulaText,
   inBoardOrder,
@@ -65,6 +66,11 @@ describe("team arithmetic", () => {
     expect(exclusionText({}, 48)).toBeNull();
     expect(exclusionText({ data: 2, target: 1 }, 45)).toBe("3 excluded (2 insufficient data, 1 no approved target) • 45 counted");
     expect(exclusionText({ target: 8 }, 40)).toBe("8 excluded due to no approved target • 40 counted");
+    // Cells left out because the call logs can be read more than one way say so, not "insufficient data".
+    expect(exclusionGroup("call_logs_unclear")).toBe("calls");
+    expect(exclusionGroup("too_few")).toBe("data");
+    expect(exclusionText({ calls: 2 }, 46)).toBe("2 excluded due to unclear call logs • 46 counted");
+    expect(exclusionText({ data: 1, calls: 2 }, 45)).toBe("3 excluded (1 insufficient data, 2 unclear call logs) • 45 counted");
   });
 
   it("orders columns the same way every time, and adds categories that start counting", () => {

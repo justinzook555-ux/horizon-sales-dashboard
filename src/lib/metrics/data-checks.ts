@@ -306,7 +306,7 @@ export function computeDataChecks(ctx: MetricContext, range: DateRange): DataChe
     key: "call_logging",
     title: "Call logging",
     level: ctx.dataQuality.callsWithUnknownResult > calls.total * 0.1 ? "warning" : "ok",
-    finding: `${int(calls.total)} calls in this period. ${int(ctx.dataQuality.callsWithUnknownResult)} calls (all time) have a result that isn't mapped; ${int(ctx.dataQuality.callsWithoutDuration)} have no duration; ${int(ctx.dataQuality.duplicateCallsRemoved)} duplicate call logs were removed.`,
+    finding: `${int(calls.total)} calls in this period. ${int(ctx.dataQuality.callsWithUnknownResult)} calls (all time) have a result that isn't mapped; ${int(ctx.dataQuality.callsWithoutDuration)} have no duration; ${int(ctx.dataQuality.duplicateCallsRemoved)} duplicate call logs were removed, ${int(ctx.dataQuality.routedCallLegsRemoved)} call legs answered on another phone were not counted; ${int(ctx.dataQuality.ambiguousCallCopies)} calls have more than one log for one person (one call logged twice or separate calls: figures they affect are provisional); and ${int(ctx.dataQuality.callsWithConflictingLinks)} calls have logs naming different records.`,
     advice:
       ctx.dataQuality.callsWithUnknownResult > calls.total * 0.1
         ? "Calls with an unmapped result can't count as connected, which lowers talk before and after quote and talk time. Map the remaining call results under Connections & data."

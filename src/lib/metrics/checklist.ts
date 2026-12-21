@@ -1,13 +1,15 @@
 import type { DataCategory, ScoreMetricKey } from "@/lib/config/scorecard";
 import type { Activity, Lead } from "@/lib/domain/types";
 import { formatInTz } from "@/lib/format";
-import { formatPhone } from "@/lib/phone";
+import { formatPhone, normalizePhone } from "@/lib/phone";
 import { addDaysToKey, dateKeyInTz, sameDayContactDeadline, startOfDayInTz } from "@/lib/time/calendar";
 import { DAY_MS, type Scope } from "./common";
 import { timingFor, type Timing } from "./action-center";
 import { byAllowedUser, contactTimeFor, engagementType, isFirstContactActivity, isFromSequence } from "./classify";
 import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext, type QuotedOpportunity } from "./context";
 import { evaluateMilestones, followUpEvents, phoneOnlyFor } from "./follow-up";
+import { MAX_CUSTOMERS_PER_NUMBER } from "./phone-match";
+import { returnProof } from "./return-proof";
 
 /**
  * The daily checklist: one task per customer record, action and milestone
@@ -346,7 +348,7 @@ export function leadTask(ctx: MetricContext, lead: Lead): ChecklistTask | null {
   );
 }
 
-/** Return a missed inbound call: any later outbound call, or a connected call, with the same customer or number. */
+/** Return a missed inbound call: see returnProof for what proves it. */
 export function returnCallTask(ctx: MetricContext, c: Activity): ChecklistTask | null {
   if (c.kind !== "call" || c.direction !== "inbound" || (c.result !== "missed" && c.result !== "voicemail")) return null;
   const now = ctx.asOf.getTime();
@@ -358,17 +360,22 @@ export function returnCallTask(ctx: MetricContext, c: Activity): ChecklistTask |
     ),
     ...ctx.phoneLinks(c),
   ];
-  if (!keys.length && !c.phoneNumber) return null;
+  // Nothing to call back: no record, and no usable number (the sync stores such a number empty).
+  if (!keys.length && !normalizePhone(c.phoneNumber)) return null;
   const linkedId = (kind: string) => keys.find((k) => k.startsWith(`${kind}:`))?.slice(kind.length + 1);
   const oppId = c.opportunityId ?? linkedId("opp");
   const leadId = c.leadId ?? linkedId("lead");
   const opp = oppId ? ctx.oppById.get(oppId) : undefined;
   const lead = leadId ? ctx.leadById.get(leadId) : undefined;
-  const sameNumber = c.phoneNumber ? ctx.calls.filter((x) => x.phoneNumber === c.phoneNumber) : [];
-  const later = [...(keys.length ? ctx.activitiesFor(keys) : []), ...sameNumber]
-    .filter((a) => a.occurredAt.getTime() > t && a.occurredAt.getTime() <= now)
-    .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
-  const back = later.find((a) => a.kind === "call" && (a.direction === "outbound" || a.result === "connected"));
+  const { back, unclear, unclearWhy, later } = returnProof(ctx, c);
+  // "Check first": needed only if this log is a separate call (not a second log of one already counted),
+  // or one of several people's rings of an unanswered call, kept for one of them by rule (the data can't tell).
+  const provisional = ctx.provisionalCallIds.has(c.id);
+  const why = provisional ? ctx.removedCallLegs.get(c.id) : undefined;
+  // Kept as a missed call, but another phone may have answered this same call (no session id to tell).
+  const nearby = ctx.answeredNearbyWithoutSession.get(c.id);
+  const sharedRing = provisional && !nearby && ctx.calls.some((x) => x.id === c.id);
+  const at = (a: Activity) => formatInTz(a.occurredAt, ctx.cal.timezone, { hour: "numeric", minute: "2-digit", second: "2-digit" });
   const recordType = oppId ? "Opportunity" : leadId ? "Lead" : "Task";
   const recordId = oppId ?? leadId ?? c.id;
   const link = { object: recordType, id: recordId };
@@ -388,8 +395,27 @@ export function returnCallTask(ctx: MetricContext, c: Activity): ChecklistTask |
     },
     { kind: "call", id: c.id, action: "return_call", milestone: null },
     {
-      title: "Return this missed call",
-      detail: `${c.result === "voicemail" ? "Voicemail" : "Missed call"} ${formatInTz(c.occurredAt, ctx.cal.timezone, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`,
+      title: provisional ? "Check this call, then return it if needed" : "Return this missed call",
+      detail:
+        `${c.result === "voicemail" ? "Voicemail" : "Missed call"} ${formatInTz(c.occurredAt, ctx.cal.timezone, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` +
+        (nearby
+          ? ` · ${nearby.result === "voicemail" ? "a voicemail was taken" : "a phone answered"} from this caller at ${at(nearby)}, which may be this same call (no call session id to tell), so it may not need a call back; if it was a separate call, return it (the data can't tell); not counted in Action items done`
+          : sharedRing
+          ? " · rang several people and nobody answered; listed for one of them by rule, but the data can't tell whose call to return; not counted in Action items done"
+          : why === "answered_elsewhere"
+            ? " · another phone on this call answered it or took a voicemail (same session id), so it may not need a call back; if it was a separate call, return it (the data can't tell); not counted in Action items done"
+            : why === "unanswered_repeat"
+              ? " · another missed leg of this call (same session id) is listed; if this was a separate call, it needs its own call back (the data can't tell); not counted in Action items done"
+              : provisional
+                ? " · may be a second log of a call already counted (the data can't tell); not counted in Action items done"
+                : "") +
+        (unclear && unclearWhy === "other_customer"
+          ? ` · a call to this number at ${at(unclear)} was logged on another customer's record, so it doesn't prove this call back (the number alone can't tell who it reached); if it reached this caller, explain it`
+          : unclear && unclearWhy === "common_number"
+            ? ` · a call to this number at ${at(unclear)} doesn't prove this call back: the number is on more than ${MAX_CUSTOMERS_PER_NUMBER} customers' records (a switchboard or a placeholder), so it can't tell who was reached; if it reached this caller, explain it`
+          : unclear && unclear.id !== nearby?.id
+            ? ` · a call with this caller at ${at(unclear)} may be part of this same call (no call session id to tell), so it doesn't prove a call back; if it was a separate call back, explain it`
+            : ""),
       proof: "A call back to this customer or number (an outbound call, or a call that connected). An email doesn't count.",
       openedAt: c.occurredAt,
       due: null,
@@ -611,7 +637,8 @@ export function buildChecklist(ctx: MetricContext, scope: Scope): ChecklistTask[
   }
 
   const callCutoff = now - rules.missedCallLookbackDays * DAY_MS;
-  for (const c of ctx.calls) {
+  // Plus calls that need a call back only under another reading: listed "check first", never scored.
+  for (const c of [...ctx.calls, ...ctx.checkFirstCalls]) {
     const t = c.occurredAt.getTime();
     if (t < callCutoff || t > now) continue;
     const task = returnCallTask(ctx, c);
@@ -645,7 +672,7 @@ export function findTask(ctx: MetricContext, key: string): ChecklistTask | null 
     return lead && p.action === "first_contact" ? leadTask(ctx, lead) : null;
   }
   if (p.kind === "call") {
-    const call = ctx.calls.find((c) => c.id === p.id);
+    const call = ctx.calls.find((c) => c.id === p.id) ?? ctx.checkFirstCalls.find((c) => c.id === p.id);
     return call && p.action === "return_call" ? returnCallTask(ctx, call) : null;
   }
   const q = ctx.quotedOpps.find((x) => x.opp.id === p.id);
@@ -654,6 +681,31 @@ export function findTask(ctx: MetricContext, key: string): ChecklistTask | null 
   if (p.action === "conversation") return conversationTask(ctx, q);
   if (p.action === "check_in" && p.milestone) return checkInTask(ctx, q, p.milestone);
   return null;
+}
+
+/**
+ * Why a stored "Return this missed call" item's call log no longer counts
+ * (see dedupeActivities), or null when that isn't why it's gone.
+ */
+export function removedCallReason(ctx: MetricContext, key: string): string | null {
+  const p = parseTaskKey(key);
+  if (!p || p.kind !== "call" || ctx.provisionalCallIds.has(p.id)) return null;
+  switch (ctx.removedCallLegs.get(p.id)) {
+    case "answered_elsewhere":
+      return "Not counted as a missed call: another leg of the same call (same session id) was answered or went to voicemail.";
+    case "unanswered_repeat":
+      return "Nobody answered this call and it rang several people; it counts once, as another person's missed call.";
+    case "copy":
+      return "Another log of the same call for the same person counts instead.";
+    default:
+      return null;
+  }
+}
+
+/** A "Return this call" item needed only if its log is a separate call (see MetricContext.provisionalCallIds): listed, never scored. */
+export function isProvisionalCallback(ctx: MetricContext, key: string): boolean {
+  const p = parseTaskKey(key);
+  return !!p && p.kind === "call" && p.action === "return_call" && ctx.provisionalCallIds.has(p.id);
 }
 
 /**

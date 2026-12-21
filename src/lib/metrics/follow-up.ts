@@ -12,7 +12,7 @@ import {
 } from "@/lib/time/calendar";
 import { DAY_MS, ratio, type Coverage, type Ratio, type Scope } from "./common";
 import { byAllowedUser, isFollowUpActivity, isLegacyFollowUpCall, isPhoneFollowUp, isRealConversation } from "./classify";
-import type { MetricContext, QuotedOpportunity } from "./context";
+import { oppTouchedByUncertainCalls, withCallLogsNote, type MetricContext, type QuotedOpportunity } from "./context";
 import { clipToCallCoverage } from "./coverage";
 import { quotedOppsInScope } from "./win-rate";
 
@@ -75,6 +75,8 @@ export interface FollowUpRow {
   legacyCallWithin14: boolean | null;
   /** Why only a phone call counts on this quote (from when), or null when emails count too. */
   phoneOnly: PhoneOnly | null;
+  /** A call log on this customer can't be told apart from another (see MetricContext.uncertainCallIds): its result is provisional. */
+  callLogsUnclear: boolean;
 }
 
 export interface PhoneOnly {
@@ -109,6 +111,8 @@ export interface FollowUpResult {
   excludedBeforeCoverage: number;
   coverage: Coverage;
   rows: FollowUpRow[];
+  /** Some row is provisional (callLogsUnclear): figures here are provisional and not scored. */
+  callLogsUnclear: boolean;
 }
 
 export function milestoneWindow(m: FollowUpMilestone, t0: Date, ctx: MetricContext): MilestoneWindow {
@@ -161,6 +165,32 @@ export function followUpEvents(ctx: MetricContext, q: QuotedOpportunity, related
         .filter((r) => !needsCall(r.occurredAt))
     : [];
   return [...acts.map((a) => ({ id: a.id, occurredAt: a.occurredAt })), ...revisions].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+}
+
+/**
+ * Whether every reading of uncertain call logs judges this quote (passed not
+ * null), whatever calls it has, following evaluateMilestones window by
+ * window: a window that starts after the quote closed is not applicable
+ * under any reading; any other window must have ended (else a call in it
+ * leaves the quote unjudged under some reading); and one ended window must
+ * end before the quote closed (or the quote is open), so it is completed or
+ * missed, never not applicable, under every reading. No milestones: never
+ * judged. A sufficient condition: a quote a certain activity keeps judged,
+ * or closed by now with a window open that no reading's call reaches, is
+ * judged under every reading but not claimed here.
+ */
+export function quoteJudgedUnderEveryReading(ctx: MetricContext, row: Pick<FollowUpRow, "opportunityId" | "firstQuoteAt">): boolean {
+  const now = ctx.asOf.getTime();
+  const o = ctx.oppById.get(row.opportunityId);
+  const closed = o?.isClosed && o.closedAt ? o.closedAt.getTime() : null;
+  let applies = false;
+  for (const m of ctx.rules.followUpMilestones) {
+    const w = milestoneWindow(m, row.firstQuoteAt, ctx);
+    if (closed !== null && closed < w.start.getTime()) continue;
+    if (w.end.getTime() > now) return false;
+    if (closed === null || closed > w.end.getTime()) applies = true;
+  }
+  return applies;
 }
 
 /**
@@ -300,6 +330,7 @@ export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRan
       anyComplete,
       legacyCallWithin14: legacy,
       phoneOnly,
+      callLogsUnclear: oppTouchedByUncertainCalls(ctx, q.opp.id),
     });
   }
 
@@ -313,7 +344,8 @@ export function computeFollowUp(ctx: MetricContext, scope: Scope, range: DateRan
     anyMilestone: ratio(anyNum, allDen),
     legacyCallWithin14: ratio(legacyNum, legacyDen),
     excludedBeforeCoverage: excluded,
-    coverage,
+    coverage: withCallLogsNote(coverage, rows.some((r) => r.callLogsUnclear)),
     rows,
+    callLogsUnclear: rows.some((r) => r.callLogsUnclear),
   };
 }

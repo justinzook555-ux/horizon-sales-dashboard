@@ -7,8 +7,8 @@ import { cohortRange, judgedSpan } from "./cohort";
 import type { Scope } from "./common";
 import type { MetricContext } from "./context";
 import { clipToCallCoverage } from "./coverage";
-import { computeFollowUp } from "./follow-up";
-import { computeSpeedToContact } from "./speed-to-contact";
+import { computeFollowUp, quoteJudgedUnderEveryReading } from "./follow-up";
+import { computeSpeedToContact, leadJudgedUnderEveryReading } from "./speed-to-contact";
 import { computeTalkBeforeQuote } from "./talk-before-quote";
 import { resolveTarget, type TargetRecord, type TargetScope } from "./targets";
 import { computeWinRate } from "./win-rate";
@@ -40,7 +40,7 @@ import { computeWinRate } from "./win-rate";
 export type ScoreColor = "green" | "yellow" | "red" | "gray";
 
 /** Why a category is not scored. Never a failure, never in the possible points. */
-export type UnscoredReason = "not_verified" | "no_target" | "target_not_approved" | "no_data" | "too_few";
+export type UnscoredReason = "not_verified" | "no_target" | "target_not_approved" | "no_data" | "too_few" | "call_logs_unclear";
 
 /** Short label, for cells and pills. */
 export const UNSCORED_LABEL: Record<UnscoredReason, string> = {
@@ -49,6 +49,7 @@ export const UNSCORED_LABEL: Record<UnscoredReason, string> = {
   target_not_approved: "Target not approved",
   no_data: "Missing data",
   too_few: "Too few records",
+  call_logs_unclear: "Call logs unclear",
 };
 
 /** One sentence, for tooltips and notes. */
@@ -58,6 +59,7 @@ export const UNSCORED_HELP: Record<UnscoredReason, string> = {
   target_not_approved: "Not counted: the target is proposed but not approved yet.",
   no_data: "Not counted: no records for this period.",
   too_few: "Not counted: too few records to judge fairly.",
+  call_logs_unclear: "Not counted: some call logs can't be told apart (one call logged twice, or separate calls), and the result depends on which.",
 };
 
 /** A supporting count from the underlying records, e.g. 12 "quotes missed the day-7 follow-up". */
@@ -86,6 +88,86 @@ export interface Measured {
   facts: Fact[];
   /** The counts behind the value, for explaining it and what would change it (lib/metrics/score-advice.ts). */
   detail: MeasureDetail | null;
+  /**
+   * The lowest and highest value any plausible reading of this period's call
+   * logs could give (one call logged twice or separate calls; a missed leg
+   * answered elsewhere or not), when they differ. Call counts: each call adds
+   * between its lowest and highest amount independently, so every mix of
+   * readings lies between them. Rates (first contact, follow-up, action
+   * items, talk before quote): see rateBounds; fewestItems is the fewest rows
+   * any reading judges. Scored only when both ends give the same result.
+   * Undefined or null otherwise.
+   */
+  bounds?: { low: number | null; high: number | null; fewestItems?: number } | null;
+  /**
+   * A record this value judges could gain or lose call evidence depending on
+   * how uncertain call logs are read, and no bound is claimed: not scored.
+   */
+  callLogsUnclear?: boolean;
+}
+
+/** The result could differ by how uncertain call logs are read (see Measured). */
+export function readingsDisagree(def: ScoreMetricDef, m: Measured, target: number | null): boolean {
+  if (m.callLogsUnclear) return true;
+  if (!m.bounds) return false;
+  // Too few to judge under some reading: not scored under every reading.
+  if (m.bounds.fewestItems !== undefined && m.bounds.fewestItems < m.minimum) return true;
+  // Higher is better for every count scored this way, so attainment only rises from low to high.
+  const met = (v: number | null) => (attainmentOf(def, v, target) ?? 0) >= 1;
+  return met(m.bounds.low) !== met(m.bounds.high);
+}
+
+/**
+ * The lowest and highest rate (0-100) any reading of uncertain call logs
+ * could give, from the rows a rate judges, or null when no row is uncertain.
+ *
+ * A row touched by uncertain call logs (a lead, quote or customer whose call
+ * evidence could differ by reading) could, under some reading, be judged and
+ * pass, be judged and fail, or not be judged yet (a lead not reached whose
+ * deadline is still ahead; a quote whose windows are still open). Every other
+ * row is judged the same under every reading, and which rows a rate looks at
+ * (created or quoted in the period, the rep, the product line) never depends
+ * on calls. Adding a failing row never raises a rate and adding a passing row
+ * never lowers it, so no reading goes below every uncertain row judged and
+ * failed, or above every uncertain row judged and passed. The fewest rows
+ * judged is the certain ones plus the uncertain ones every reading judges
+ * (judgedAnyway: every quote, for talk before quote; see
+ * leadJudgedUnderEveryReading and quoteJudgedUnderEveryReading).
+ */
+export function rateBounds<T>(
+  rows: readonly T[],
+  judged: (r: T) => boolean,
+  passed: (r: T) => boolean,
+  uncertain: (r: T) => boolean,
+  judgedAnyway: (r: T) => boolean = () => false,
+): { low: number | null; high: number | null; fewestItems: number; uncertainItems: number } | null {
+  let pass = 0;
+  let den = 0;
+  let u = 0;
+  let sure = 0;
+  for (const r of rows) {
+    if (uncertain(r)) {
+      u++;
+      if (judgedAnyway(r)) sure++;
+    } else if (judged(r)) {
+      den++;
+      if (passed(r)) pass++;
+    }
+  }
+  if (!u) return null;
+  const most = den + u;
+  return { low: (pass / most) * 100, high: ((pass + u) / most) * 100, fewestItems: den + sure, uncertainItems: u };
+}
+
+/** A fact for a rate scored from a range: how many rows could count differently, and the range (widened to whole percents). */
+function rangeFact(b: { low: number | null; high: number | null; uncertainItems: number } | null, rows: string): Fact[] {
+  if (!b || b.low === null || b.high === null) return [];
+  return [
+    {
+      count: b.uncertainItems,
+      text: `${rows} could count differently by how some call logs are read (the data can't tell): every reading gives between ${Math.floor(b.low + 1e-9)}% and ${Math.ceil(b.high - 1e-9)}%`,
+    },
+  ];
 }
 
 /** The period's Action Center list, for "Action items done" (see lib/metrics/action-items.ts). */
@@ -240,6 +322,16 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
   const items = computeActionItems(ctx, scope, range);
   const talk = computeTalkBeforeQuote(ctx, scope, range);
   const calls = computeCalls(ctx, scope, range);
+  // The fewest and the most calls any plausible reading counts (see CallsResult.bounds).
+  const cb = calls.bounds;
+  const between = (low: number | null, high: number | null) => (low === high ? null : { low, high });
+  // Rate categories: when a record they judge could gain or lose call evidence by how uncertain
+  // call logs are read, scored only if the lowest and highest rate any reading gives agree (see rateBounds).
+  const unclearRow = (r: { callLogsUnclear: boolean }) => r.callLogsUnclear;
+  // Uncertain rows every reading still judges count toward the fewest judged; every quote is judged for talk before quote.
+  const speedBounds = rateBounds(speed.rows, (r) => r.status !== "pending", (r) => r.status === "same_day", unclearRow, (r) => leadJudgedUnderEveryReading(ctx, r));
+  const fuBounds = rateBounds(fu.rows, (r) => r.passed !== null, (r) => r.passed === true, unclearRow, (r) => quoteJudgedUnderEveryReading(ctx, r));
+  const talkBounds = rateBounds(talk.rows, () => true, (r) => r.talked, unclearRow, () => true);
   const lag = (c: { lagged: boolean; range: DateRange }) => (c.lagged ? c.range.label : null);
   const judged = (rows: { firstQuoteAt: Date }[]) => judgedSpan(rows, ctx.rules.timezone);
   const callsOk = !calls.coverage.unavailable && calls.businessDays > 0;
@@ -317,8 +409,11 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       facts: [
         { count: speed.overdue, text: "leads with no recorded contact" },
         { count: speed.nextDay + speed.late, text: "leads contacted after their deadline" },
+        ...rangeFact(speedBounds, "leads"),
       ].filter((f) => f.count > 0),
       detail: { kind: "rate", num: speed.sameDayRate.num, den: speed.sameDayRate.den, pending: { won: 0, lost: 0, open: speed.pending }, open: reaches(range) },
+      callLogsUnclear: speed.callLogsUnclear && !speedBounds,
+      bounds: speedBounds,
     },
     follow_up: {
       value: fu.passed.value,
@@ -327,8 +422,10 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       available: !fu.coverage.unavailable,
       cohortLabel: lag(fuRange),
       judgedLabel: judged(fu.rows.filter((r) => r.passed !== null)),
-      facts: missedFacts,
+      facts: [...missedFacts, ...rangeFact(fuBounds, "quotes")],
       detail: { kind: "rate", num: fu.passed.num, den: fu.passed.den, pending: fuPending, open: reaches(fuRange.range) },
+      callLogsUnclear: fu.callLogsUnclear && !fuBounds,
+      bounds: fuBounds,
     },
     action_items: {
       value: items.rate.value,
@@ -342,6 +439,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
         { count: items.dueLater, text: "action items not done yet, deadline still ahead" },
         { count: items.awaitingReview, text: "explained action items waiting for approval" },
         { count: items.agedOut, text: "action items taken off the list as too old" },
+        ...rangeFact(items.bounds, "action items"),
       ].filter((f) => f.count > 0),
       // Every item on the period's list is in the figure already: nothing is waiting to be judged.
       detail: {
@@ -359,6 +457,9 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
           period: periodWords(range),
         },
       },
+      // Uncertain items: scored when the lowest and highest rate any reading gives agree (see ActionItemsResult.bounds).
+      callLogsUnclear: items.callLogsUnclear && !items.bounds,
+      bounds: items.bounds,
     },
     talk_before_quote: {
       value: talk.rate.value,
@@ -367,8 +468,13 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       available: !talk.coverage.unavailable,
       cohortLabel: null,
       judgedLabel: null,
-      facts: talk.withoutConversation > 0 ? [{ count: talk.withoutConversation, text: ctx.rules.talkBeforeQuoteOncePerCustomer ? "customers quoted without a conversation first" : "quotes sent without a conversation first" }] : [],
+      facts: [
+        ...(talk.withoutConversation > 0 ? [{ count: talk.withoutConversation, text: ctx.rules.talkBeforeQuoteOncePerCustomer ? "customers quoted without a conversation first" : "quotes sent without a conversation first" }] : []),
+        ...rangeFact(talkBounds, ctx.rules.talkBeforeQuoteOncePerCustomer ? "customers" : "quotes"),
+      ],
       detail: { kind: "rate", num: talk.rate.num, den: talk.rate.den, pending: { won: 0, lost: 0, open: 0 }, open: reaches(range) },
+      callLogsUnclear: talk.callLogsUnclear && !talkBounds,
+      bounds: talkBounds,
     },
     outbound_calls: {
       value: callsOk ? calls.perWeek.outbound : null,
@@ -377,8 +483,16 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
       available: callsOk,
       cohortLabel: null,
       judgedLabel: null,
-      facts: callsOk ? [{ count: calls.outbound, text: `outbound calls in ${calls.businessDays} working days${weeklyAverage(calls.perWeek.outbound, calls.repCount)}` }] : [],
+      facts: callsOk
+        ? [
+            { count: calls.outbound, text: `outbound calls in ${calls.businessDays} working days${weeklyAverage(calls.perWeek.outbound, calls.repCount)}` },
+            ...(cb && cb.low.outbound !== cb.high.outbound
+              ? [{ count: cb.low.outbound, text: `to ${cb.high.outbound} outbound calls by how some call logs are read (the data can't tell)` }]
+              : []),
+          ]
+        : [],
       detail: callsOk && calls.repCount === 1 ? weekly(calls.outbound) : null,
+      bounds: callsOk && cb ? between(cb.low.perWeek.outbound, cb.high.perWeek.outbound) : null,
     },
     talk_time: {
       value: talkOk ? calls.perWeek.talkMinutes : null,
@@ -393,9 +507,13 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
               count: Math.round(calls.talkSeconds / 360) / 10,
               text: `hours on connected calls in ${calls.businessDays} working days${weeklyAverage(calls.perWeek.talkMinutes === null ? null : calls.perWeek.talkMinutes / 60, calls.repCount, " hours")}`,
             },
+            ...(cb && cb.low.talkSeconds !== cb.high.talkSeconds
+              ? [{ count: Math.round(cb.low.talkSeconds / 360) / 10, text: `to ${Math.round(cb.high.talkSeconds / 360) / 10} hours by how some call logs are read (the data can't tell)` }]
+              : []),
           ]
         : [],
       detail: talkOk && calls.repCount === 1 ? weekly(calls.talkSeconds / 60) : null,
+      bounds: talkOk && cb ? between(cb.low.perWeek.talkMinutes, cb.high.perWeek.talkMinutes) : null,
     },
   };
 }
@@ -521,8 +639,13 @@ export function unscoredReason(m: Measured, target: PeriodTarget, verified: bool
 
 export function judge(def: ScoreMetricDef, m: Measured, target: PeriodTarget, verified: boolean, periodTarget: number | null = null): MetricScore {
   const attainment = attainmentOf(def, m.value, target.value);
-  const reason = unscoredReason(m, target, verified);
-  const point = reason ? null : (attainment ?? 0) >= 1 ? 1 : 0;
+  let reason = unscoredReason(m, target, verified);
+  let point: 0 | 1 | null = reason ? null : (attainment ?? 0) >= 1 ? 1 : 0;
+  // Scored only when every reading of uncertain call logs gives the same result.
+  if (point !== null && readingsDisagree(def, m, target.value)) {
+    reason = "call_logs_unclear";
+    point = null;
+  }
   return {
     ...m,
     key: def.key,
@@ -586,7 +709,7 @@ export function computeScorecard(ctx: MetricContext, targets: TargetRecord[], op
       const scored = repScores.filter((r) => r.metrics[k].point !== null);
       const met = scored.filter((r) => r.metrics[k].point === 1).length;
       const on = enabled.has(k);
-      const usable = scored.length > 0 && team.available && team.value !== null && team.sample >= team.minimum;
+      const usable = scored.length > 0 && team.available && team.value !== null && team.sample >= team.minimum && !readingsDisagree(def, team, teamTarget);
       const category: CategoryScore = {
         key: k,
         team,

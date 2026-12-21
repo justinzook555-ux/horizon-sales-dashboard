@@ -96,11 +96,12 @@ export function formulaText(salespeople: number, targets: number): string {
 }
 
 /** Why gray circles are gray, in groups the header can say in one line. */
-export type ExclusionGroup = "data" | "target" | "verification";
+export type ExclusionGroup = "data" | "target" | "verification" | "calls";
 
 export function exclusionGroup(reason: string): ExclusionGroup {
   if (reason === "no_target" || reason === "target_not_approved") return "target";
   if (reason === "not_verified") return "verification";
+  if (reason === "call_logs_unclear") return "calls";
   return "data";
 }
 
@@ -108,6 +109,7 @@ const GROUP_TEXT: Record<ExclusionGroup, string> = {
   data: "insufficient data",
   target: "no approved target",
   verification: "data not verified",
+  calls: "unclear call logs",
 };
 
 /** "2 excluded due to insufficient data • 46 counted", or null when nothing is excluded. */

@@ -1,5 +1,5 @@
 import type { DateRange } from "@/lib/time/ranges";
-import { computeCalls } from "./calls";
+import { callFigureDiffers, computeCalls } from "./calls";
 import type { Scope } from "./common";
 import type { MetricContext } from "./context";
 import { computeEngagement } from "./engagement";
@@ -63,7 +63,13 @@ export function isLeaderboardKey(v: unknown): v is LeaderboardKey {
 interface Measured {
   value: number | null;
   sample: number;
+  /** The value could differ by how uncertain call logs are read (see MetricContext.uncertainCallIds). */
+  provisional: boolean;
 }
+
+/** Shown under a board when any figure on it is provisional. */
+export const PROVISIONAL_BOARD_NOTE =
+  "* Provisional: some call logs can't be told apart (one call logged twice, or separate calls), so this figure, and its place in the ranking, could differ.";
 
 /**
  * The only boards outside the scorecard that the Leaderboard page shows, and so
@@ -77,41 +83,41 @@ export function measureFor(key: LeaderboardKey, ctx: MetricContext, scope: Scope
   switch (key) {
     case "dollars_sold": {
       const r = computeSales(ctx, scope, range);
-      return { value: r.dollars, sample: r.deals };
+      return { value: r.dollars, sample: r.deals, provisional: false };
     }
     case "avg_deal_size": {
       const r = computeSales(ctx, scope, range);
-      return { value: r.avgDealSize, sample: r.deals };
+      return { value: r.avgDealSize, sample: r.deals, provisional: false };
     }
     case "win_rate": {
       const r = computeWinRate(ctx, scope, winRateCohortRange(ctx, range).range).countRate;
-      return { value: r.value, sample: r.den };
+      return { value: r.value, sample: r.den, provisional: false };
     }
     case "fastest_response": {
       const r = computeSpeedToContact(ctx, scope, range);
-      return { value: r.coverage.unavailable ? null : r.medianHours, sample: r.contacted };
+      return { value: r.coverage.unavailable ? null : r.medianHours, sample: r.contacted, provisional: r.callLogsUnclear };
     }
     case "follow_up": {
-      const r = computeFollowUp(ctx, scope, cohortRange(ctx, range, "follow_up").range).passed;
-      return { value: r.value, sample: r.den };
+      const fu = computeFollowUp(ctx, scope, cohortRange(ctx, range, "follow_up").range);
+      return { value: fu.passed.value, sample: fu.passed.den, provisional: fu.callLogsUnclear };
     }
     case "engagement": {
-      const r = computeEngagement(ctx, scope, cohortRange(ctx, range, "engagement").range).rate;
-      return { value: r.value, sample: r.den };
+      const eng = computeEngagement(ctx, scope, cohortRange(ctx, range, "engagement").range);
+      return { value: eng.rate.value, sample: eng.rate.den, provisional: eng.callLogsUnclear };
     }
     case "talk_before_quote": {
-      const r = computeTalkBeforeQuote(ctx, scope, range).rate;
-      return { value: r.value, sample: r.den };
+      const talk = computeTalkBeforeQuote(ctx, scope, range);
+      return { value: talk.rate.value, sample: talk.rate.den, provisional: talk.callLogsUnclear };
     }
     case "outbound_calls":
     case "connected_calls":
     case "talk_time": {
       const r = computeCalls(ctx, scope, range);
-      if (r.coverage.unavailable) return { value: null, sample: 0 };
-      if (key === "outbound_calls") return { value: r.outbound, sample: r.outbound };
-      if (r.resultMappingMissing) return { value: null, sample: r.total };
-      if (key === "connected_calls") return { value: r.meaningfulOutbound, sample: r.total };
-      return { value: r.talkSeconds / 60, sample: r.total };
+      if (r.coverage.unavailable) return { value: null, sample: 0, provisional: false };
+      if (key === "outbound_calls") return { value: r.outbound, sample: r.outbound, provisional: callFigureDiffers(r, (x) => x.outbound) };
+      if (r.resultMappingMissing) return { value: null, sample: r.total, provisional: false };
+      if (key === "connected_calls") return { value: r.meaningfulOutbound, sample: r.total, provisional: callFigureDiffers(r, (x) => x.meaningfulOutbound) };
+      return { value: r.talkSeconds / 60, sample: r.total, provisional: callFigureDiffers(r, (x) => x.talkSeconds) };
     }
   }
 }
@@ -125,6 +131,8 @@ export interface LeaderboardEntry {
   sample: number;
   eligible: boolean;
   reason: string | null;
+  /** The figure could differ by how uncertain call logs are read: marked *, see PROVISIONAL_BOARD_NOTE. */
+  provisional: boolean;
 }
 
 export interface LeaderboardResult {
@@ -137,6 +145,9 @@ export interface LeaderboardResult {
   teamValue: number | null;
   /** For volume boards, the team figure is per rep so it can be compared with individuals. */
   teamValueLabel: string;
+  teamProvisional: boolean;
+  /** PROVISIONAL_BOARD_NOTE when any figure on the board is provisional. */
+  provisionalNote: string | null;
 }
 
 export function computeLeaderboard(key: LeaderboardKey, ctx: MetricContext, scope: Scope, range: DateRange): LeaderboardResult {
@@ -152,7 +163,7 @@ export function computeLeaderboard(key: LeaderboardKey, ctx: MetricContext, scop
     let reason: string | null = null;
     if (m.value === null) reason = "No data";
     else if (minimum !== null && m.sample < minimum) reason = `Needs at least ${minimum} ${def.sampleLabel} (has ${m.sample})`;
-    return { rank: null, repId: r.id, name: r.name, productLines: r.productLines, value: m.value, sample: m.sample, eligible: reason === null, reason };
+    return { rank: null, repId: r.id, name: r.name, productLines: r.productLines, value: m.value, sample: m.sample, eligible: reason === null, reason, provisional: m.provisional };
   });
 
   const ranked = entries
@@ -164,7 +175,7 @@ export function computeLeaderboard(key: LeaderboardKey, ctx: MetricContext, scop
   });
 
   const teamScope: Scope = { repIds: reps.map((r) => r.id), productLine: scope.productLine };
-  const team = reps.length ? measureFor(key, ctx, teamScope, range) : { value: null, sample: 0 };
+  const team = reps.length ? measureFor(key, ctx, teamScope, range) : { value: null, sample: 0, provisional: false };
   // Volume boards (totals) compare reps with the team's per-rep average;
   // rate boards compare with the combined team rate.
   const perRep = def.sample === null;
@@ -178,5 +189,7 @@ export function computeLeaderboard(key: LeaderboardKey, ctx: MetricContext, scop
     top: ranked[0] ?? null,
     teamValue,
     teamValueLabel: perRep ? "Team average per rep" : "Team (combined)",
+    teamProvisional: team.provisional,
+    provisionalNote: team.provisional || entries.some((e) => e.provisional) ? PROVISIONAL_BOARD_NOTE : null,
   };
 }

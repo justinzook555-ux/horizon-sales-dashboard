@@ -24,8 +24,9 @@ management confirms them. The code for each metric is in
 - **Small samples.** A percentage based on fewer than *10* records is shown
   but not given a status color and not ranked. An average deal size needs at
   least *3* deals.
-- **Duplicates.** Calls with the same telephony session id are counted once.
-  Several quotes (revisions) on one opportunity count as one quoted
+- **Duplicates.** The same call leg logged twice (same telephony session
+  id, same person, same direction) is counted once. Other legs of one call
+  are handled as in section 7 ("One call, several phones"). Several quotes (revisions) on one opportunity count as one quoted
   opportunity in win rate; "quotes sent" counts every version (see section
   1). Several QuickBooks transactions for one order (deposit,
   installments, final invoice) count as one deal.
@@ -86,9 +87,11 @@ white check, red with a white X, plain gray when not counted. The small
 arrow beside each heading sorts the board by that column.
 
 - **Green** = target met, 1 point. **Red** = missed, 0 points. **Gray** =
-  not counted (too few records, no records, no approved target, or the
-  category isn't verified). Gray circles are left out of both the points
-  earned and the points possible; they are never a miss.
+  not counted (too few records, no records, no approved target, the
+  category isn't verified, or call logs that can be read more than one way
+  would change the result, see section 7). Gray circles are left out of both
+  the points earned and the points possible; they are never a miss. The
+  header says why, e.g. "2 excluded due to unclear call logs • 46 counted".
 - **Possible points** = salespeople × categories counting (for example
   8 × 6 = 48). **Counted** = green + red. **Score** = earned ÷ counted.
 - **Team goal** (default 90%): points needed = earned rounded *up* to
@@ -375,9 +378,23 @@ stands now, so it can't read 100% while open items remain.
   overdue items done (or explained) or taken off before the period began;
   items the work no longer needs (Salesforce closed the record first,
   such as a lead closed or a quote won or lost; the next follow-up window
-  replaced it; the record or the salesperson left the data); items kept
+  replaced it; the record or the salesperson left the data; a "Return this
+  missed call" item whose call turned out to be answered on another phone,
+  or a second log of a call, see section 7); "Check this call" items for a
+  log that may be a second log of a call already counted (section 7);
+  items kept
   off salespeople's lists because their data isn't marked verified; and
   other salespeople's items.
+- **Call logs unclear:** an item is unclear when it is a call back for, or
+  a lead or quote touched by, a call whose logs can be read more than one
+  way, or when whether it was called back rests on a later log that may be
+  part of the same call (section 7). A call that would need a call back
+  under some reading only, with no item for it, is unclear from the
+  period's start less the 7-day missed-call look-back to the period's end.
+  The figure is then a range, from every unclear item not done to every one
+  done. It is scored only when both ends give the same result and the clear
+  items alone reach the minimum; otherwise the circle is gray ("Call logs
+  unclear").
 - **Empty list:** no figure (not 0%, not 100%); the circle isn't counted.
 - **Today, early in the day:** items due later today are on the list as
   "due later", so the figure starts low and rises as the day's work is
@@ -500,6 +517,127 @@ stands now, so it can't read 100% while open items remain.
 - Calls are RingCentral call logs in Salesforce, de-duplicated, for dates
   from *September 16, 2026*, plus calls logged by hand (counted as
   outbound; they have no length, so they add nothing to talk time).
+- **One call, several phones (21 Dec 2026).** RingCentral logs a call once
+  per phone it reached; every leg is its own Salesforce task. The dashboard
+  *assumes* that legs with the same telephony session id (Call Object
+  Identifier) are legs of one call. That is not proven: RingCentral's
+  Salesforce guide describes CALL_UNIQUE_ID only as the id "for the RC app
+  to identify the call log ticket", which doesn't establish leg or session
+  identity. RingCentral's call log definitions: *Accepted* means answered on
+  that phone; *Stopped* means the attempt stopped because another phone
+  answered. Horizon's mapping counts Accepted and Answered as connected and
+  Stopped as missed. So, under that assumption:
+  - Different people's legs of one call are different work and each counts:
+    an answered call and its answered transfer both count, each with its own
+    talk time, and a voicemail left on a second person's phone keeps its
+    "Return this missed call" item.
+  - A leg that wasn't answered, when another leg of the same call was
+    answered or took a voicemail, is left out of the shown figures: it isn't
+    a call, a missed call or a call-back item for that person. This covers a
+    teammate's "Stopped" ring of a queue call and a "Stopped" leg to the
+    office line that another phone picked up. Because the session-id
+    assumption isn't proven, the ranges below also count such a leg as a
+    call of its own, and when it could still need a call back and no listed
+    item covers it, it is listed as "Check this call, then return it if
+    needed".
+  - A call that rang several phones and was answered nowhere, with no
+    voicemail, counts once in the shown figures, as one missed call (the leg
+    with the most links of its own, then the lower id). The ranges also
+    count each other leg as a missed call of its own.
+  - Legs with an outcome the mapping doesn't recognise are kept: nothing
+    shows they weren't answered. Logs with no owner count for nobody and
+    never remove anyone else's leg.
+  - The result doesn't depend on the order records are read in.
+- **One person, several logs of one call.** One person can have several
+  logs with the same session id and direction (or, without a session id,
+  the same minute, length and number). Nothing stored tells one leg logged
+  twice ("copies") from separate legs (e.g. a call transferred back to
+  them): the same outcome and length don't prove copies, and different ones
+  don't prove separate legs. The dashboard works out both readings, and
+  every mix of them (each such group read either way, independently):
+  - Shown figures count them once (the log with a known outcome, answered
+    first, then the most links, then the lower id). Where the other reading
+    would change a call count or talk time, the figure says
+    "Provisional" and gives the other reading's numbers.
+  - Counts and talk time only grow from "copies" to "separate legs", group
+    by group, so every mix lies between the two readings. Outbound calls
+    and talk time per week are scored only when both readings meet the
+    target, or both miss it; otherwise the category shows "Call logs
+    unclear" and isn't scored. Ratios (e.g. the inbound answer rate) don't
+    lie between the readings (a mix can cross a bar both readings miss), so
+    they are only marked provisional, never bounded this way.
+  - Same-day contact, follow-up, talk before quote and Action items done
+    are rates whose records can gain or lose a call. A lead, quote or item
+    is unclear when any log of such a call (any leg of its session) is
+    attached to it or has one of its phone numbers. The rate is then a
+    range: from every unclear record judged and failed to every one judged
+    and passed. It is scored only when both ends meet the target, or both
+    miss it, and the records judged under every reading reach the minimum
+    sample. Those are the clear ones plus the unclear ones every reading
+    still judges: a lead whose same-day deadline has passed (reached or
+    overdue either way, while at or before the deadline an unreached lead
+    is still pending); every quote, for talk before quote; and a follow-up
+    quote whose windows have all ended, at least one of them before the
+    quote closed (or it is still open), counting windows that start after
+    the close as not applicable. That last rule is cautious: a quote a
+    certain email keeps judged, or one closed while a window was still
+    open, isn't counted as judged under every reading even when it is.
+    Otherwise the circle is gray ("Call logs unclear"). Talk after quote
+    (not a score category) is only marked provisional. Drill-down rows,
+    leaderboard figures and report columns are marked "*" or "Provisional".
+  - A call that comes out the same either way isn't flagged: e.g. a person's
+    Stopped leg and their own answered leg (as copies, the Stopped log is a
+    copy; as separate legs, it was answered elsewhere). This is checked by
+    working out every mix for that call (more than 4 such groups in one call:
+    treated as unclear).
+  - A voicemail or missed call that exists only if the logs are separate
+    legs is listed in the Action Center as "Check this call, then return it
+    if needed", marked as possibly a second log, and counts neither way in
+    Action items done. A real missed call's call back is credited once.
+- **Call backs.** A missed or voicemail inbound call is returned by a later
+  outbound call, or a call that connected, that is a separate call, on the
+  records the call names or to its number. A log that may be part of the
+  same call proves nothing: the same session id, or, where session ids
+  can't tell, one starting in the same minute or while the call (or a log
+  chained to it that way) was still going; a later start time alone doesn't
+  make it separate. A call found by the number alone proves it only when the
+  number tells a customer and the two calls don't name different customers.
+  Numbers compare by their 10 digits however they are written; empty values,
+  placeholders ("Unknown", all zeros) and short values match nothing, not
+  even each other. When the proof is in doubt (possibly the same call, a
+  number too common to tell a customer, or logged on another customer's
+  record), the item stays open and says what to check. A listed call-back
+  item stands for another leg of the same call only when its log starts no
+  earlier than that leg, carries the leg's number where it has a usable
+  one, and names only records the leg names (a listed log with a number but
+  no records stands only for a leg with no records). Otherwise that leg is
+  listed too, as "Check this call, then return it if needed".
+- **Numbers too common to tell a customer.** A number on more than 3
+  customers' records (a switchboard, a builder's line, a test number) is
+  skipped by phone matching (live rule). The dashboard now also refuses a
+  call to such a number, found by the number alone, as proof of a call back.
+  *Proposed; needs management approval.*
+- **Same customer.** Records are one customer when they share a record or
+  Salesforce links them: a lead and what it converted into; an opportunity
+  and its lead, contact or account (so two opportunities on one account are
+  one customer).
+- **Links between logs.** A log kept for a call takes the fullest set of
+  links among its copies and the legs from the same customer number, but
+  only when they agree (each set contains or is contained in the others).
+  When they name different records (e.g. two leads), it keeps its own links
+  and the call is counted under "Calls whose logs name different records" in
+  Settings. A leg to the office line never lends its links.
+- **Limits of the data.** Only the mapped outcome is stored, not
+  RingCentral's word, so a Stopped leg whose answered leg isn't in the data
+  (not synced yet, logged without a session id, or never logged in
+  Salesforce) still counts as a missed call until that leg arrives. Two
+  voicemails on two people's legs of one call both count: the data can't
+  tell one shared voicemail from two. If a per-leg id (e.g. CALL_UNIQUE_ID)
+  is shown to identify legs, copies could be told from separate legs; that
+  needs evidence, a mapping and a database change, each approved first.
+- Before 21 Dec 2026 the dashboard kept one log per session id (the
+  better-linked, then the lower id), so an answered leg could be lost
+  behind a teammate's Stopped leg, which then showed as a missed call.
 - **Per week** figures are per rep per five-day work week:
   total ÷ (reps × business days with call data ÷ 5).
 - Shown: outbound calls, connected calls longer than *60 seconds*, inbound
@@ -634,8 +772,9 @@ missed.
   as the score: a first contact needs a logged outbound call, a personal
   email or a sequence; a follow-up needs qualifying follow-up dated inside
   that window (or after it, before the next window opens), phone only on a
-  3-D quote or after a phone conversation; a returned call needs an
-  outbound or connected call to the same customer or number. Unrelated
+  3-D quote or after a phone conversation; a returned call needs a later,
+  separate outbound or connected call to the same customer or number
+  (section 7, "Call backs"). Unrelated
   activity (another customer, an earlier date, the wrong kind) doesn't
   count. When it counts, the item is marked Verified Complete with the
   date, the salesperson and the evidence, and a link to the record. When

@@ -122,6 +122,29 @@ describe("the scoreboard adds up", () => {
     for (const i of ac.items) if (i.daysOverdue !== null) expect(i.timing).toBe("overdue");
   });
 
+  it("keeps every category on the sample board when only some records' call logs are unclear: a cell is scored when every reading agrees, and gray with the reason (never 'Could earn') when they don't", async () => {
+    const sp = { range: "last_30_days" };
+    const { board } = await getTeamScorecard(admin, sp);
+    const ac = await getActionCenter(admin, sp);
+    const evidence = ["first_contact", "follow_up", "talk_before_quote"] as const;
+    // Positive: each evidence category is on the board, with scored (red or green) cells.
+    expect(board.columns.map((c) => c.key)).toEqual(expect.arrayContaining([...evidence]));
+    for (const key of evidence) expect(board.rows.some((r) => ["red", "green"].includes(r.cells[key]?.color ?? ""))).toBe(true);
+    // Negative: where the lowest and highest reading land on different sides of the target, the cell is gray,
+    // says why, counts no point, and no row offers to earn it.
+    const label = new Map(board.columns.map((c) => [c.key, c.label]));
+    const unclear = board.rows.flatMap((r) =>
+      Object.entries(r.cells)
+        .filter(([, c]) => c?.color === "gray" && /call logs can't be told apart/.test(c.advice.note ?? ""))
+        .map(([key, c]) => ({ repId: r.repId, key: key as (typeof board.columns)[number]["key"], points: c!.advice.lines.find((l) => l.label === "Points earned")?.value })),
+    );
+    expect(unclear.length).toBeGreaterThan(0);
+    for (const u of unclear) {
+      expect(u.points).toBe("Not counted");
+      expect(ac.items.filter((i) => i.repId === u.repId && i.category === label.get(u.key) && i.couldEarn)).toEqual([]);
+    }
+  });
+
   it("puts each Action Center row in the group of the action it shows", async () => {
     const ac = await getActionCenter(admin, { range: "last_30_days" });
     expect(ac.items.length).toBeGreaterThan(0);

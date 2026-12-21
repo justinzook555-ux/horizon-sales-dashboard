@@ -53,6 +53,30 @@ describe("score summary: zero coverage", () => {
   });
 });
 
+describe("score summary: categories left out for different reasons", () => {
+  it("puts each reason after the categories it applies to, not all reasons in one bracket", () => {
+    const s = summarizeScore(
+      input({
+        points: 5,
+        eligible: 5,
+        possible: 8,
+        verifiedCount: 6,
+        leftOut: [
+          { label: "Quotes created", note: "Not verified" },
+          { label: "Same-day contact", note: "Call logs unclear" },
+          { label: "Action items done", note: "Not verified" },
+        ],
+      }),
+    );
+    expect(s.coverage).toBe(
+      "Coverage: 5 of 8 possible points counted · 6 of 8 categories verified. Not counted: Quotes created, Action items done (not verified); Same-day contact (call logs unclear).",
+    );
+    // One reason: worded as before.
+    const one = summarizeScore(input({ points: 5, eligible: 6, possible: 8, verifiedCount: 6, leftOut: NOT_VERIFIED.slice(6) }));
+    expect(one.coverage).toBe(`Coverage: 6 of 8 possible points counted · 6 of 8 categories verified. Not counted: ${NOT_VERIFIED.slice(6).map((c) => c.label).join(", ")} (not verified).`);
+  });
+});
+
 describe("score summary: partial coverage", () => {
   const s = summarizeScore(
     input({

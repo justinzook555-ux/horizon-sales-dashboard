@@ -221,7 +221,26 @@ function qualityRows(q: DataQuality): { label: string; value: number; good: bool
   return [
     { label: "Calls with no recognised outcome", value: q.callsWithUnknownResult, good: q.callsWithUnknownResult === 0, detail: "Connected-call measures need the call outcome mapping." },
     { label: "Calls with no duration", value: q.callsWithoutDuration, good: q.callsWithoutDuration === 0, detail: "Excluded from talk time." },
-    { label: "Duplicate call logs removed", value: q.duplicateCallsRemoved, good: true, detail: "Counted once." },
+    { label: "Duplicate call logs removed", value: q.duplicateCallsRemoved, good: true, detail: "The same call leg logged twice: counted once." },
+    {
+      label: "Call legs answered on another phone",
+      value: q.routedCallLegsRemoved,
+      good: true,
+      detail: "An unanswered leg (RingCentral \"Stopped\" at Horizon) of a call whose session id is shared by a leg that was answered or went to voicemail, or a repeat ring of a call nobody answered: not counted as anyone's call or missed call.",
+    },
+    {
+      label: "Calls with more than one log for one person",
+      value: q.ambiguousCallCopies,
+      good: q.ambiguousCallCopies === 0,
+      detail:
+        "One person has several logs with the same call session id and direction. The data can't tell one call logged twice from separate calls (e.g. a call transferred back), so figures they could change are marked provisional and aren't scored unless every reading agrees. Their CALL_UNIQUE_ID values in Salesforce may help tell them apart, but what that id identifies per leg isn't confirmed.",
+    },
+    {
+      label: "Calls whose logs name different records",
+      value: q.callsWithConflictingLinks,
+      good: q.callsWithConflictingLinks === 0,
+      detail: "Logs of one call are linked to different leads, contacts, opportunities or accounts. Each log keeps its own links; none are combined.",
+    },
     { label: "Leads with no product line", value: q.leadsWithoutProductLine, good: q.leadsWithoutProductLine === 0, detail: "Product line filters fall back to the rep's assigned lines." },
     { label: "Quoted opportunities with no product line", value: q.quotedOppsWithoutProductLine, good: q.quotedOppsWithoutProductLine === 0, detail: "Same fallback as above." },
     { label: "Quoted opportunities with no amount", value: q.quotedOppsWithoutAmount, good: q.quotedOppsWithoutAmount === 0, detail: "Left out of dollar win rate." },

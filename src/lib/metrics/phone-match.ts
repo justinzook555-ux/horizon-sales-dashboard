@@ -37,6 +37,10 @@ export interface PhoneMatchStats {
 export interface PhoneMatches {
   /** Related-record keys ("lead:…", "opp:…", "account:…", "contact:…") per matched call id. */
   keysByActivity: Map<string, string[]>;
+  /** Matched calls whose number belongs to more than one customer (all of them are in keysByActivity): which one called isn't known. */
+  sharedByActivity: Set<string>;
+  /** Numbers (10 digits) on more than MAX_CUSTOMERS_PER_NUMBER customers' records: too common to tell a customer by. */
+  tooCommon: Set<string>;
   stats: PhoneMatchStats;
 }
 
@@ -81,8 +85,9 @@ export function matchCallsByPhone(calls: Activity[], leads: Lead[], opportunitie
 
   const stats: PhoneMatchStats = { unattached: 0, matched: 0, shared: 0, noNumber: 0, noMatch: 0 };
   const keysByActivity = new Map<string, string[]>();
+  const sharedByActivity = new Set<string>();
   // Work each number out once: many calls go to the same number.
-  const resolved = new Map<string, string[] | "shared" | null>();
+  const resolved = new Map<string, { keys: string[]; customers: number } | "shared" | null>();
   for (const a of calls) {
     if (a.kind !== "call" || isAttached(a)) continue;
     stats.unattached++;
@@ -95,16 +100,21 @@ export function matchCallsByPhone(calls: Activity[], leads: Lead[], opportunitie
     if (r === undefined) {
       const owners = byNumber.get(p) ?? [];
       if (!owners.length) r = null;
-      else if (new Set(owners.map((o) => o.customer)).size > MAX_CUSTOMERS_PER_NUMBER) r = "shared";
-      else r = [...new Set(owners.flatMap((o) => o.keys))];
+      else {
+        const customers = new Set(owners.map((o) => o.customer)).size;
+        r = customers > MAX_CUSTOMERS_PER_NUMBER ? "shared" : { keys: [...new Set(owners.flatMap((o) => o.keys))], customers };
+      }
       resolved.set(p, r);
     }
     if (r === null) stats.noMatch++;
     else if (r === "shared") stats.shared++;
     else {
       stats.matched++;
-      keysByActivity.set(a.id, r);
+      keysByActivity.set(a.id, r.keys);
+      if (r.customers > 1) sharedByActivity.add(a.id);
     }
   }
-  return { keysByActivity, stats };
+  const tooCommon = new Set<string>();
+  for (const [p, owners] of byNumber) if (new Set(owners.map((o) => o.customer)).size > MAX_CUSTOMERS_PER_NUMBER) tooCommon.add(p);
+  return { keysByActivity, sharedByActivity, tooCommon, stats };
 }

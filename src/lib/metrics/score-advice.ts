@@ -73,6 +73,7 @@ const UNSCORED_NOTE: Record<UnscoredReason, string> = {
   target_not_approved: "Not counted: this salesperson's target isn't approved yet.",
   no_data: "Not counted: no records in this period.",
   too_few: "Not counted: too few records to judge fairly.",
+  call_logs_unclear: "Not counted: some call logs can't be told apart (one call logged twice, or separate calls), and the result depends on which.",
 };
 
 /** What a rate counts, for "32 of 55 leads contacted on time". */

@@ -3,7 +3,7 @@ import type { DateRange } from "@/lib/time/ranges";
 import { businessHoursBetween, closeOfBusinessDay, dateKeyInTz, nextBusinessDayKey, sameDayContactDeadline } from "@/lib/time/calendar";
 import { inRange, mean, median, ratio, type Coverage, type Ratio, type Scope } from "./common";
 import { byAllowedUser, contactTimeFor, isFirstContactActivity } from "./classify";
-import { leadProductLine, matchesProductLine, scopeHasRep, type MetricContext } from "./context";
+import { leadProductLine, leadTouchedByUncertainCalls, matchesProductLine, scopeHasRep, withCallLogsNote, type MetricContext } from "./context";
 import { clipToCallCoverage } from "./coverage";
 
 /**
@@ -43,6 +43,8 @@ export interface SpeedRow {
   businessHours: number | null;
   status: ContactStatus;
   sameDayDeadline: Date;
+  /** A call log on this lead can't be told apart from another (see MetricContext.uncertainCallIds): its result is provisional. */
+  callLogsUnclear: boolean;
 }
 
 export interface SpeedResult {
@@ -61,6 +63,8 @@ export interface SpeedResult {
   excludedBeforeCoverage: number;
   coverage: Coverage;
   rows: SpeedRow[];
+  /** Some row is provisional (callLogsUnclear): figures here are provisional and not scored. */
+  callLogsUnclear: boolean;
 }
 
 interface ContactOutcome {
@@ -74,6 +78,17 @@ interface ContactOutcome {
 // as of, never on the filters, so work it out once per lead and reuse it for
 // every card, trend point and rep row on the page.
 const outcomes = new WeakMap<MetricContext, Map<string, ContactOutcome>>();
+
+/**
+ * Whether every reading of uncertain call logs judges this lead (status not
+ * pending): a lead is pending only while not reached with its same-day
+ * deadline still ahead (contactOutcome below), so once the deadline has passed
+ * it is reached or overdue under any reading. At the deadline itself an
+ * unreached lead is still pending.
+ */
+export function leadJudgedUnderEveryReading(ctx: MetricContext, row: { sameDayDeadline: Date }): boolean {
+  return ctx.asOf.getTime() > row.sameDayDeadline.getTime();
+}
 
 function contactOutcome(ctx: MetricContext, lead: Lead): ContactOutcome {
   let memo = outcomes.get(ctx);
@@ -134,8 +149,10 @@ export function computeSpeedToContact(ctx: MetricContext, scope: Scope, range: D
       businessHours: hours,
       status,
       sameDayDeadline,
+      callLogsUnclear: leadTouchedByUncertainCalls(ctx, lead.id),
     });
   }
+  const callLogsUnclear = rows.some((r) => r.callLogsUnclear);
 
   const count = (s: ContactStatus) => rows.filter((r) => r.status === s).length;
   const sameDay = count("same_day");
@@ -160,7 +177,8 @@ export function computeSpeedToContact(ctx: MetricContext, scope: Scope, range: D
     notContacted: pending + overdue,
     contactedAfterOneBusinessDay: late,
     excludedBeforeCoverage,
-    coverage: excludedBeforeCoverage > 0 && rows.length === 0 ? { ...coverage, unavailable: true } : coverage,
+    coverage: withCallLogsNote(excludedBeforeCoverage > 0 && rows.length === 0 ? { ...coverage, unavailable: true } : coverage, callLogsUnclear),
     rows,
+    callLogsUnclear,
   };
 }

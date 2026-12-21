@@ -74,8 +74,11 @@ export function summarizeScore(i: ScoreSummaryInput): ScoreSummary {
   const goalPoints = Math.ceil((i.goal / 100) * i.eligible - 1e-9);
   const needed = pointsToGoal(i.points, i.eligible, i.goal);
   const gap = i.gaps.find((g) => g.lost > 0) ?? null;
-  const leftOutText = i.leftOut.length
-    ? ` Not counted: ${i.leftOut.map((c) => c.label).join(", ")} (${[...new Set(i.leftOut.map((c) => c.note.toLowerCase()))].join("; ")}).`
+  // Each reason after the categories it applies to: "A, B (not verified); C (call logs unclear)".
+  const byNote = new Map<string, string[]>();
+  for (const c of i.leftOut) byNote.set(c.note.toLowerCase(), [...(byNote.get(c.note.toLowerCase()) ?? []), c.label]);
+  const leftOutText = byNote.size
+    ? ` Not counted: ${[...byNote].map(([note, labels]) => `${labels.join(", ")} (${note})`).join("; ")}.`
     : "";
   return {
     state: "scored",

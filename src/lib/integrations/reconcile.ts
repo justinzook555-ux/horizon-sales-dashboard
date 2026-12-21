@@ -205,7 +205,9 @@ async function buildQualityReport(sfMapping: SalesforceMapping, sf: QualityRepor
     label: "Duplicate call logs",
     value: num(dupes),
     ok: true,
-    detail: dupes ? `${num(dupes)} duplicate call logs share a telephony session id; the dashboard counts each call once.` : "No duplicate call logs found.",
+    detail: dupes
+      ? `${num(dupes)} call logs share a telephony session id with another log: copies of the same leg (counted once) or other phones the same call reached (a leg answered on another phone isn't counted).`
+      : "No call logs share a telephony session id.",
   });
 
   // Business days since call coverage began with no calls at all (possible sync gap).

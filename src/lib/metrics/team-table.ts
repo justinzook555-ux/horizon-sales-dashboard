@@ -1,5 +1,5 @@
 import type { DateRange } from "@/lib/time/ranges";
-import { computeCalls } from "./calls";
+import { callFigureDiffers, computeCalls } from "./calls";
 import type { Scope } from "./common";
 import type { MetricContext } from "./context";
 import { computeEngagement } from "./engagement";
@@ -54,6 +54,12 @@ export interface TeamRow {
   inboundCalls: number | null;
   talkMinutes: number | null;
   status: Partial<Record<TeamColumnKey, StatusLevel>>;
+  /**
+   * Columns whose figure could differ by how uncertain call logs are read
+   * (one call logged twice, or separate calls). Their status is "none"
+   * unless every reading gives the same status.
+   */
+  provisional: Partial<Record<TeamColumnKey, true>>;
 }
 
 export function computeTeamRow(
@@ -88,14 +94,33 @@ export function computeTeamRow(
   };
 
   const callsUnavailable = calls.coverage.unavailable;
+  const provisional: TeamRow["provisional"] = {};
+  if (speed.callLogsUnclear) provisional.firstContactHours = true;
+  if (fu.callLogsUnclear) provisional.followUp = true;
+  if (eng.callLogsUnclear) provisional.engagement = true;
+  if (talk.callLogsUnclear) provisional.talkBeforeQuote = true;
+  if (!callsUnavailable) {
+    if (callFigureDiffers(calls, (x) => x.outbound)) provisional.outboundCalls = true;
+    if (callFigureDiffers(calls, (x) => x.inbound)) provisional.inboundCalls = true;
+    if (!calls.resultMappingMissing && callFigureDiffers(calls, (x) => x.talkSeconds)) provisional.talkMinutes = true;
+  }
+  // A rate is judged only when no record in it is touched by uncertain call logs (see lib/metrics/scorecard.ts).
+  const unlessUnclear = (unclear: boolean, s: StatusLevel): StatusLevel => (unclear ? "none" : s);
+  const outboundStatus = (perWeek: number | null) => judge("outbound_calls_per_week", perWeek, calls.businessDays, 1);
   const status: TeamRow["status"] = {
     winRate: judge("win_rate_count", winCohort.countRate.value, winCohort.countRate.den),
-    firstContactHours: judge("median_response_hours", speed.medianHours, speed.contacted),
-    followUp: judge("follow_up_all_pct", fu.passed.value, fu.passed.den),
-    engagement: judge("engagement_pct", eng.rate.value, eng.rate.den),
-    talkBeforeQuote: judge("talk_before_quote_pct", talk.rate.value, talk.rate.den),
+    firstContactHours: unlessUnclear(speed.callLogsUnclear, judge("median_response_hours", speed.medianHours, speed.contacted)),
+    followUp: unlessUnclear(fu.callLogsUnclear, judge("follow_up_all_pct", fu.passed.value, fu.passed.den)),
+    engagement: unlessUnclear(eng.callLogsUnclear, judge("engagement_pct", eng.rate.value, eng.rate.den)),
+    talkBeforeQuote: unlessUnclear(talk.callLogsUnclear, judge("talk_before_quote_pct", talk.rate.value, talk.rate.den)),
     avgDealSize: judge("avg_deal_size", sales.avgDealSize, sales.deals, ctx.rules.minDealsForAverage),
-    outboundCalls: callsUnavailable ? "none" : judge("outbound_calls_per_week", calls.perWeek.outbound, calls.businessDays, 1),
+    // Per-week calls only rise from the lowest reading to the highest, and the
+    // status only rises with them, so the two ends agreeing means every reading agrees.
+    outboundCalls: callsUnavailable
+      ? "none"
+      : calls.bounds && outboundStatus(calls.bounds.low.perWeek.outbound) !== outboundStatus(calls.bounds.high.perWeek.outbound)
+        ? "none"
+        : outboundStatus(calls.perWeek.outbound),
   };
   if (rep) {
     const t = resolveTarget(targets, "monthly_sales_dollars", subject, onKey);
@@ -128,6 +153,7 @@ export function computeTeamRow(
     inboundCalls: callsUnavailable ? null : calls.inbound,
     talkMinutes: callsUnavailable || calls.resultMappingMissing ? null : calls.talkSeconds / 60,
     status,
+    provisional,
   };
 }
 
