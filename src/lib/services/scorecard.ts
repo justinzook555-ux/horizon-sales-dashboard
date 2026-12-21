@@ -217,6 +217,10 @@ const SINGULAR: [RegExp, string][] = [
   [/^deals\b/, "deal"],
   [/^outbound calls\b/, "outbound call"],
   [/^hours\b/, "hour"],
+  [/^talk minutes\b/, "talk minute"],
+  [/^action items past their deadline\b/, "action item past its deadline"],
+  [/^action items\b/, "action item"],
+  [/^explained action items\b/, "explained action item"],
 ];
 
 /** "3 leads with no recorded contact", "1 lead with no recorded contact". */

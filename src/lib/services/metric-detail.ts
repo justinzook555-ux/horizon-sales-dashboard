@@ -7,7 +7,7 @@ import { callsInScope, computeCalls } from "@/lib/metrics/calls";
 import { CALL_LOGS_UNCLEAR_NOTE } from "@/lib/metrics/context";
 import { returnCallTask } from "@/lib/metrics/checklist";
 import { cohortMaturityDays, cohortRange, lastMatureKey } from "@/lib/metrics/cohort";
-import type { Scope } from "@/lib/metrics/common";
+import { CALL_LOG_READINGS, type Scope } from "@/lib/metrics/common";
 import { computeEngagement } from "@/lib/metrics/engagement";
 import { computeFollowUp, type PhoneOnly } from "@/lib/metrics/follow-up";
 import { buildKpiCard, type KpiCardData } from "@/lib/metrics/kpis";
@@ -55,6 +55,11 @@ export interface MetricDetail {
   definition: string[];
   breakdown: SimpleTable;
   breakdownNote: string | null;
+  /**
+   * What the "*" after a rep's name in the breakdown means, in words that stand on their own (an export
+   * has no "see above"); null when no rep's row is marked.
+   */
+  breakdownStarNote: string | null;
   trend: { label: string; value: number | null }[];
   trendTitle: string;
   records: SimpleTable | null;
@@ -796,6 +801,12 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     if (records) recordsNote = [recordsNote, note].filter(Boolean).join(" ");
   }
 
+  const breakdownStarNote = breakdown.rows.some((r) => r.cells.name?.text.endsWith(" *"))
+    ? key === "calls"
+      ? `* Provisional for this rep: some call logs can be read more than one way (${CALL_LOG_READINGS}), and the data can't tell which, so this rep's call figures could differ.`
+      : `* ${CALL_LOGS_UNCLEAR_NOTE}`
+    : null;
+
   if (!compare) {
     breakdownNote = [breakdownNote, "Your own figures are shown with the team total; other reps' individual figures are visible to management."].filter(Boolean).join(" ");
   }
@@ -807,6 +818,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     definition: definitionFor(key, w),
     breakdown,
     breakdownNote,
+    breakdownStarNote,
     trend,
     trendTitle,
     records,

@@ -585,16 +585,18 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
       }
       if (metric === null || !isKpiKey(metric)) throw new ReportInputError("Unknown metric.");
       const d = await getMetricDetail(viewer, metric, sp, { uncohorted: scoreKey === "quotes_created", onlyMissed: sp.missed === "1", judged: sp.judged === "1" });
-      const toSection = (title: string, t: NonNullable<typeof d.records>, nameCol?: string): ReportSection => {
+      const toSection = (title: string, t: NonNullable<typeof d.records>, nameCol?: string, note: string | null = null): ReportSection => {
         const cols = nameCol ? [{ key: "name", label: nameCol }, ...t.columns] : t.columns;
         const rows = [...t.rows.map((r) => r.cells), ...(t.total ? [t.total.cells] : [])];
         return {
           title,
+          ...(note ? { note } : {}),
           columns: cols.map((c) => ({ label: c.label, unit: "text" as const })),
           rows: rows.map((cells) => cols.map((c) => cells[c.key]?.text ?? "")),
         };
       };
-      const sections = [toSection("By representative", d.breakdown, "Rep")];
+      // A rep marked "*" is explained in the section itself (the page's note points "above", which an export hasn't got).
+      const sections = [toSection("By representative", d.breakdown, "Rep", d.breakdownStarNote)];
       if (d.records) sections.push(toSection(`${d.recordsTitle}${d.missFilter.on ? ` (${d.missFilter.label.toLowerCase()})` : ""}`, d.records));
       if (d.secondary) sections.push(toSection(d.secondary.title, d.secondary.table));
       if (scoreKey) {

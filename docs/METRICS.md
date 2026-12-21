@@ -562,8 +562,11 @@ stands now, so it can't read 100% while open items remain.
     shown even when its low end is 0 ("0 to 1 outbound calls"), and is never
     left out to keep a line short. When both ends round to the same figure
     it says so ("about 12 talk minutes either way", "1.6 hours either
-    way"); talk under 3 minutes either way has no range at a tenth of an
-    hour, so the hours line shows none (the Calls note gives the minutes).
+    way"). Talk under 3 minutes under both readings has no range at a tenth
+    of an hour, so the hours line gives it in whole minutes instead, rounded
+    as in the Calls note ("1 to 2 talk minutes", "1 talk minute either way",
+    or, both under half a minute, "0 talk minutes either way"). Scorecard
+    rows, the biggest gaps, metric pages and both exports show the same line.
   - Counts and talk time only grow from "copies" to "separate legs", group
     by group, so every mix lies between the two readings. Outbound calls
     and talk time per week are scored only when both readings meet the
@@ -589,7 +592,9 @@ stands now, so it can't read 100% while open items remain.
     open, isn't counted as judged under every reading even when it is.
     Otherwise the circle is gray ("Call logs unclear"). Talk after quote
     (not a score category) is only marked provisional. Drill-down rows,
-    leaderboard figures and report columns are marked "*" or "Provisional".
+    leaderboard figures and report columns are marked "*" or "Provisional";
+    a detail export whose rep rows are marked "*" says what it means in that
+    section.
     Every such note, and the gray circle's, names the same readings: one
     call logged twice or separate calls; a missed leg answered on another
     phone or not; whose missed call it was, when a call rang several people

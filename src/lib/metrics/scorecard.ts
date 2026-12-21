@@ -163,14 +163,22 @@ export function rateBounds<T>(
 
 /**
  * The talk-time range as a fact, in hours to a tenth. Two figures that round to the same tenth are under
- * 6 minutes apart: said so, rather than "1.6 to 1.6 hours".
+ * 6 minutes apart: said so, rather than "1.6 to 1.6 hours". Both under 3 minutes (0.0 hours either way):
+ * in whole minutes instead ("1 to 2 talk minutes"), the same figures as the Calls note.
  */
 export function talkHoursRangeFact(lowSeconds: number, highSeconds: number): Fact {
   const low = Math.round(lowSeconds / 360) / 10;
   const high = Math.round(highSeconds / 360) / 10;
-  // Both under 3 minutes: no range to show at a tenth of an hour ("0 hours either way" would mislead), so it
-  // stays a plain fact of 0, left out like any other.
-  if (low === high && low === 0) return { count: 0, text: "hours either way by how some call logs are read (the data can't tell)" };
+  // Both under 3 minutes: no range at a tenth of an hour ("0 hours either way" would mislead), so the range
+  // is given in whole minutes, rounded as the Calls note rounds them (talkMinutesSpan in calls.ts).
+  if (low === high && low === 0) {
+    const lowMin = Math.round(lowSeconds / 60);
+    const highMin = Math.round(highSeconds / 60);
+    if (lowMin !== highMin) return { count: lowMin, text: `to ${highMin} talk minutes by how some call logs are read (the data can't tell)`, range: true };
+    return lowMin === 0
+      ? { count: 0, text: "talk minutes either way by how some call logs are read (both readings under half a minute; the data can't tell)", range: true }
+      : { count: lowMin, text: "talk minutes either way by how some call logs are read (under a minute apart; the data can't tell)", range: true };
+  }
   return low !== high
     ? { count: low, text: `to ${high} hours by how some call logs are read (the data can't tell)`, range: true }
     : { count: low, text: "hours either way by how some call logs are read (under 6 minutes apart; the data can't tell)", range: true };

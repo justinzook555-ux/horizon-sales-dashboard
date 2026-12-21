@@ -51,14 +51,21 @@ describe("ranges by how call logs are read: shown even from 0, and never cut to 
     return world({ activities: [one, { ...one, id: "00T0000000Y0012" }] });
   };
 
-  it("talk: 2.5 or 5 minutes reads 0 to 0.1 hours, shown; 1 or 2 minutes (both under 3) has no range at a tenth of an hour, so none is shown, and the Calls note gives the minutes", () => {
+  it("talk: 2.5 or 5 minutes reads 0 to 0.1 hours; 1 or 2 minutes (0.0 hours under both readings) reads 1 to 2 talk minutes, the Calls note's figures", () => {
     expect(factText(measureScope(pairWorld(150), A, WEEK).talk_time.facts)).toBe("0 to 0.1 hours by how some call logs are read (the data can't tell)");
     const small = pairWorld(60);
-    expect(factText(measureScope(small, A, WEEK).talk_time.facts)).toBe("");
+    expect(factText(measureScope(small, A, WEEK).talk_time.facts)).toBe("1 to 2 talk minutes by how some call logs are read (the data can't tell)");
     expect(computeCalls(small, A, WEEK).coverage.note).toContain("Any reading gives 1 to 2 outbound, 1 to 2 talk minutes;");
-    // The helper itself: a range from 0 is kept; both ends 0 isn't a range.
+    // The helper itself: a range from 0 hours is kept; both ends 0.0 hours give whole minutes, rounded as in the Calls note.
     expect(talkHoursRangeFact(150, 300)).toEqual({ count: 0, text: "to 0.1 hours by how some call logs are read (the data can't tell)", range: true });
-    expect(factShown(talkHoursRangeFact(60, 120))).toBe(false);
+    expect(talkHoursRangeFact(60, 120)).toEqual({ count: 1, text: "to 2 talk minutes by how some call logs are read (the data can't tell)", range: true });
+    expect(factLine(talkHoursRangeFact(40, 80))).toBe("1 talk minute either way by how some call logs are read (under a minute apart; the data can't tell)");
+    expect(factLine(talkHoursRangeFact(10, 20))).toBe("0 talk minutes either way by how some call logs are read (both readings under half a minute; the data can't tell)");
+    // Edges: 179 s is still 0.0 hours (3 minutes), 180 s is 0.1 hours; 29 s is 0 minutes, 30 s is 1.
+    expect(factLine(talkHoursRangeFact(100, 179))).toBe("2 to 3 talk minutes by how some call logs are read (the data can't tell)");
+    expect(factLine(talkHoursRangeFact(100, 180))).toBe("0 to 0.1 hours by how some call logs are read (the data can't tell)");
+    expect(factLine(talkHoursRangeFact(20, 29))).toBe("0 talk minutes either way by how some call logs are read (both readings under half a minute; the data can't tell)");
+    expect(factLine(talkHoursRangeFact(20, 30))).toBe("0 to 1 talk minutes by how some call logs are read (the data can't tell)");
     expect(factShown(talkHoursRangeFact(5600, 5900))).toBe(true);
   });
 
