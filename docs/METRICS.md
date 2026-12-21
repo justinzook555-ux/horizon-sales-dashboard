@@ -592,9 +592,11 @@ stands now, so it can't read 100% while open items remain.
     open, isn't counted as judged under every reading even when it is.
     Otherwise the circle is gray ("Call logs unclear"). Talk after quote
     (not a score category) is only marked provisional. Drill-down rows,
-    leaderboard figures and report columns are marked "*" or "Provisional";
-    a detail export whose rep or customer rows are marked "*" says what the
-    mark means in each section that has one.
+    leaderboard figures and report columns are marked "*" or "Provisional".
+    On a detail page and in a detail export, a note under each table with a
+    marked rep or customer row says what the mark means, and no other table
+    has one (the call list marks no call); on the Calls page a rep's note
+    says "see above" only when the readings are named above.
     Every such note, and the gray circle's, names the same readings: one
     call logged twice or separate calls; a missed leg answered on another
     phone or not; whose missed call it was, when a call rang several people

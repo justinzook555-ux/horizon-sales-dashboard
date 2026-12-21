@@ -9,6 +9,7 @@ import { CALL_LOG_READINGS } from "@/lib/metrics/common";
 import { CALL_LOGS_UNCLEAR_NOTE, type MetricContext } from "@/lib/metrics/context";
 import { talkHoursRangeFact } from "@/lib/metrics/scorecard";
 import type { TargetRecord } from "@/lib/metrics/targets";
+import type { MetricDetail } from "@/lib/services/metric-detail";
 import { factLine } from "@/lib/services/scorecard";
 import { REP_A, REP_B, call, ctx, et, lead, opp, quote, rep } from "./helpers";
 
@@ -264,6 +265,73 @@ describe("a detail export says what a '*' means, on a rep's row and on a custome
           expect(s.csv).not.toContain("* Provisional");
         }
       }
+    }
+  });
+});
+
+describe("a detail page's '*' note sits under a table with a marked row, and says 'see above' only where the readings are named above", () => {
+  const repA: Viewer = { userId: "u2", email: null, name: "Rep A", role: "rep", repId: REP_A };
+  const CALLS_STAR = `* Provisional for this rep: some call logs can be read more than one way (${CALL_LOG_READINGS}), and the data can't tell which, so this rep's call figures could differ.`;
+  type Table = MetricDetail["breakdown"] | null;
+  const marked = (t: Table) => (t?.rows ?? []).filter((r) => r.cells.name?.text.endsWith(" *")).length;
+  const page = async (viewer: Viewer, key: "calls" | "speed_to_contact", sp: Record<string, string> = SP) => {
+    const d = await getMetricDetail(viewer, key, sp);
+    const repNote = d.breakdownNote ?? "";
+    const listNote = d.recordsNote ?? "";
+    const cardNamesReadings = d.card.notes.some((n) => n.includes(CALL_LOG_READINGS));
+    // Whatever the world: a "*" note under a table exactly when a row in it is marked, and "see above" only when the
+    // readings are named above (How this is measured, or earlier in the same note).
+    expect([key, "reps", repNote.includes("* Provisional")]).toEqual([key, "reps", marked(d.breakdown) > 0]);
+    expect([key, "list", listNote.includes("* Provisional")]).toEqual([key, "list", marked(d.records) > 0]);
+    if (repNote.includes("see above")) expect(cardNamesReadings || repNote.split("* Provisional")[0].includes(CALL_LOG_READINGS)).toBe(true);
+    return { repMarked: marked(d.breakdown), listMarked: marked(d.records), repNote, listNote, cardNamesReadings };
+  };
+  /** One of `owner`'s new leads, whose call has a missed leg and an answered leg (one call or two: the data can't tell). */
+  const leadLegs = (owner: string, more: Activity[] = []) => {
+    const L = "00Q0000000V0002";
+    const leg = (id: string, result: "missed" | "connected", seconds: number, s: number) =>
+      call({ id, ownerId: owner, direction: "outbound", occurredAt: at("2026-12-16", "10:00", s), callKey: "S-V6", result, durationSeconds: seconds, leadId: L, phoneNumber: "2155550706" });
+    world([leg("00T0000000V0061", "missed", 0, 0), leg("00T0000000V0062", "connected", 200, 2), ...more], {
+      leads: [lead({ id: L, ownerId: owner, createdAt: at("2026-12-16", "09:00"), phones: ["2155550706"] })],
+    });
+  };
+
+  it("Calls, Rep A's call logged twice: Rep A is marked and the note points to the readings named above; the call list marks no call, so it has no '*' note", async () => {
+    world(pair(60));
+    const p = await page(admin, "calls");
+    expect(p).toMatchObject({ repMarked: 1, listMarked: 0, cardNamesReadings: true });
+    expect(p.repNote).toContain("* Provisional for this rep (see above).");
+    expect(p.listNote).not.toContain("*");
+  });
+
+  it("Calls filtered to Rep B, whose figures are clear, with Rep A still marked: nothing above names the readings, so the note names them itself", async () => {
+    world(pair(60));
+    const p = await page(admin, "calls", { ...SP, rep: REP_B });
+    expect(p).toMatchObject({ repMarked: 1, cardNamesReadings: false });
+    expect(p.repNote).toContain(CALLS_STAR);
+    expect(p.repNote).not.toContain("see above");
+  });
+
+  it("signed in as Rep A while only Rep B's logs are unclear: Rep A's table marks nobody and has no '*' note; How this is measured still names the readings for the team", async () => {
+    world([plain("00T0000000V016", 60), ...pairOf(REP_B, "00T0000000V005", "S-V5", "2155550705", 60)]);
+    expect(await page(repA, "calls")).toMatchObject({ repMarked: 0, listMarked: 0, cardNamesReadings: true });
+    leadLegs(REP_B, [plain("00T0000000V017", 60)]);
+    expect(await page(repA, "speed_to_contact")).toMatchObject({ repMarked: 0, listMarked: 0, cardNamesReadings: true });
+  });
+
+  it("First contact: the lead list's '*' note is there when a lead in it is marked, and not when the list (Rep B's leads) marks none", async () => {
+    leadLegs(REP_A);
+    const all = await page(admin, "speed_to_contact");
+    expect(all).toMatchObject({ repMarked: 1, listMarked: 1 });
+    expect(all.listNote).toContain(`* ${CALL_LOGS_UNCLEAR_NOTE}`);
+    expect(await page(admin, "speed_to_contact", { ...SP, rep: REP_B })).toMatchObject({ repMarked: 1, listMarked: 0 });
+  });
+
+  it("controls: no calls, a plain call: nothing marked and no '*' note, on either page, for a manager or a rep", async () => {
+    for (const activities of [[], [plain("00T0000000V018", 60)]]) {
+      world(activities);
+      for (const viewer of [admin, repA])
+        for (const key of ["calls", "speed_to_contact"] as const) expect(await page(viewer, key)).toMatchObject({ repMarked: 0, listMarked: 0, cardNamesReadings: false });
     }
   });
 });

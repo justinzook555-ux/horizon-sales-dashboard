@@ -240,8 +240,6 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
   const onlyMissed = !!opts.onlyMissed;
   let judgedLabel = "";
   let judgedOn = false;
-  // Some figure or record here could differ by how uncertain call logs are read (see MetricContext.uncertainCallIds).
-  let callLogsUnclear = false;
   let secondary: MetricDetail["secondary"] = null;
   const span = formatKeySpan(filters.range.startKey, filters.range.endKey);
   const todayKey = dateKeyInTz(w.asOf, tz);
@@ -331,7 +329,6 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
 
     case "speed_to_contact": {
       const p = per((s) => computeSpeedToContact(w.ctx, s, filters.range));
-      callLogsUnclear ||= p.team.callLogsUnclear || p.reps.some((r) => r.v.callLogsUnclear);
       const row = (v: ReturnType<typeof computeSpeedToContact>) => ({
         rate: c(pct(v.sameDayRate.value)),
         median: c(hours(v.medianHours)),
@@ -396,7 +393,6 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     case "follow_up": {
       const range = cohortRange(w.ctx, filters.range, "follow_up").range;
       const p = per((s) => computeFollowUp(w.ctx, s, range));
-      callLogsUnclear ||= p.team.callLogsUnclear || p.reps.some((r) => r.v.callLogsUnclear);
       const ms = w.rules.followUpMilestones;
       const row = (v: ReturnType<typeof computeFollowUp>) => ({
         all: c(pct(v.passed.value)),
@@ -528,7 +524,6 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     case "engagement": {
       const range = cohortRange(w.ctx, filters.range, "engagement").range;
       const p = per((s) => computeEngagement(w.ctx, s, range));
-      callLogsUnclear ||= p.team.callLogsUnclear || p.reps.some((r) => r.v.callLogsUnclear);
       const row = (v: ReturnType<typeof computeEngagement>) => ({
         rate: c(pct(v.rate.value)),
         engaged: c(num(v.engaged)),
@@ -586,7 +581,6 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
 
     case "talk_before_quote": {
       const p = per((s) => computeTalkBeforeQuote(w.ctx, s, filters.range));
-      callLogsUnclear ||= p.team.callLogsUnclear || p.reps.some((r) => r.v.callLogsUnclear);
       const row = (v: ReturnType<typeof computeTalkBeforeQuote>) => ({
         rate: c(pct(v.rate.value)),
         yes: c(num(v.withConversation)),
@@ -694,7 +688,6 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
 
     case "calls": {
       const p = per((s) => computeCalls(w.ctx, s, filters.range));
-      callLogsUnclear ||= p.team.provisional || p.reps.some((r) => r.v.provisional);
       const row = (v: ReturnType<typeof computeCalls>) => {
         const na = v.coverage.unavailable;
         const f = (x: number | null, fmt: (n: number) => string) => c(na || x === null ? NA : fmt(x));
@@ -797,12 +790,8 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     }
   }
 
-  if (callLogsUnclear) {
-    const note = `* ${CALL_LOGS_UNCLEAR_NOTE}`;
-    breakdownNote = [breakdownNote, key === "calls" ? "* Provisional for this rep (see above)." : note].filter(Boolean).join(" ");
-    if (records) recordsNote = [recordsNote, note].filter(Boolean).join(" ");
-  }
-
+  // What a "*" means, under each table with a marked row (and only there: a note under a table with none would point at
+  // nothing). Rows are marked where call logs can be read more than one way (see MetricContext.uncertainCallIds).
   const breakdownStarNote = breakdown.rows.some((r) => r.cells.name?.text.endsWith(" *"))
     ? key === "calls"
       ? `* Provisional for this rep: some call logs can be read more than one way (${CALL_LOG_READINGS}), and the data can't tell which, so this rep's call figures could differ.`
@@ -810,6 +799,12 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     : null;
   // A customer's row is marked when that record could count differently: the page's records note says so in these words.
   const recordsStarNote = records?.rows.some((r) => r.cells.name?.text.endsWith(" *")) ? `* ${CALL_LOGS_UNCLEAR_NOTE}` : null;
+  if (breakdownStarNote) {
+    // The Calls page names the readings above when the figures shown there differ by them; a rep's mark can point there.
+    const namedAbove = [breakdownNote, ...card.notes].some((n) => n?.includes(CALL_LOG_READINGS));
+    breakdownNote = [breakdownNote, key === "calls" && namedAbove ? "* Provisional for this rep (see above)." : breakdownStarNote].filter(Boolean).join(" ");
+  }
+  if (recordsStarNote) recordsNote = [recordsNote, recordsStarNote].filter(Boolean).join(" ");
 
   if (!compare) {
     breakdownNote = [breakdownNote, "Your own figures are shown with the team total; other reps' individual figures are visible to management."].filter(Boolean).join(" ");
