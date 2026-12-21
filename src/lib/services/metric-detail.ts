@@ -60,6 +60,8 @@ export interface MetricDetail {
    * has no "see above"); null when no rep's row is marked.
    */
   breakdownStarNote: string | null;
+  /** The same for a customer's row in the records: what its "*" means, on its own; null when no row is marked. */
+  recordsStarNote: string | null;
   trend: { label: string; value: number | null }[];
   trendTitle: string;
   records: SimpleTable | null;
@@ -806,6 +808,8 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
       ? `* Provisional for this rep: some call logs can be read more than one way (${CALL_LOG_READINGS}), and the data can't tell which, so this rep's call figures could differ.`
       : `* ${CALL_LOGS_UNCLEAR_NOTE}`
     : null;
+  // A customer's row is marked when that record could count differently: the page's records note says so in these words.
+  const recordsStarNote = records?.rows.some((r) => r.cells.name?.text.endsWith(" *")) ? `* ${CALL_LOGS_UNCLEAR_NOTE}` : null;
 
   if (!compare) {
     breakdownNote = [breakdownNote, "Your own figures are shown with the team total; other reps' individual figures are visible to management."].filter(Boolean).join(" ");
@@ -819,6 +823,7 @@ export async function getMetricDetail(viewer: Viewer, key: KpiKey, sp: SearchPar
     breakdown,
     breakdownNote,
     breakdownStarNote,
+    recordsStarNote,
     trend,
     trendTitle,
     records,

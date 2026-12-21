@@ -10,7 +10,7 @@ import { CALL_LOGS_UNCLEAR_NOTE, type MetricContext } from "@/lib/metrics/contex
 import { talkHoursRangeFact } from "@/lib/metrics/scorecard";
 import type { TargetRecord } from "@/lib/metrics/targets";
 import { factLine } from "@/lib/services/scorecard";
-import { REP_A, REP_B, call, ctx, et, lead, opp, rep } from "./helpers";
+import { REP_A, REP_B, call, ctx, et, lead, opp, quote, rep } from "./helpers";
 
 /**
  * What the scorecard surfaces and the exports actually print for call-log
@@ -86,8 +86,10 @@ function use(c: MetricContext): MetricContext {
   state.w = { repo, asOf, rules: c.rules, allReps: ROSTER, targets: TARGETS, sync: { sources: [], lastSuccessfulSync: null, anyStale: false }, ctx: c, isDemo: true, figuresAt: null, figuresBehind: false };
   return c;
 }
-const world = (activities: Activity[], more: { checklist?: ChecklistOutcome[]; opportunities?: ReturnType<typeof opp>[]; leads?: ReturnType<typeof lead>[] } = {}) =>
-  use({ ...ctx({ activities, opportunities: more.opportunities ?? [], leads: more.leads ?? [] }, asOf, RULES, ROSTER), checklist: more.checklist ?? [] });
+const world = (
+  activities: Activity[],
+  more: { checklist?: ChecklistOutcome[]; opportunities?: ReturnType<typeof opp>[]; leads?: ReturnType<typeof lead>[]; quotes?: ReturnType<typeof quote>[] } = {},
+) => use({ ...ctx({ activities, opportunities: more.opportunities ?? [], leads: more.leads ?? [], quotes: more.quotes ?? [] }, asOf, RULES, ROSTER), checklist: more.checklist ?? [] });
 
 /** Anything else a test call needs (a quote it is logged on). */
 type Extra = Partial<Omit<Activity, "direction">>;
@@ -191,42 +193,76 @@ describe("each rep's line is their own, not the team's", () => {
   });
 });
 
-describe("a detail export says what a rep's '*' means", () => {
+describe("a detail export says what a '*' means, on a rep's row and on a customer's", () => {
   const CALLS_STAR = `* Provisional for this rep: some call logs can be read more than one way (${CALL_LOG_READINGS}), and the data can't tell which, so this rep's call figures could differ.`;
-  const byRep = async (key: string) => {
-    const r = await buildReport(admin, key, SP);
-    const s = r.sections.find((x) => x.title === "By representative")!;
-    return { starred: s.rows.filter((x) => String(x[0]).endsWith(" *")).map((x) => x[0]), note: s.note ?? null, csv: reportToCsv(r) };
+  const RECORD_STAR = `* ${CALL_LOGS_UNCLEAR_NOTE}`;
+  const DETAILS = ["metric_talk_time", "metric_outbound_calls", "metric_first_contact", "metric_follow_up", "metric_talk_before_quote", "metric_engagement"];
+  /** Each section of a detail export: how many rows carry a "*", and its note. */
+  const sections = async (key: string, sp: Record<string, string> = SP) => {
+    const r = await buildReport(admin, key, sp);
+    const all = r.sections.map((s) => ({ title: s.title, starred: s.rows.filter((row) => row.some((cell) => String(cell).endsWith(" *"))).length, note: s.note ?? null }));
+    // Whatever the world: a section with a "*" says what it means, and a section says so only when it has one.
+    for (const s of all) expect([s.title, s.starred > 0]).toEqual([s.title, s.note?.startsWith("* ") ?? false]);
+    // The records (one row per customer or call) come right after the rep breakdown.
+    const i = all.findIndex((s) => s.title === "By representative");
+    return { reps: all[i], records: all[i + 1] ?? null, csv: reportToCsv(r) };
   };
+  const firstContact = (key: string | null) => {
+    const L = "00Q0000000V0001";
+    world(
+      [
+        call({ id: "00T0000000V0031", ownerId: REP_A, direction: "outbound", occurredAt: at("2026-12-16", "10:00"), callKey: key, result: "missed", durationSeconds: 0, leadId: L, phoneNumber: "2155550704" }),
+        call({ id: "00T0000000V0032", ownerId: REP_A, direction: "outbound", occurredAt: at("2026-12-16", "10:00", 2), callKey: key, result: "connected", durationSeconds: 200, leadId: L, phoneNumber: "2155550704" }),
+      ],
+      { leads: [lead({ id: L, ownerId: REP_A, createdAt: at("2026-12-16", "09:00"), phones: ["2155550704"] })] },
+    );
+  };
+  /** A quote whose only call is Rep A's missed incoming leg beside Rep B's answered one (or, with no key, two separate calls). */
+  const talkAfterQuote = (key: string | null) => {
+    const O = "0060000000V0001";
+    const leg = (id: string, owner: string, result: "missed" | "connected", seconds: number, extra: Extra = {}) =>
+      call({ id, ownerId: owner, direction: "inbound", occurredAt: at("2026-12-05", "10:00"), callKey: key, result, durationSeconds: seconds, phoneNumber: null, ...extra });
+    world([leg("00T0000000V0041", REP_A, "missed", 0, { opportunityId: O }), leg("00T0000000V0042", REP_B, "connected", 60)], {
+      opportunities: [opp({ id: O, ownerId: REP_A, createdAt: at("2026-12-01", "09:00") })],
+      quotes: [quote(O, at("2026-12-02", "10:00"))],
+    });
+  };
+  const MONTH = { range: "this_month" };
 
   it("calls (Talk time and Outbound calls detail): Rep A marked, the section explains it, in the file too", async () => {
     world(pair(60));
     for (const key of ["metric_talk_time", "metric_outbound_calls"]) {
-      const s = await byRep(key);
-      expect(s).toMatchObject({ starred: ["Rep A *"], note: CALLS_STAR });
+      const s = await sections(key);
+      expect(s.reps).toMatchObject({ starred: 1, note: CALLS_STAR });
+      // The calls list marks no customer, so it has no note.
+      expect(s.records).toMatchObject({ starred: 0, note: null });
       expect(s.csv).toContain("Provisional for this rep: some call logs can be read more than one way");
     }
   });
 
-  it("First contact detail: Rep A's missed leg beside Rep A's answered leg marks Rep A, explained with the records note", async () => {
-    const L = "00Q0000000V0001";
-    world(
-      [
-        call({ id: "00T0000000V0031", ownerId: REP_A, direction: "outbound", occurredAt: at("2026-12-16", "10:00"), callKey: "S-V3", result: "missed", durationSeconds: 0, leadId: L, phoneNumber: "2155550704" }),
-        call({ id: "00T0000000V0032", ownerId: REP_A, direction: "outbound", occurredAt: at("2026-12-16", "10:00", 2), callKey: "S-V3", result: "connected", durationSeconds: 200, leadId: L, phoneNumber: "2155550704" }),
-      ],
-      { leads: [lead({ id: L, ownerId: REP_A, createdAt: at("2026-12-16", "09:00"), phones: ["2155550704"] })] },
-    );
-    expect(await byRep("metric_first_contact")).toMatchObject({ starred: ["Rep A *"], note: `* ${CALL_LOGS_UNCLEAR_NOTE}` });
+  it("First contact detail: a missed leg beside an answered one marks Rep A and the lead; each section explains it, in the file too", async () => {
+    firstContact("S-V3");
+    const s = await sections("metric_first_contact");
+    expect([s.reps, s.records]).toMatchObject([{ starred: 1, note: RECORD_STAR }, { starred: 1, note: RECORD_STAR }]);
+    expect(s.csv.split("Provisional: some call logs here can be read more than one way").length - 1).toBe(2);
   });
 
-  it("controls: no '*', no note (a plain call; no calls)", async () => {
-    for (const activities of [[plain("00T0000000V014", 60)], []]) {
-      world(activities);
-      for (const key of ["metric_talk_time", "metric_outbound_calls", "metric_first_contact"]) {
-        const s = await byRep(key);
-        expect([s.starred, s.note]).toEqual([[], null]);
-        expect(s.csv).not.toContain("* Provisional");
+  it("Talk after quote detail: the quote's row is marked and its section explains it", async () => {
+    talkAfterQuote("S-V4");
+    const s = await sections("metric_engagement", MONTH);
+    expect(s.records).toMatchObject({ starred: 1, note: RECORD_STAR });
+  });
+
+  it("controls: the same lead and quote with separate calls, a plain call, no calls: no '*' and no note in any section", async () => {
+    const worlds = [() => firstContact(null), () => talkAfterQuote(null), () => world([plain("00T0000000V014", 60)]), () => world([])];
+    for (const make of worlds) {
+      make();
+      for (const key of DETAILS) {
+        for (const sp of [SP, MONTH]) {
+          const s = await sections(key, sp);
+          expect([key, s.reps.starred, s.records?.starred ?? 0]).toEqual([key, 0, 0]);
+          expect(s.csv).not.toContain("* Provisional");
+        }
       }
     }
   });

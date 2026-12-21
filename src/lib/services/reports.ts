@@ -595,9 +595,9 @@ export async function buildReport(viewer: Viewer, key: string, spIn: SearchParam
           rows: rows.map((cells) => cols.map((c) => cells[c.key]?.text ?? "")),
         };
       };
-      // A rep marked "*" is explained in the section itself (the page's note points "above", which an export hasn't got).
+      // A rep or customer marked "*" is explained in its own section, in words that stand alone (the page's rep note points "above").
       const sections = [toSection("By representative", d.breakdown, "Rep", d.breakdownStarNote)];
-      if (d.records) sections.push(toSection(`${d.recordsTitle}${d.missFilter.on ? ` (${d.missFilter.label.toLowerCase()})` : ""}`, d.records));
+      if (d.records) sections.push(toSection(`${d.recordsTitle}${d.missFilter.on ? ` (${d.missFilter.label.toLowerCase()})` : ""}`, d.records, undefined, d.recordsStarNote));
       if (d.secondary) sections.push(toSection(d.secondary.title, d.secondary.table));
       if (scoreKey) {
         const { current } = scorecardsFor(w, f);
