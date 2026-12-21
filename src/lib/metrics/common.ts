@@ -55,6 +55,13 @@ export function sum(values: number[]): number {
 
 export const DAY_MS = 86_400_000;
 
+/**
+ * The ways some call logs can be read, named in every note on a figure that could differ by them (see
+ * dedupeActivities: one leg logged twice or separate legs; missed legs left out or counted by the session rule).
+ */
+export const CALL_LOG_READINGS =
+  "one call logged twice or separate calls; a missed leg answered on another phone or not; whose missed call it was, when a call rang several people and nobody answered";
+
 export function addMs(d: Date, ms: number): Date {
   return new Date(d.getTime() + ms);
 }

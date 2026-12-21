@@ -135,7 +135,7 @@ describe("the scoreboard adds up", () => {
     const label = new Map(board.columns.map((c) => [c.key, c.label]));
     const unclear = board.rows.flatMap((r) =>
       Object.entries(r.cells)
-        .filter(([, c]) => c?.color === "gray" && /call logs can't be told apart/.test(c.advice.note ?? ""))
+        .filter(([, c]) => c?.color === "gray" && /call logs can be read more than one way/.test(c.advice.note ?? ""))
         .map(([key, c]) => ({ repId: r.repId, key: key as (typeof board.columns)[number]["key"], points: c!.advice.lines.find((l) => l.label === "Points earned")?.value })),
     );
     expect(unclear.length).toBeGreaterThan(0);

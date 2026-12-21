@@ -226,12 +226,14 @@ export function factLine(f: Fact): string {
   return `${f.count.toLocaleString("en-US")} ${text}`;
 }
 
-function factText(facts: Fact[]): string {
-  return facts
-    .filter((f) => f.count > 0)
-    .slice(0, 3)
-    .map(factLine)
-    .join("; ");
+/** Whether a fact is shown: one with a count, or a range by how call logs are read (even from 0). */
+export function factShown(f: Fact): boolean {
+  return f.count > 0 || f.range === true;
+}
+
+/** The facts line: up to 3 facts with a count, then any range by how call logs are read (never left out for space). */
+export function factText(facts: Fact[]): string {
+  return [...facts.filter((f) => !f.range && f.count > 0).slice(0, 3), ...facts.filter((f) => f.range)].map(factLine).join("; ");
 }
 
 /** The team score panel's wording (lib/score-summary.ts). */

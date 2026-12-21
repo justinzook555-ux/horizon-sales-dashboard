@@ -6,7 +6,7 @@ import { dateTime, formatDelta, formatMeasure } from "@/lib/format";
 import { TIMING_LABELS, buildActionItems } from "@/lib/metrics/action-center";
 import { computeCalls } from "@/lib/metrics/calls";
 import { cohortRange, rangeForMetric } from "@/lib/metrics/cohort";
-import type { Scope } from "@/lib/metrics/common";
+import { CALL_LOG_READINGS, type Scope } from "@/lib/metrics/common";
 import { computeFollowUp } from "@/lib/metrics/follow-up";
 import { buildKpiCards, computeKpiRaw, kpiValue, type KpiCardData } from "@/lib/metrics/kpis";
 import { LEADERBOARDS, computeLeaderboard, isLeaderboardKey } from "@/lib/metrics/leaderboard";
@@ -20,7 +20,7 @@ import { formatKeySpan, type RangePreset } from "@/lib/time/ranges";
 import { parseFilterState, resolveFilters, type Filters, type SearchParams } from "./filters";
 import { decorateActions } from "./dashboard";
 import { getMetricDetail, isKpiKey, phoneOnlyText } from "./metric-detail";
-import { getScoreLeaderboard, factLine, isScoreBoardKey, scorecardsFor } from "./scorecard";
+import { getScoreLeaderboard, factLine, factShown, isScoreBoardKey, scorecardsFor } from "./scorecard";
 import { loadWorld, type World } from "./world";
 
 /**
@@ -173,7 +173,7 @@ function teamSection(rows: TeamRow[], total: TeamRow | null): ReportSection {
     note:
       "Team row combines everyone's records (not an average of rep percentages). Blank call figures mean no call data for the range." +
       ([...rows, ...(total ? [total] : [])].some((x) => Object.keys(x.provisional).length)
-        ? " Figures named under \"Provisional\" could differ: some call logs can't be told apart (one call logged twice, or separate calls)."
+        ? ` Figures named under "Provisional" could differ: some call logs can be read more than one way (${CALL_LOG_READINGS}).`
         : ""),
     columns: [
       { label: "Rep", unit: "text" },
@@ -336,7 +336,7 @@ function oneRepSection(cur: Scorecard, prev: Scorecard, repId: string): ReportSe
         resultText(m),
         scoreValue(k, p?.metrics[k].value ?? null),
         m.sample,
-        m.facts.filter((f) => f.count > 0).map(factLine).join("; "),
+        m.facts.filter(factShown).map(factLine).join("; "),
         m.judgedLabel ?? m.cohortLabel ?? "Selected range",
       ];
     }),
@@ -360,7 +360,7 @@ function metricRepsSection(cur: Scorecard, key: ScoreMetricKey, repIds: string[]
       .filter((r) => repIds.includes(r.repId))
       .map((r) => {
         const m = r.metrics[key];
-        return [r.name, scoreNumber(key, m.value), scoreNumber(key, m.target), resultText(m), m.sample, m.facts.filter((f) => f.count > 0).map(factLine).join("; ")];
+        return [r.name, scoreNumber(key, m.value), scoreNumber(key, m.target), resultText(m), m.sample, m.facts.filter(factShown).map(factLine).join("; ")];
       }),
   };
 }

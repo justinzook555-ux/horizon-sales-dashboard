@@ -43,7 +43,7 @@ export interface SpeedRow {
   businessHours: number | null;
   status: ContactStatus;
   sameDayDeadline: Date;
-  /** A call log on this lead can't be told apart from another (see MetricContext.uncertainCallIds): its result is provisional. */
+  /** A call log on this lead can be read more than one way (see MetricContext.uncertainCallIds): its result is provisional. */
   callLogsUnclear: boolean;
 }
 

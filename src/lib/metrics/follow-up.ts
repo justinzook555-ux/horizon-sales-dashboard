@@ -75,7 +75,7 @@ export interface FollowUpRow {
   legacyCallWithin14: boolean | null;
   /** Why only a phone call counts on this quote (from when), or null when emails count too. */
   phoneOnly: PhoneOnly | null;
-  /** A call log on this customer can't be told apart from another (see MetricContext.uncertainCallIds): its result is provisional. */
+  /** A call log on this customer can be read more than one way (see MetricContext.uncertainCallIds): its result is provisional. */
   callLogsUnclear: boolean;
 }
 

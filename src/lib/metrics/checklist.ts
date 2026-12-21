@@ -143,6 +143,21 @@ function genuine(a: Activity) {
   return !a.isAutomated && !a.isAdministrative;
 }
 
+/**
+ * The latest genuine touch. Of several at the same latest moment, the one with the highest id, so the
+ * line doesn't change with the order records were read in. That is a fixed pick, not a finding that it
+ * came last: the data can't tell. Only what the line shows depends on it; its time is the same either way.
+ */
+export function latestTouch(acts: readonly Activity[]): Activity | undefined {
+  let best: Activity | undefined;
+  for (const a of acts) {
+    if (!genuine(a)) continue;
+    const d = best ? a.occurredAt.getTime() - best.occurredAt.getTime() : 1;
+    if (d > 0 || (d === 0 && a.id > best!.id)) best = a;
+  }
+  return best;
+}
+
 const SF_ID = /^[a-zA-Z0-9]{15,18}$/;
 
 function linkFor(a: Activity, fallback: { object: string; id: string } | null): Evidence["link"] {
@@ -309,7 +324,7 @@ export function leadTask(ctx: MetricContext, lead: Lead): ChecklistTask | null {
     .filter((x): x is { a: Activity; at: Date } => x.at !== null)
     .sort((x, y) => x.at.getTime() - y.at.getTime())[0];
   const deadline = sameDayContactDeadline(lead.createdAt, ctx.cal, rules);
-  const last = acts.filter(genuine).at(-1);
+  const last = latestTouch(acts);
   const link = { object: "Lead", id: lead.id };
   const ignored = lead.status && rules.actionIgnoreLeadStatuses.some((s) => s.toLowerCase() === lead.status!.toLowerCase());
   const status: TaskStatus = contact ? "done" : ignored ? "closed" : "open";
@@ -388,8 +403,8 @@ export function returnCallTask(ctx: MetricContext, c: Activity): ChecklistTask |
       repId: c.ownerId,
       productLine: opp?.productLine ?? (lead ? leadProductLine(ctx, lead) : null),
       quoteValue: null,
-      lastActivityAt: (later.filter(genuine).at(-1) ?? c).occurredAt,
-      lastTouch: later.filter(genuine).at(-1) ?? c,
+      lastActivityAt: (latestTouch(later) ?? c).occurredAt,
+      lastTouch: latestTouch(later) ?? c,
       lastQuoteAt: null,
       stage: opp?.stage ?? lead?.status ?? null,
     },
@@ -428,7 +443,7 @@ export function returnCallTask(ctx: MetricContext, c: Activity): ChecklistTask |
 }
 
 function quoteBase(q: QuotedOpportunity, related: Activity[]): Base {
-  const last = related.filter(genuine).at(-1) ?? null;
+  const last = latestTouch(related) ?? null;
   return {
     recordType: "Opportunity",
     recordId: q.opp.id,

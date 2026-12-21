@@ -2,7 +2,7 @@ import type { Activity } from "@/lib/domain/types";
 import type { DateRange } from "@/lib/time/ranges";
 import { shortKey } from "@/lib/time/ranges";
 import { addDaysToKey, businessDaysInKeys, dateKeyInTz, isBusinessDay, isWithinBusinessHours } from "@/lib/time/calendar";
-import { inRange, ratio, type Coverage, type Ratio, type Scope } from "./common";
+import { CALL_LOG_READINGS, inRange, ratio, type Coverage, type Ratio, type Scope } from "./common";
 import { repsForVolume, type MetricContext } from "./context";
 import { clipToCallCoverage } from "./coverage";
 
@@ -204,7 +204,7 @@ export function computeCalls(ctx: MetricContext, scope: Scope, range: DateRange,
     bounds && bounds.low[k] !== bounds.high[k] ? `${bounds.low[k]} to ${bounds.high[k]} ${what}` : null;
   const talkSpan = bounds && bounds.low.talkSeconds !== bounds.high.talkSeconds ? talkMinutesSpan(bounds.low.talkSeconds, bounds.high.talkSeconds) : null;
   const provisionalNote = differs
-    ? `Provisional: some call logs can be read more than one way (one call logged twice or separate calls; a missed leg answered on another phone or not), and the data can't tell which. Any reading gives ${[span("outbound", "outbound"), span("inbound", "inbound"), span("missedOrVoicemailInbound", "missed or voicemail inbound"), talkSpan].filter(Boolean).join(", ") || "different call counts"}; rates and per-week figures change with them.`
+    ? `Provisional: some call logs can be read more than one way (${CALL_LOG_READINGS}), and the data can't tell which. Any reading gives ${[span("outbound", "outbound"), span("inbound", "inbound"), span("missedOrVoicemailInbound", "missed or voicemail inbound"), talkSpan].filter(Boolean).join(", ") || "different call counts"}; rates and per-week figures change with them.`
     : null;
   const notes = [
     coverage.note,

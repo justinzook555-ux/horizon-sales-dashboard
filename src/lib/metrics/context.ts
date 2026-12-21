@@ -2,7 +2,7 @@ import type { ChecklistOutcome } from "@/lib/data/checklist-types";
 import type { BusinessRules } from "@/lib/config/business-rules";
 import type { Activity, Dataset, Lead, Opportunity, Quote, SaleTransaction, SalesRep } from "@/lib/domain/types";
 import { calendarFromRules, dateKeyInTz, startOfDayInTz, type BusinessCalendar } from "@/lib/time/calendar";
-import type { Scope } from "./common";
+import { CALL_LOG_READINGS, type Scope } from "./common";
 import { normalizePhone } from "@/lib/phone";
 import { matchCallsByPhone, type PhoneMatchStats } from "./phone-match";
 
@@ -572,7 +572,8 @@ export function dedupeActivities(activities: Activity[], opts: DedupeReading = {
 
   // Every activity keeps its place in the input, a kept log its own place. (Before 21 Dec 2026, calls came
   // after all other activities, each where its first log was.) Uses that need an order sort by time; at the
-  // same moment this order stays unless the use breaks the tie (call-back proof takes the lower id first).
+  // same moment this order stays unless the use breaks the tie (call-back proof takes the lower id first; the last
+  // touch shown, the higher: see latestTouch).
   const out: Activity[] = [];
   let copiesRemoved = 0;
   let routedLegsRemoved = 0;
@@ -621,7 +622,7 @@ export function leadTouchedByUncertainCalls(ctx: MetricContext, leadId: string, 
 
 /** Shown with any figure a record of which is touched by uncertain call logs (see leadTouchedByUncertainCalls). */
 export const CALL_LOGS_UNCLEAR_NOTE =
-  "Provisional: some call logs here can't be told apart (one call logged twice, or separate calls), and a record could count differently depending on which.";
+  `Provisional: some call logs here can be read more than one way (${CALL_LOG_READINGS}), and a record could count differently depending on which.`;
 
 /** Adds CALL_LOGS_UNCLEAR_NOTE to a figure's coverage note when unclear. */
 export function withCallLogsNote<C extends { note: string | null }>(coverage: C, unclear: boolean): C {

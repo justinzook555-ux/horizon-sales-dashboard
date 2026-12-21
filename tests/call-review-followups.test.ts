@@ -9,7 +9,7 @@ import { dedupeActivities, type MetricContext } from "@/lib/metrics/context";
 import { computeLeaderboard, PROVISIONAL_BOARD_NOTE } from "@/lib/metrics/leaderboard";
 import { returnProof } from "@/lib/metrics/return-proof";
 import { measureScope, talkHoursRangeFact } from "@/lib/metrics/scorecard";
-import { factLine } from "@/lib/services/scorecard";
+import { factLine, factShown } from "@/lib/services/scorecard";
 import { REP_A, REP_B, call, ctx, et, lead, opp, range, rep } from "./helpers";
 
 vi.mock("server-only", () => ({}));
@@ -66,7 +66,7 @@ describe("talk-time ranges in words: two figures that round the same aren't show
     const one = leg({ id: "00T0000000W0002", ownerId: REP_A, direction: "outbound", occurredAt: at("2026-12-16", "12:00"), callKey: "S-W-PAIR", result: "connected", durationSeconds: pair, phoneNumber: "2155550312" });
     return world([base, one, { ...one, id: "00T0000000W0003" }, bCall]);
   }
-  const talkFacts = (c: MetricContext) => measureScope(c, only(REP_A), WEEK).talk_time.facts.filter((f) => f.count > 0).map(factLine);
+  const talkFacts = (c: MetricContext) => measureScope(c, only(REP_A), WEEK).talk_time.facts.filter(factShown).map(factLine);
 
   it.each([
     // pair length, lowest and highest talk seconds, the calls note's words, the score fact's words
@@ -97,7 +97,7 @@ describe("talk-time ranges in words: two figures that round the same aren't show
 
   it("the calls note in full, and no note when nothing is uncertain", () => {
     expect(computeCalls(talkWorld(75), only(REP_A), WEEK).coverage.note).toContain(
-      "Provisional: some call logs can be read more than one way (one call logged twice or separate calls; a missed leg answered on another phone or not), and the data can't tell which. Any reading gives 2 to 3 outbound, 11 to 13 talk minutes; rates and per-week figures change with them.",
+      "Provisional: some call logs can be read more than one way (one call logged twice or separate calls; a missed leg answered on another phone or not; whose missed call it was, when a call rang several people and nobody answered), and the data can't tell which. Any reading gives 2 to 3 outbound, 11 to 13 talk minutes; rates and per-week figures change with them.",
     );
     const plain = computeCalls(talkWorld(null), only(REP_A), WEEK);
     expect(plain).toMatchObject({ provisional: false, bounds: null, talkSeconds: 600 });

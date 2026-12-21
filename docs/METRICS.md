@@ -558,7 +558,12 @@ stands now, so it can't read 100% while open items remain.
   - Shown figures count them once (the log with a known outcome, answered
     first, then the most links, then the lower id). Where the other reading
     would change a call count or talk time, the figure says
-    "Provisional" and gives the other reading's numbers.
+    "Provisional" and gives the other reading's numbers. Such a range is
+    shown even when its low end is 0 ("0 to 1 outbound calls"), and is never
+    left out to keep a line short. When both ends round to the same figure
+    it says so ("about 12 talk minutes either way", "1.6 hours either
+    way"); talk under 3 minutes either way has no range at a tenth of an
+    hour, so the hours line shows none (the Calls note gives the minutes).
   - Counts and talk time only grow from "copies" to "separate legs", group
     by group, so every mix lies between the two readings. Outbound calls
     and talk time per week are scored only when both readings meet the
@@ -585,6 +590,10 @@ stands now, so it can't read 100% while open items remain.
     Otherwise the circle is gray ("Call logs unclear"). Talk after quote
     (not a score category) is only marked provisional. Drill-down rows,
     leaderboard figures and report columns are marked "*" or "Provisional".
+    Every such note, and the gray circle's, names the same readings: one
+    call logged twice or separate calls; a missed leg answered on another
+    phone or not; whose missed call it was, when a call rang several people
+    and nobody answered.
   - A call that comes out the same either way isn't flagged: e.g. a person's
     Stopped leg and their own answered leg (as copies, the Stopped log is a
     copy; as separate legs, it was answered elsewhere). This is checked by
@@ -606,7 +615,11 @@ stands now, so it can't read 100% while open items remain.
   placeholders ("Unknown", all zeros) and short values match nothing, not
   even each other. When the proof is in doubt (possibly the same call, a
   number too common to tell a customer, or logged on another customer's
-  record), the item stays open and says what to check. A listed call-back
+  record), the item stays open and says what to check. When two logs that
+  could prove it (or, with only doubtful ones, two to check) start at the
+  same moment, the one with the lower record id is named: a fixed pick, so
+  the item doesn't change with the order records are read in, not a finding
+  that it came first. A listed call-back
   item stands for another leg of the same call only when its log starts no
   earlier than that leg, carries the leg's number where it has a usable
   one, and names only records the leg names (a listed log with a number but
@@ -725,7 +738,11 @@ missed.
   the score"): the latest contact recorded with the customer on that
   line's records, with its date, e.g. "Last call · left a voicemail",
   "Last touch · Sequence email sent". If a quote went out after the last
-  contact, it shows "Quote sent".
+  contact, it shows "Quote sent". When several contacts share the latest
+  moment (e.g. calls logged by hand on a later day, which all count at the
+  end of their day), the line shows the one with the highest record id: a
+  fixed pick, so it doesn't change with the order records are read in. It
+  doesn't mean that one came last, and its time is the same either way.
 - **Email summaries** (the maintainer's decisions, 17 December 2026: show
   what was actually said, at no cost): when the last touch is a personal
   email (sent or received) or a logged call or conversation with notes, the

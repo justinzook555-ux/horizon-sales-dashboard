@@ -4,7 +4,7 @@ import { maxKey, minKey, monthsBetween, type DateRange } from "@/lib/time/ranges
 import { computeActionItems, periodWords } from "./action-items";
 import { computeCalls } from "./calls";
 import { cohortRange, judgedSpan } from "./cohort";
-import type { Scope } from "./common";
+import { CALL_LOG_READINGS, type Scope } from "./common";
 import type { MetricContext } from "./context";
 import { clipToCallCoverage } from "./coverage";
 import { computeFollowUp, quoteJudgedUnderEveryReading } from "./follow-up";
@@ -59,13 +59,15 @@ export const UNSCORED_HELP: Record<UnscoredReason, string> = {
   target_not_approved: "Not counted: the target is proposed but not approved yet.",
   no_data: "Not counted: no records for this period.",
   too_few: "Not counted: too few records to judge fairly.",
-  call_logs_unclear: "Not counted: some call logs can't be told apart (one call logged twice, or separate calls), and the result depends on which.",
+  call_logs_unclear: `Not counted: some call logs can be read more than one way (${CALL_LOG_READINGS}), and the result depends on which.`,
 };
 
 /** A supporting count from the underlying records, e.g. 12 "quotes missed the day-7 follow-up". */
 export interface Fact {
   count: number;
   text: string;
+  /** A range by how call logs are read (count is its low end): shown even when the low end is 0, and never left out to keep a line short. */
+  range?: true;
 }
 
 export interface Measured {
@@ -166,9 +168,12 @@ export function rateBounds<T>(
 export function talkHoursRangeFact(lowSeconds: number, highSeconds: number): Fact {
   const low = Math.round(lowSeconds / 360) / 10;
   const high = Math.round(highSeconds / 360) / 10;
+  // Both under 3 minutes: no range to show at a tenth of an hour ("0 hours either way" would mislead), so it
+  // stays a plain fact of 0, left out like any other.
+  if (low === high && low === 0) return { count: 0, text: "hours either way by how some call logs are read (the data can't tell)" };
   return low !== high
-    ? { count: low, text: `to ${high} hours by how some call logs are read (the data can't tell)` }
-    : { count: low, text: "hours either way by how some call logs are read (under 6 minutes apart; the data can't tell)" };
+    ? { count: low, text: `to ${high} hours by how some call logs are read (the data can't tell)`, range: true }
+    : { count: low, text: "hours either way by how some call logs are read (under 6 minutes apart; the data can't tell)", range: true };
 }
 
 /** A fact for a rate scored from a range: how many rows could count differently, and the range (widened to whole percents). */
@@ -178,6 +183,7 @@ function rangeFact(b: { low: number | null; high: number | null; uncertainItems:
     {
       count: b.uncertainItems,
       text: `${rows} could count differently by how some call logs are read (the data can't tell): every reading gives between ${Math.floor(b.low + 1e-9)}% and ${Math.ceil(b.high - 1e-9)}%`,
+      range: true,
     },
   ];
 }
@@ -499,7 +505,7 @@ export function measureScope(ctx: MetricContext, scope: Scope, range: DateRange)
         ? [
             { count: calls.outbound, text: `outbound calls in ${calls.businessDays} working days${weeklyAverage(calls.perWeek.outbound, calls.repCount)}` },
             ...(cb && cb.low.outbound !== cb.high.outbound
-              ? [{ count: cb.low.outbound, text: `to ${cb.high.outbound} outbound calls by how some call logs are read (the data can't tell)` }]
+              ? [{ count: cb.low.outbound, text: `to ${cb.high.outbound} outbound calls by how some call logs are read (the data can't tell)`, range: true as const }]
               : []),
           ]
         : [],

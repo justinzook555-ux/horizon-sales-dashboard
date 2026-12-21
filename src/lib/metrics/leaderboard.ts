@@ -1,6 +1,6 @@
 import type { DateRange } from "@/lib/time/ranges";
 import { callFigureDiffers, computeCalls } from "./calls";
-import type { Scope } from "./common";
+import { CALL_LOG_READINGS, type Scope } from "./common";
 import type { MetricContext } from "./context";
 import { computeEngagement } from "./engagement";
 import { computeFollowUp } from "./follow-up";
@@ -69,7 +69,7 @@ interface Measured {
 
 /** Shown under a board when any figure on it is provisional. */
 export const PROVISIONAL_BOARD_NOTE =
-  "* Provisional: some call logs can't be told apart (one call logged twice, or separate calls), so this figure, and its place in the ranking, could differ.";
+  `* Provisional: some call logs can be read more than one way (${CALL_LOG_READINGS}), so this figure, and its place in the ranking, could differ.`;
 
 /**
  * The only boards outside the scorecard that the Leaderboard page shows, and so

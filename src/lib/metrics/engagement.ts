@@ -30,7 +30,7 @@ export interface EngagementRow {
   types: EngagementType[];
   windowClosed: boolean;
   legacyAnyCall: boolean | null;
-  /** A call log on this customer can't be told apart from another (see MetricContext.uncertainCallIds): its result is provisional. */
+  /** A call log on this customer can be read more than one way (see MetricContext.uncertainCallIds): its result is provisional. */
   callLogsUnclear: boolean;
 }
 
