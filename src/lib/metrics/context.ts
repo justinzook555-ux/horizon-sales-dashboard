@@ -799,13 +799,12 @@ export function buildContext(dataset: Dataset, allReps: SalesRep[], rules: Busin
     const set = anyCall ? anyLog : evidence;
     return (set.keys.size > 0 || set.phones.size > 0) && (keys.some((k) => set.keys.has(k)) || phones.some((list) => (list ?? []).some((p) => set.phones.has(normalizePhone(p) ?? ""))));
   };
-  // The other reading of calls with several logs for one person: every log its own leg.
-  const separate = ambiguousCallCopies > 0 ? dedupeActivities(dataset.activities, { separateLegs: true, customerOf }).kept : activities;
   // Calls logged with nothing attached are linked by their phone number where it identifies the customer.
   const phone = matchCallsByPhone(activities, dataset.leads, dataset.opportunities);
   // Logs left out of the figures get the links their number would give them if counted (for their call backs only;
   // the match counts above are the counted calls').
-  const leftOut = removedCallLegs.size ? matchCallsByPhone(dataset.activities.filter((a) => a.kind === "call" && removedCallLegs.has(a.id)), dataset.leads, dataset.opportunities) : null;
+  const leftOutLogs = removedCallLegs.size ? dataset.activities.filter((a) => a.kind === "call" && removedCallLegs.has(a.id)) : [];
+  const leftOut = removedCallLegs.size ? matchCallsByPhone(leftOutLogs, dataset.leads, dataset.opportunities) : null;
   const phoneLinks = (a: Activity): string[] => phone.keysByActivity.get(a.id) ?? leftOut?.keysByActivity.get(a.id) ?? [];
   const returnKeys = (a: Activity): string[] =>
     phone.sharedByActivity.has(a.id) || leftOut?.sharedByActivity.has(a.id) ? activityKeys(a) : [...activityKeys(a), ...phoneLinks(a)];
@@ -904,7 +903,58 @@ export function buildContext(dataset: Dataset, allReps: SalesRep[], rules: Busin
 
   // --- Calls by included reps ---
   const calls = activities.filter((a) => a.kind === "call" && repById.has(a.ownerId));
-  const callsAsSeparateLegs = separate === activities ? calls : separate.filter((a) => a.kind === "call" && repById.has(a.ownerId));
+  // The other readings, by included reps. A call's logs don't affect any other call's (see dedupeActivities), and a
+  // call none of whose logs the counted reading left out reads the same either way, so only the calls with a log left
+  // out (for the reason the reading changes) are read again; every other call keeps the counted reading's logs.
+  // Matching logs across readings by id needs each stored call log to have its own id (the database's key ensures it).
+  let callIdsUnique: boolean | undefined;
+  const wholeReading = (reading: DedupeReading) =>
+    dedupeActivities(dataset.activities, { ...reading, customerOf }).kept.filter((a) => a.kind === "call" && repById.has(a.ownerId));
+  const otherReading = (reading: DedupeReading, changes: (why: RemovedCallLeg) => boolean): Activity[] => {
+    if (callIdsUnique === undefined) {
+      const ids = new Set<string>();
+      let n = 0;
+      for (const a of dataset.activities) {
+        if (a.kind !== "call") continue;
+        ids.add(a.id);
+        n++;
+      }
+      callIdsUnique = ids.size === n;
+    }
+    if (!callIdsUnique) return wholeReading(reading);
+    const sessions = new Set<string>();
+    const groups = new Set<string>();
+    for (const a of leftOutLogs) {
+      if (!changes(removedCallLegs.get(a.id)!)) continue;
+      if (a.callKey) sessions.add(a.callKey);
+      else groups.add(copyGroupKey(a));
+    }
+    // Every log of those calls, in input order, read again.
+    const changed = dataset.activities.filter((a) => a.kind === "call" && (a.callKey ? sessions.has(a.callKey) : groups.size > 0 && groups.has(copyGroupKey(a))));
+    const reread = dedupeActivities(changed, { ...reading, customerOf }).kept;
+    // All three lists keep input order, so they are merged in one pass.
+    const out: Activity[] = [];
+    let c = 0;
+    let k = 0;
+    let r = 0;
+    for (const a of dataset.activities) {
+      if (a.kind !== "call") continue;
+      const counted = c < calls.length && calls[c].id === a.id;
+      if (k < changed.length && changed[k] === a) {
+        k++;
+        if (counted) c++;
+        if (r < reread.length && reread[r].id === a.id) {
+          if (repById.has(a.ownerId)) out.push(reread[r]);
+          r++;
+        }
+      } else if (counted) out.push(calls[c++]);
+    }
+    // Never expected with unique ids; if the lists ever fall out of step, the whole reading instead.
+    if (c !== calls.length || k !== changed.length || r !== reread.length) return wholeReading(reading);
+    return out;
+  };
+  // Every log its own leg (the other reading of calls with several logs for one person).
+  const callsAsSeparateLegs = ambiguousCallCopies > 0 ? otherReading({ separateLegs: true }, (why) => why === "copy") : calls;
   // Calls needing a call back only under another reading: listed "check first" and never scored.
   //  - a log counted only if one person's logs are separate legs (in the separate-legs reading only);
   //  - a missed leg the session rule left out (a shared session id with an answered, voicemail or
@@ -975,9 +1025,7 @@ export function buildContext(dataset: Dataset, allReps: SalesRep[], rules: Busin
   const uncertain = ambiguousCallCopies > 0 || routedMissedLegs.length > 0;
   const routedIds = new Set(routedMissedLegs.map((a) => a.id));
   const callsLow = routedIds.size ? calls.filter((c) => !routedIds.has(c.id)) : calls;
-  const callsHigh = uncertain
-    ? dedupeActivities(dataset.activities, { separateLegs: true, keepAllLegs: true, customerOf }).kept.filter((a) => a.kind === "call" && repById.has(a.ownerId))
-    : calls;
+  const callsHigh = uncertain ? otherReading({ separateLegs: true, keepAllLegs: true }, () => true) : calls;
   const callReadingDiffs = new Map<string, number[]>();
   if (callsHigh !== callsLow) {
     const inLow = new Set(callsLow.map((c) => c.id));

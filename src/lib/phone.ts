@@ -1,3 +1,7 @@
+/** Numbers already cleaned up (by text as written); emptied when full, so it never grows without limit. */
+const cleaned = new Map<string, string | null>();
+const MAX_CLEANED = 100_000;
+
 /**
  * Phone numbers, compared as 10-digit North American numbers.
  *
@@ -10,6 +14,17 @@
  * is ignored rather than guessed.
  */
 export function normalizePhone(v: unknown): string | null {
+  if (typeof v !== "string") return cleanPhone(v);
+  // The same numbers come up again and again (every call to a customer), so each is cleaned up once.
+  const known = cleaned.get(v);
+  if (known !== undefined) return known;
+  if (cleaned.size >= MAX_CLEANED) cleaned.clear();
+  const p = cleanPhone(v);
+  cleaned.set(v, p);
+  return p;
+}
+
+function cleanPhone(v: unknown): string | null {
   if (v === null || v === undefined) return null;
   const s = String(v).trim();
   if (!s) return null;

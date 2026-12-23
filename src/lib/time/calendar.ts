@@ -63,17 +63,38 @@ function timeFormatter(tz: string) {
   return f;
 }
 
+// The same instants are converted again and again (each call, for every figure and period), so each instant's date
+// and time of day in a timezone are worked out once. Emptied when full, so they never grow without limit.
+const MAX_REMEMBERED = 200_000;
+const keysByTz = new Map<string, Map<number, string>>();
+const minutesByTz = new Map<string, Map<number, number>>();
+
+function remembered<T>(byTz: Map<string, Map<number, T>>, d: Date, tz: string, work: () => T): T {
+  if (!(d instanceof Date)) return work();
+  let known = byTz.get(tz);
+  if (!known) byTz.set(tz, (known = new Map()));
+  const t = d.getTime();
+  const v = known.get(t);
+  if (v !== undefined) return v;
+  const out = work();
+  if (known.size >= MAX_REMEMBERED) known.clear();
+  known.set(t, out);
+  return out;
+}
+
 /** Local calendar date of an instant in the given timezone. */
 export function dateKeyInTz(d: Date, tz: string): string {
-  return keyFormatter(tz).format(d);
+  return remembered(keysByTz, d, tz, () => keyFormatter(tz).format(d));
 }
 
 /** Minutes since local midnight of an instant in the given timezone. */
 export function minutesOfDayInTz(d: Date, tz: string): number {
-  const parts = timeFormatter(tz).formatToParts(d);
-  const h = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
-  const m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
-  return (h % 24) * 60 + m;
+  return remembered(minutesByTz, d, tz, () => {
+    const parts = timeFormatter(tz).formatToParts(d);
+    const h = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+    const m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+    return (h % 24) * 60 + m;
+  });
 }
 
 export function parseKey(key: string): { y: number; m: number; d: number } {
