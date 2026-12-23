@@ -187,6 +187,15 @@ interface TableSpec {
    * once rather than sorting it for every page.
    */
   oneIdPass?: true;
+  /**
+   * Read changes in saved-time order (synced_at, then id) instead of Id
+   * order. In Id order, the database answered "rows saved since" for the
+   * busiest table (activities) by going through the whole table, which hit
+   * its time limit after syncs and left the dashboard's figures a sync
+   * behind. In saved-time order it walks the activities_synced index from
+   * the cutoff and reads only the rows saved since.
+   */
+  changesByTime?: true;
   /** The same filters as the full read, for one row. */
   keep: (r: Row) => boolean;
 }
@@ -329,6 +338,7 @@ export class SupabaseRepository implements DataRepository {
         changedExtra: `is_deleted.eq.true,${sequences.or}`,
         // The busiest table: smaller pieces, read side by side.
         sliceMonths: 1,
+        changesByTime: true,
         keep: (r) => !isDeletedRow(r) && onOrAfter(r, "occurred_at", activitiesFrom) && sequences.keep(r),
       },
       // QuickBooks dates have no time, so this one is read whole (it is small).
@@ -526,6 +536,26 @@ export class SupabaseRepository implements DataRepository {
   /** Rows saved since `sinceIso`, deleted ones included (so they can be dropped). */
   private async readChanged(db: ReturnType<typeof supabaseAdmin>, spec: TableSpec, sinceIso: string): Promise<Row[]> {
     const columns = spec.columns === "*" ? "*" : `${spec.columns}, is_deleted`;
+    if (spec.changesByTime) {
+      // Paging by saved time needs that column; it is dropped again so the
+      // rows kept are the same as before.
+      const extraTime = columns !== "*" && !columns.split(",").some((c) => c.trim() === "synced_at");
+      const rows = await readLimiter(() =>
+        fetchAllByTime<Row>("synced_at", (step, size) => {
+          let q = db.from(spec.table).select(extraTime ? `${columns}, synced_at` : columns).gte("synced_at", sinceIso);
+          if (spec.changedExtra) q = q.or(spec.changedExtra);
+          if (step && "gte" in step) q = q.gte("synced_at", step.gte);
+          if (step && "gt" in step) q = q.gt("synced_at", step.gt);
+          if (step && "eq" in step) {
+            q = q.eq("synced_at", step.eq);
+            if (step.afterId) q = q.gt("id", step.afterId);
+          }
+          return q.order("synced_at").order("id").limit(size).returns<Row[]>();
+        }),
+      );
+      if (extraTime) for (const r of rows) delete r.synced_at;
+      return rows;
+    }
     return readLimiter(() =>
       fetchAllAfterId<Row>((after, size) => {
         let q = db.from(spec.table).select(columns).gte("synced_at", sinceIso);

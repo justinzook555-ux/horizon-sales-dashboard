@@ -14,7 +14,7 @@ vi.mock("server-only", () => ({}));
 // the dashboard's loader makes.
 // ---------------------------------------------------------------------------
 const db: Record<string, Row[]> = {};
-const queries: { table: string; changesOnly: boolean }[] = [];
+const queries: { table: string; changesOnly: boolean; order: string }[] = [];
 
 const cmp = (a: unknown, b: unknown) => {
   const as = String(a);
@@ -138,7 +138,7 @@ class FakeQuery {
     };
     const rows = (db[this.table] ?? []).filter((r) => this.tests.every((t) => t(r))).sort(byKeys);
     if (["sf_leads", "sf_opportunities", "sf_quotes", "activities", "sales_transactions"].includes(this.table) && this.max > 1) {
-      queries.push({ table: this.table, changesOnly: this.changesOnly });
+      queries.push({ table: this.table, changesOnly: this.changesOnly, order: keys.join(",") });
     }
     const pick = (r: Row): Row => {
       if (this.columns === "*") return { ...r };
@@ -342,6 +342,44 @@ describe("dashboard data: refreshing only what changed", () => {
     expect(refreshed.leads.map((l) => l.id).sort()).toEqual(["00Q1", "00Q2", "00Q3", "00Q5"]);
     expect(refreshed.opportunities.find((o) => o.id === "0062")).toMatchObject({ isWon: true, stage: "Order" });
     expect(refreshed.sales.map((s) => [s.id, s.repId])).toEqual([["inv2", "rep2"]]);
+  });
+
+  it("reads changed activities in saved-time order: 2,600 changes, 1,300 saved at one moment, none missed or repeated; other tables keep Id order", async () => {
+    useQuickBooks = true;
+    const repo = new SupabaseRepository();
+    await repo.getDataset(since);
+
+    later(15);
+    // A big sync: 1,300 activities saved at one moment (more than a page), then
+    // 1,300 more over three moments, with ids in no particular order.
+    for (let i = 0; i < 2600; i++) {
+      if (i === 1300) later(1);
+      if (i > 1300 && i % 433 === 0) clock += 7;
+      vi.setSystemTime(clock);
+      db.activities.push(act(`00TC${String((i * 7919) % 2600).padStart(4, "0")}`, "2026-12-15T15:05:00Z"));
+    }
+    Object.assign(db.activities[0], { is_deleted: true, synced_at: stamp() }); // removed in Salesforce
+    Object.assign(db.sf_opportunities[1], { stage: "Order", synced_at: stamp() });
+
+    queries.length = 0;
+    const refreshed = await repo.getDataset(since);
+    const changes = queries.filter((q) => q.changesOnly);
+    expect(changes).toHaveLength(queries.length);
+    const actQueries = changes.filter((q) => q.table === "activities");
+    expect(actQueries.length).toBeGreaterThan(3); // several pages, one of them inside the run of equal times
+    expect(new Set(actQueries.map((q) => q.order))).toEqual(new Set(["synced_at,id"]));
+    expect(new Set(changes.filter((q) => q.table !== "activities").map((q) => q.order))).toEqual(new Set(["id"]));
+
+    const ids = refreshed.activities.map((a) => a.id);
+    expect(ids.filter((id) => id.startsWith("00TC"))).toHaveLength(2600);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).not.toContain("00T1");
+    // The rows kept are the same as a full read's: no extra column for paging.
+    expect([...rawStore.get()!.tables.activities.values()].some((r) => "synced_at" in r)).toBe(false);
+
+    rawStore.clear();
+    const full = await repo.getDataset(since);
+    expect(norm(refreshed)).toEqual(norm(full));
   });
 
   it("does a full read again after six hours, and when QuickBooks is switched on", async () => {
