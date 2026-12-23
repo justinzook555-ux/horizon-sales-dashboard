@@ -111,7 +111,7 @@ export interface FollowUpResult {
   excludedBeforeCoverage: number;
   coverage: Coverage;
   rows: FollowUpRow[];
-  /** Some row is provisional (callLogsUnclear): figures here are provisional and not scored. */
+  /** Some row is provisional (callLogsUnclear): figures here are provisional (the circle is still judged on them). */
   callLogsUnclear: boolean;
 }
 

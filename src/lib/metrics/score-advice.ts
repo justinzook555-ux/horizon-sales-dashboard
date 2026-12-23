@@ -1,7 +1,7 @@
 import { SCORE_METRIC_DEFS, type ScoreMetricKey } from "@/lib/config/scorecard";
 import { actionItemShares, circleNumber, dayText, durationText, targetText } from "@/lib/scoreboard";
 import { CALL_LOG_READINGS } from "./common";
-import { attainmentOf, type ActionItemList, type MeasureDetail, type MetricScore, type UnscoredReason } from "./scorecard";
+import { attainmentOf, readingsDisagree, type ActionItemList, type MeasureDetail, type MetricScore, type UnscoredReason } from "./scorecard";
 
 /**
  * What a circle means and, when it is red, what would turn it green: worked
@@ -128,8 +128,17 @@ function closedText(m: MetricScore): string {
   return "This period has ended, so this result can't change.";
 }
 
+/** Said on a red or green circle whose result another reading of the call logs would change. */
+export const READINGS_DIFFER_NOTE = `Judged on the number shown. Some call logs can be read more than one way (${CALL_LOG_READINGS}), and another reading would give a different result.`;
+
 /** Advice for one circle. `name` is the salesperson's display name (for the title only). */
 export function adviseCircle(m: MetricScore, ctx: AdviceContext): CircleAdvice {
+  const advice = adviseJudged(m, ctx);
+  if (m.point === null || !readingsDisagree(SCORE_METRIC_DEFS[m.key], m, m.target)) return advice;
+  return { ...advice, note: advice.note ? `${advice.note} ${READINGS_DIFFER_NOTE}` : READINGS_DIFFER_NOTE };
+}
+
+function adviseJudged(m: MetricScore, ctx: AdviceContext): CircleAdvice {
   const key = m.key;
   const def = SCORE_METRIC_DEFS[key];
   const base: CircleAdvice = { state: "excluded", lines: [], action: null, more: null, note: null, final: null, needed: null, unit: null, when: null };

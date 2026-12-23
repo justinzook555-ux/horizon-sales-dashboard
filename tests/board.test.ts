@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Viewer } from "@/lib/auth/permissions";
 import { ACTION_TEXT } from "@/lib/metrics/action-center";
+import { READINGS_DIFFER_NOTE } from "@/lib/metrics/score-advice";
 import { percentText } from "@/lib/scoreboard";
 
 /**
@@ -122,27 +123,27 @@ describe("the scoreboard adds up", () => {
     for (const i of ac.items) if (i.daysOverdue !== null) expect(i.timing).toBe("overdue");
   });
 
-  it("keeps every category on the sample board when only some records' call logs are unclear: a cell is scored when every reading agrees, and gray with the reason (never 'Could earn') when they don't", async () => {
+  it("keeps every category on the sample board when some records' call logs are unclear: every such cell is judged red or green on the number shown and says another reading would differ; none is gray for call logs (management decision, 23 Dec 2026)", async () => {
     const sp = { range: "last_30_days" };
     const { board } = await getTeamScorecard(admin, sp);
-    const ac = await getActionCenter(admin, sp);
     const evidence = ["first_contact", "follow_up", "talk_before_quote"] as const;
-    // Positive: each evidence category is on the board, with scored (red or green) cells.
+    // Each evidence category is on the board, with scored (red or green) cells.
     expect(board.columns.map((c) => c.key)).toEqual(expect.arrayContaining([...evidence]));
     for (const key of evidence) expect(board.rows.some((r) => ["red", "green"].includes(r.cells[key]?.color ?? ""))).toBe(true);
-    // Negative: where the lowest and highest reading land on different sides of the target, the cell is gray,
-    // says why, counts no point, and no row offers to earn it.
-    const label = new Map(board.columns.map((c) => [c.key, c.label]));
-    const unclear = board.rows.flatMap((r) =>
-      Object.entries(r.cells)
-        .filter(([, c]) => c?.color === "gray" && /call logs can be read more than one way/.test(c.advice.note ?? ""))
-        .map(([key, c]) => ({ repId: r.repId, key: key as (typeof board.columns)[number]["key"], points: c!.advice.lines.find((l) => l.label === "Points earned")?.value })),
-    );
+    const cells = board.rows.flatMap((r) => Object.values(r.cells)).filter((c) => c !== undefined);
+    // No circle is gray because of how call logs are read.
+    expect(cells.filter((c) => c.color === "gray" && /call logs can be read more than one way/.test(c.advice.note ?? ""))).toEqual([]);
+    expect(board.team.exclusion ?? "").not.toMatch(/call logs/);
+    // Where the lowest and highest reading land on different sides of the target, the cell is judged on the number
+    // shown, counts its point, and says another reading would give a different result.
+    const unclear = cells.filter((c) => (c.advice.note ?? "").includes(READINGS_DIFFER_NOTE));
     expect(unclear.length).toBeGreaterThan(0);
-    for (const u of unclear) {
-      expect(u.points).toBe("Not counted");
-      expect(ac.items.filter((i) => i.repId === u.repId && i.category === label.get(u.key) && i.couldEarn)).toEqual([]);
+    for (const c of unclear) {
+      expect(["red", "green"]).toContain(c.color);
+      expect(c.advice.lines.find((l) => l.label === "Points earned")?.value).toBe(c.color === "green" ? "1/1" : "0/1");
     }
+    // Cells every reading agrees on carry no such note.
+    expect(cells.filter((c) => c.color !== "gray" && !(c.advice.note ?? "").includes(READINGS_DIFFER_NOTE)).length).toBeGreaterThan(0);
   });
 
   it("puts each Action Center row in the group of the action it shows", async () => {

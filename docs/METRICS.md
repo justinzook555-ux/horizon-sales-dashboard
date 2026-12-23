@@ -87,11 +87,19 @@ white check, red with a white X, plain gray when not counted. The small
 arrow beside each heading sorts the board by that column.
 
 - **Green** = target met, 1 point. **Red** = missed, 0 points. **Gray** =
-  not counted (too few records, no records, no approved target, the
-  category isn't verified, or call logs that can be read more than one way
-  would change the result, see section 7). Gray circles are left out of both
-  the points earned and the points possible; they are never a miss. The
-  header says why, e.g. "2 excluded due to unclear call logs • 46 counted".
+  not counted (too few records, no records, no approved target, or the
+  category isn't verified). Gray circles are left out of both the points
+  earned and the points possible; they are never a miss. The header says
+  why, e.g. "2 excluded due to insufficient data • 46 counted".
+- **Unclear call logs never make a circle gray** (management decision,
+  23 Dec 2026). When some call logs can be read
+  more than one way and another reading would give a different result
+  (section 7), the circle is judged on the number shown under it, which
+  follows the call-counting rules above (for example, logs that may be
+  copies of one call count once). Its hover adds: "Judged on the number
+  shown. Some call logs can be read more than one way (…), and another
+  reading would give a different result." The range stays on the records
+  list and reports.
 - **Possible points** = salespeople × categories counting (for example
   8 × 6 = 48). **Counted** = green + red. **Score** = earned ÷ counted.
 - **Team goal** (default 90%): points needed = earned rounded *up* to
@@ -392,9 +400,10 @@ stands now, so it can't read 100% while open items remain.
   under some reading only, with no item for it, is unclear from the
   period's start less the 7-day missed-call look-back to the period's end.
   The figure is then a range, from every unclear item not done to every one
-  done. It is scored only when both ends give the same result and the clear
-  items alone reach the minimum; otherwise the circle is gray ("Call logs
-  unclear").
+  done. The circle is judged on the figure shown; when the two ends fall on
+  different sides of the target, or the clear items alone don't reach the
+  minimum, its hover says another reading would give a different result
+  (management decision, 23 Dec 2026: no gray circles for call logs).
 - **Empty list:** no figure (not 0%, not 100%); the circle isn't counted.
 - **Today, early in the day:** items due later today are on the list as
   "due later", so the figure starts low and rises as the day's work is
@@ -572,9 +581,10 @@ stands now, so it can't read 100% while open items remain.
     rows, the biggest gaps, metric pages and both exports show the same line.
   - Counts and talk time only grow from "copies" to "separate legs", group
     by group, so every mix lies between the two readings. Outbound calls
-    and talk time per week are scored only when both readings meet the
-    target, or both miss it; otherwise the category shows "Call logs
-    unclear" and isn't scored. Ratios (e.g. the inbound answer rate) don't
+    and talk time per week are judged on the figure shown (copies counted
+    once); when the two readings fall on different sides of the target, the
+    circle's hover says so (management decision, 23 Dec 2026; before that
+    such a circle was gray, "Call logs unclear"). Ratios (e.g. the inbound answer rate) don't
     lie between the readings (a mix can cross a bar both readings miss), so
     they are only marked provisional, never bounded this way.
   - Same-day contact, follow-up, talk before quote and Action items done
@@ -582,25 +592,27 @@ stands now, so it can't read 100% while open items remain.
     is unclear when any log of such a call (any leg of its session) is
     attached to it or has one of its phone numbers. The rate is then a
     range: from every unclear record judged and failed to every one judged
-    and passed. It is scored only when both ends meet the target, or both
-    miss it, and the records judged under every reading reach the minimum
-    sample. Those are the clear ones plus the unclear ones every reading
-    still judges: a lead whose same-day deadline has passed (reached or
+    and passed. The circle is judged on the rate shown. The readings
+    disagree when one end meets the target and the other misses it, or when
+    the records judged under every reading don't reach the minimum sample;
+    the circle's hover then says another reading would give a different
+    result. Those records are the clear ones plus the unclear ones every
+    reading still judges: a lead whose same-day deadline has passed (reached or
     overdue either way, while at or before the deadline an unreached lead
     is still pending); every quote, for talk before quote; and a follow-up
     quote whose windows have all ended, at least one of them before the
     quote closed (or it is still open), counting windows that start after
     the close as not applicable. That last rule is cautious: a quote a
     certain email keeps judged, or one closed while a window was still
-    open, isn't counted as judged under every reading even when it is.
-    Otherwise the circle is gray ("Call logs unclear"). Talk after quote
+    open, isn't counted as judged under every reading even when it is. Talk after
+    quote
     (not a score category) is only marked provisional. Drill-down rows,
     leaderboard figures and report columns are marked "*" or "Provisional".
     On a detail page and in a detail export, a note under each table with a
     marked rep or customer row says what the mark means, and no other table
     has one (the call list marks no call); on the Calls page a rep's note
     says "see above" only when the readings are named above.
-    Every such note, and the gray circle's, names the same readings: one
+    Every such note, and the circle's hover, names the same readings: one
     call logged twice or separate calls; a missed leg answered on another
     phone or not; whose missed call it was, when a call rang several people
     and nobody answered.

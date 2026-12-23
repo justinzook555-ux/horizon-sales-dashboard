@@ -230,7 +230,7 @@ export function computeActionItems(ctx: MetricContext, scope: Scope, range: Pick
     const on = onPeriodList(o, countsOn(o, tz), period);
     if (!on) continue;
     if (scope.productLine !== null && !matchesProductLine(scope, productLineOf(ctx, o))) continue;
-    // Could count differently by how uncertain call logs are read (including a call back left out below): not scored.
+    // Could count differently by how uncertain call logs are read (including a call back left out below): provisional, though the circle is judged on the figure shown.
     // (A call back that may be part of the same call counts here even when no other log is uncertain.)
     const unsure = touchesUncertainCalls(ctx, o);
     if (unsure) {

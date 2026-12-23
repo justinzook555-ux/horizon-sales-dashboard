@@ -97,22 +97,28 @@ export interface Measured {
    * between its lowest and highest amount independently, so every mix of
    * readings lies between them. Rates (first contact, follow-up, action
    * items, talk before quote): see rateBounds; fewestItems is the fewest rows
-   * any reading judges. Scored only when both ends give the same result.
+   * any reading judges. The circle is judged on the value shown either way
+   * (see judge); its hover says when the ends disagree.
    * Undefined or null otherwise.
    */
   bounds?: { low: number | null; high: number | null; fewestItems?: number } | null;
   /**
    * A record this value judges could gain or lose call evidence depending on
-   * how uncertain call logs are read, and no bound is claimed: not scored.
+   * how uncertain call logs are read, and no bound is claimed. Judged on the
+   * value shown; its hover says another reading could differ.
    */
   callLogsUnclear?: boolean;
 }
 
-/** The result could differ by how uncertain call logs are read (see Measured). */
+/**
+ * The result could differ by how uncertain call logs are read (see Measured).
+ * It no longer keeps a circle from being judged (see judge): it decides
+ * whether the circle's hover says another reading could give a different result.
+ */
 export function readingsDisagree(def: ScoreMetricDef, m: Measured, target: number | null): boolean {
   if (m.callLogsUnclear) return true;
   if (!m.bounds) return false;
-  // Too few to judge under some reading: not scored under every reading.
+  // Too few to judge under some reading.
   if (m.bounds.fewestItems !== undefined && m.bounds.fewestItems < m.minimum) return true;
   // Higher is better for every count scored this way, so attainment only rises from low to high.
   const met = (v: number | null) => (attainmentOf(def, v, target) ?? 0) >= 1;
@@ -663,13 +669,12 @@ export function unscoredReason(m: Measured, target: PeriodTarget, verified: bool
 
 export function judge(def: ScoreMetricDef, m: Measured, target: PeriodTarget, verified: boolean, periodTarget: number | null = null): MetricScore {
   const attainment = attainmentOf(def, m.value, target.value);
-  let reason = unscoredReason(m, target, verified);
-  let point: 0 | 1 | null = reason ? null : (attainment ?? 0) >= 1 ? 1 : 0;
-  // Scored only when every reading of uncertain call logs gives the same result.
-  if (point !== null && readingsDisagree(def, m, target.value)) {
-    reason = "call_logs_unclear";
-    point = null;
-  }
+  const reason = unscoredReason(m, target, verified);
+  // Judged on the value shown, also when some call logs can be read more than
+  // one way and another reading would give a different result: a circle is
+  // never gray because of call logs (management decision, 23 Dec 2026). The
+  // hover says so (score-advice.ts).
+  const point: 0 | 1 | null = reason ? null : (attainment ?? 0) >= 1 ? 1 : 0;
   return {
     ...m,
     key: def.key,
@@ -733,7 +738,7 @@ export function computeScorecard(ctx: MetricContext, targets: TargetRecord[], op
       const scored = repScores.filter((r) => r.metrics[k].point !== null);
       const met = scored.filter((r) => r.metrics[k].point === 1).length;
       const on = enabled.has(k);
-      const usable = scored.length > 0 && team.available && team.value !== null && team.sample >= team.minimum && !readingsDisagree(def, team, teamTarget);
+      const usable = scored.length > 0 && team.available && team.value !== null && team.sample >= team.minimum;
       const category: CategoryScore = {
         key: k,
         team,

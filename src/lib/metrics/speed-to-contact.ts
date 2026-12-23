@@ -63,7 +63,7 @@ export interface SpeedResult {
   excludedBeforeCoverage: number;
   coverage: Coverage;
   rows: SpeedRow[];
-  /** Some row is provisional (callLogsUnclear): figures here are provisional and not scored. */
+  /** Some row is provisional (callLogsUnclear): figures here are provisional (the circle is still judged on them). */
   callLogsUnclear: boolean;
 }
 

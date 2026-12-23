@@ -60,7 +60,7 @@ describe("both readings of one person's several logs", () => {
     expect(dedupeActivities([one, two], { separateLegs: true }).kept.map((a) => a.id).sort()).toEqual([one.id, two.id]);
   });
 
-  it("outbound calls and talk time are scored only when both readings, and so every mix, give the same result", () => {
+  it("outbound calls and talk time are judged on the number shown, also when the readings disagree (management decision, 23 Dec 2026: no gray circles for call logs)", () => {
     const one = leg({ id: "00T0000000M0011", ownerId: REP_A, direction: "outbound", occurredAt: at("2026-12-16", "12:00"), callKey: "S-SCORE", result: "connected", durationSeconds: 1800 });
     const two = { ...one, id: "00T0000000M0012" };
     const c = ctx({ activities: [one, two] }, asOf, {}, ROSTER);
@@ -72,13 +72,17 @@ describe("both readings of one person's several logs", () => {
     const def = SCORE_METRIC_DEFS.outbound_calls;
     expect(judge(def, m.outbound_calls, approved(1), true)).toMatchObject({ point: 1, reason: null }); // both meet it
     expect(judge(def, m.outbound_calls, approved(3), true)).toMatchObject({ point: 0, reason: null }); // both miss it
-    expect(judge(def, m.outbound_calls, approved(1.5), true)).toMatchObject({ point: null, reason: "call_logs_unclear" }); // they disagree
+    expect(readingsDisagree(def, m.outbound_calls, 1.5)).toBe(true);
+    // They disagree: judged on the number shown (1 a week, the copies counted once), so missed.
+    expect(judge(def, m.outbound_calls, approved(1.5), true)).toMatchObject({ point: 0, reason: null, color: "red" });
+    expect(judge(def, m.outbound_calls, approved(1), true)).toMatchObject({ point: 1, reason: null, color: "green" });
     // Talk time (stored in minutes, judged as shown, in tenths of an hour): 30 minutes a week as copies, 60 as two legs.
     expect(m.talk_time.value).toBeCloseTo(30);
     expect(m.talk_time.bounds?.low).toBeCloseTo(30);
     expect(m.talk_time.bounds?.high).toBeCloseTo(60);
     const talk = SCORE_METRIC_DEFS.talk_time;
-    expect(judge(talk, m.talk_time, approved(45), true)).toMatchObject({ point: null, reason: "call_logs_unclear" });
+    expect(readingsDisagree(talk, m.talk_time, 45)).toBe(true);
+    expect(judge(talk, m.talk_time, approved(45), true)).toMatchObject({ point: 0, reason: null }); // 30 shown, below 45
     expect(judge(talk, m.talk_time, approved(30), true)).toMatchObject({ point: 1, reason: null });
     expect(judge(talk, m.talk_time, approved(90), true)).toMatchObject({ point: 0, reason: null });
   });
@@ -331,7 +335,9 @@ describe("evidence categories: unscored only when a record they judge is touched
     expect(mA.callLogsUnclear).toBe(false);
     expect(mB.bounds).toBeNull();
     expect(mB.callLogsUnclear).toBe(false);
-    expect(judge(def, mA, approved(50), true)).toMatchObject({ point: null, reason: "call_logs_unclear" });
+    expect(mA).toMatchObject({ value: 100, sample: 1 });
+    expect(readingsDisagree(def, mA, 50)).toBe(true);
+    expect(judge(def, mA, approved(50), true)).toMatchObject({ point: 1, reason: null }); // judged on the 100% shown
     expect(judge(def, mB, approved(50), true).point).not.toBeNull();
     expect(computeSpeedToContact(c, only(REP_A), WEEK).coverage.note).toContain("Provisional");
     expect(computeSpeedToContact(c, only(REP_B), WEEK).coverage.note ?? "").not.toContain("Provisional");
@@ -392,7 +398,7 @@ describe("missed legs the session rule decides: each could count or not", () => 
     expect(computeActionItems(c, only(REP_B), range("2026-12-17", "2026-12-17"))).toMatchObject({ done: 1, rate: { num: 1, den: 1 }, callLogsUnclear: false });
   });
 
-  it("an outbound leg Stopped while another leg answered: the rep's outbound count is 0 or 1 (unscored at a target between), and a lead that leg names is provisional for first contact", () => {
+  it("an outbound leg Stopped while another leg answered: the rep's outbound count is 0 or 1 (judged on the count shown at a target between), and a lead that leg names is provisional for first contact", () => {
     const L = lead({ id: "00Q0000000N0021", ownerId: REP_A, createdAt: at("2026-12-15", "08:30"), phones: [] });
     const other = lead({ id: "00Q0000000N0022", ownerId: REP_A, createdAt: at("2026-12-15", "08:30"), phones: [] });
     const out = leg({ id: "00T0000000N0021", ownerId: REP_A, direction: "outbound", occurredAt: at("2026-12-15", "09:00"), callKey: "S-OUT", result: "missed", leadId: L.id, phoneNumber: "6105550100" });
@@ -403,7 +409,8 @@ describe("missed legs the session rule decides: each could count or not", () => 
     expect(calls).toMatchObject({ outbound: 1, provisional: true, bounds: { low: { outbound: 1 }, high: { outbound: 2 } } });
     const m = measureScope(c, only(REP_A), WEEK);
     expect(m.outbound_calls.bounds).toMatchObject({ low: 1, high: 2 });
-    expect(judge(SCORE_METRIC_DEFS.outbound_calls, m.outbound_calls, approved(1.5), true)).toMatchObject({ point: null, reason: "call_logs_unclear" });
+    expect(m.outbound_calls.value).toBeCloseTo(1);
+    expect(judge(SCORE_METRIC_DEFS.outbound_calls, m.outbound_calls, approved(1.5), true)).toMatchObject({ point: 0, reason: null });
     expect(judge(SCORE_METRIC_DEFS.outbound_calls, m.outbound_calls, approved(1), true)).toMatchObject({ point: 1, reason: null });
     const speed = computeSpeedToContact(c, only(REP_A), WEEK);
     expect(speed.rows.find((r) => r.leadId === L.id)).toMatchObject({ callLogsUnclear: true });
@@ -412,7 +419,9 @@ describe("missed legs the session rule decides: each could count or not", () => 
     // deadline has passed, so every reading judges it too (reached, or overdue): 2 leads under every reading.
     expect(m.first_contact.bounds).toEqual({ low: 50, high: 100, fewestItems: 2, uncertainItems: 1 });
     expect(judge(SCORE_METRIC_DEFS.first_contact, m.first_contact, approved(40), true)).toMatchObject({ point: 1, reason: null });
-    expect(judge(SCORE_METRIC_DEFS.first_contact, m.first_contact, approved(75), true)).toMatchObject({ point: null, reason: "call_logs_unclear" });
+    expect(readingsDisagree(SCORE_METRIC_DEFS.first_contact, m.first_contact, 75)).toBe(true);
+    // Judged on the 50% shown (the Stopped leg is left out, so that lead was not reached as shown): missed at 75.
+    expect(judge(SCORE_METRIC_DEFS.first_contact, m.first_contact, approved(75), true)).toMatchObject({ value: 50, sample: 2, point: 0, reason: null });
   });
 
   it("nobody answered a call that rang Reps A, B and C: one call-back listed 'check first' for the tie-break's pick, counted for nobody; each rep's missed figure is 0 or 1; Rep C's call back counts once as C's outbound call", () => {
@@ -960,28 +969,30 @@ describe("covering, and Action items scored from a proven range", () => {
     return c;
   };
 
-  it("nine certain items done and one that counts only under some reading: 90% to 100%; scored at 85% (every reading meets it), not at 95%", () => {
+  it("nine certain items done and one that counts only under some reading: 90% to 100%; met at 85% (every reading meets it), and at 95% judged on the 100% shown", () => {
     const c = nineDoneAndOneUnsure();
     const r = computeActionItems(c, only(REP_A), DAY);
     expect(r).toMatchObject({ done: 9, rate: { num: 9, den: 9 }, callLogsUnclear: true, bounds: { low: 90, high: 100, fewestItems: 9, uncertainItems: 1 } });
     const m = measureScope(c, only(REP_A), DAY).action_items;
     expect(m.facts.map((f) => f.text)).toContainEqual(expect.stringContaining("every reading gives between 90% and 100%"));
     expect(judge(SCORE_METRIC_DEFS.action_items, m, approved(85), true)).toMatchObject({ point: 1, reason: null });
-    expect(judge(SCORE_METRIC_DEFS.action_items, m, approved(95), true)).toMatchObject({ point: null, reason: "call_logs_unclear" });
+    expect(readingsDisagree(SCORE_METRIC_DEFS.action_items, m, 95)).toBe(true);
+    expect(m).toMatchObject({ value: 100, sample: 9 });
+    expect(judge(SCORE_METRIC_DEFS.action_items, m, approved(95), true)).toMatchObject({ point: 1, reason: null });
   });
 
-  it("not scored when some reading has too few items to judge, even if the rates agree", () => {
+  it("readings disagree when some reading has too few items to judge, even if the rates agree (the circle is still judged on the figure shown)", () => {
     const c = nineDoneAndOneUnsure();
     const m = measureScope(c, only(REP_A), DAY).action_items;
     expect(readingsDisagree(SCORE_METRIC_DEFS.action_items, { ...m, minimum: 9 }, 85)).toBe(false);
     expect(readingsDisagree(SCORE_METRIC_DEFS.action_items, { ...m, minimum: 10 }, 85)).toBe(true);
   });
 
-  it("a figure marked unclear with no proven range is never scored, whatever the target (none does this now, each gives a range; this keeps it so)", () => {
+  it("a figure marked unclear with no proven range counts as readings disagreeing, and is judged on the figure shown (none does this now, each gives a range)", () => {
     const m = measureScope(nineDoneAndOneUnsure(), only(REP_A), DAY).action_items;
     const flagged = { ...m, callLogsUnclear: true, bounds: null };
     expect(readingsDisagree(SCORE_METRIC_DEFS.action_items, flagged, 85)).toBe(true);
-    expect(judge(SCORE_METRIC_DEFS.action_items, flagged, approved(85), true)).toMatchObject({ point: null, reason: "call_logs_unclear" });
+    expect(judge(SCORE_METRIC_DEFS.action_items, flagged, approved(85), true)).toMatchObject({ point: 1, reason: null });
     // Control: with its range, the same figure is scored at 85.
     expect(readingsDisagree(SCORE_METRIC_DEFS.action_items, m, 85)).toBe(false);
   });
@@ -1133,7 +1144,7 @@ describe("rate categories scored from a proven range: every plausible reading li
     });
   }
 
-  it("nine clean leads reached the same day and one an unclear call touches: 90% to 100%, scored at 85%, not at 95%; the fact line gives the range", () => {
+  it("nine clean leads reached the same day and one an unclear call touches: 90% to 100%, met at 85%, and at 95% judged on the 100% shown; the fact line gives the range", () => {
     const clean = Array.from({ length: 9 }, (_, i) => lead({ id: `00Q00000RGC0${i}`, ownerId: REP_A, createdAt: at("2026-12-15", "09:00"), phones: [] }));
     const unsure = lead({ id: "00Q00000RGU01", ownerId: REP_A, createdAt: at("2026-12-15", "09:00"), phones: [] });
     const calls = clean.map((l, i) => leg({ id: `00T00000RGC0${i}`, ownerId: REP_A, direction: "outbound", occurredAt: at("2026-12-15", "10:00"), callKey: `S-RGC-${i}`, result: "connected", durationSeconds: 60, leadId: l.id, phoneNumber: null }));
@@ -1145,7 +1156,8 @@ describe("rate categories scored from a proven range: every plausible reading li
     expect(m).toMatchObject({ value: 100, sample: 10, callLogsUnclear: false, bounds: { low: 90, high: 100, fewestItems: 10, uncertainItems: 1 } });
     expect(m.facts.map((f) => f.text)).toContainEqual("leads could count differently by how some call logs are read (the data can't tell): every reading gives between 90% and 100%");
     expect(judge(SCORE_METRIC_DEFS.first_contact, m, approved(85), true)).toMatchObject({ point: 1, reason: null });
-    expect(judge(SCORE_METRIC_DEFS.first_contact, m, approved(95), true)).toMatchObject({ point: null, reason: "call_logs_unclear" });
+    expect(readingsDisagree(SCORE_METRIC_DEFS.first_contact, m, 95)).toBe(true);
+    expect(judge(SCORE_METRIC_DEFS.first_contact, m, approved(95), true)).toMatchObject({ point: 1, reason: null });
     // A clean lead not reached yet, its deadline still ahead: judged under no reading, so the range is the same.
     const fresh = lead({ id: "00Q00000RGP01", ownerId: REP_A, createdAt: at("2026-12-18", "15:55"), phones: [] });
     const withFresh = ctx({ leads: [...clean, unsure, fresh], activities: [...calls, u1, u2] }, asOf, { minSampleSize: 5 }, ROSTER);
@@ -1158,7 +1170,7 @@ describe("rate categories scored from a proven range: every plausible reading li
     expect(ms.bounds).toMatchObject({ fewestItems: 10 });
     expect(judge(SCORE_METRIC_DEFS.first_contact, ms, approved(50), true)).toMatchObject({ point: 1, reason: null });
     // An unclear lead whose deadline is still ahead may be not reached yet under some reading (pending, not judged):
-    // 9 certain leads < 10, not scored at any target.
+    // 9 certain leads < 10: the readings disagree, and the circle is judged on the figure shown.
     const soon = lead({ id: "00Q00000RGU02", ownerId: REP_A, createdAt: at("2026-12-18", "15:50"), phones: [] });
     const v1 = leg({ id: "00T00000RGU03", ownerId: REP_A, direction: "outbound", occurredAt: at("2026-12-18", "15:55"), callKey: "S-RGV", result: "connected", durationSeconds: 60, leadId: soon.id, phoneNumber: null });
     const v2 = { ...v1, id: "00T00000RGU04" };
@@ -1168,7 +1180,9 @@ describe("rate categories scored from a proven range: every plausible reading li
     expect(soonRow!.sameDayDeadline.getTime()).toBeGreaterThan(asOf.getTime());
     const ma = measureScope(ahead, only(REP_A), WEEK).first_contact;
     expect(ma.bounds).toEqual({ low: 90, high: 100, fewestItems: 9, uncertainItems: 1 });
-    expect(judge(SCORE_METRIC_DEFS.first_contact, ma, approved(50), true)).toMatchObject({ point: null, reason: "call_logs_unclear" });
+    expect(readingsDisagree(SCORE_METRIC_DEFS.first_contact, ma, 50)).toBe(true);
+    expect(ma).toMatchObject({ value: 100, sample: 10 });
+    expect(judge(SCORE_METRIC_DEFS.first_contact, ma, approved(50), true)).toMatchObject({ point: 1, reason: null });
   });
 
   it("talk before quote: one clean quote with a conversation and one an unclear call touches gives 50% to 100%; follow-up likewise gets a range, not a blank", () => {
@@ -1185,7 +1199,9 @@ describe("rate categories scored from a proven range: every plausible reading li
     expect(m.bounds).toEqual({ low: 50, high: 100, fewestItems: 2, uncertainItems: 1 });
     expect(m.callLogsUnclear).toBe(false);
     expect(judge(SCORE_METRIC_DEFS.talk_before_quote, m, approved(40), true)).toMatchObject({ point: 1, reason: null });
-    expect(judge(SCORE_METRIC_DEFS.talk_before_quote, m, approved(60), true)).toMatchObject({ point: null, reason: "call_logs_unclear" });
+    expect(readingsDisagree(SCORE_METRIC_DEFS.talk_before_quote, m, 60)).toBe(true);
+    expect(m).toMatchObject({ value: 100, sample: 2 });
+    expect(judge(SCORE_METRIC_DEFS.talk_before_quote, m, approved(60), true)).toMatchObject({ point: 1, reason: null });
     const two = measureScope(ctx({ opportunities: [o1, o2], quotes: [q1, q2], activities: [talk1, t2a, t2b] }, asOf, { minSampleSize: 2 }, ROSTER), only(REP_A), WEEK).talk_before_quote;
     expect(judge(SCORE_METRIC_DEFS.talk_before_quote, two, approved(40), true)).toMatchObject({ point: 1, reason: null });
     // Every reading judges both quotes; its rate lies inside the range.
@@ -1481,7 +1497,10 @@ describe("identity without a session id, numbers shared by customers, and differ
     // Not done as shown, done if that call was a separate call back: 0% to 100%, not a certain 0 of 1.
     const r = computeActionItems(c, only(REP_A), DAY);
     expect(r).toMatchObject({ done: 0, overdue: 1, rate: { num: 0, den: 1 }, callLogsUnclear: true, bounds: { low: 0, high: 100, fewestItems: 0, uncertainItems: 1 } });
-    expect(judge(SCORE_METRIC_DEFS.action_items, measureScope(c, only(REP_A), DAY).action_items, approved(85), true)).toMatchObject({ point: null, reason: "call_logs_unclear" });
+    const ai = measureScope(c, only(REP_A), DAY).action_items;
+    expect(readingsDisagree(SCORE_METRIC_DEFS.action_items, ai, 85)).toBe(true);
+    // Judged on the figure shown: 0 of 1 done, missed.
+    expect(judge(SCORE_METRIC_DEFS.action_items, ai, approved(85), true)).toMatchObject({ value: 0, sample: 1, point: 0, reason: null });
     // Controls. No call back at all: certainly not done.
     expect(computeActionItems(make([missA], { checklist: [stored(missA, null)] }), only(REP_A), DAY)).toMatchObject({ rate: { num: 0, den: 1 }, callLogsUnclear: false, bounds: null });
     // A separate call back (another minute, after the miss's stored length): certainly done, credited once.

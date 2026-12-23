@@ -119,7 +119,7 @@ export interface TalkResult {
   excludedBeforeCoverage: number;
   coverage: Coverage;
   rows: TalkRow[];
-  /** Some row is provisional (callLogsUnclear): figures here are provisional and not scored. */
+  /** Some row is provisional (callLogsUnclear): figures here are provisional (the circle is still judged on them). */
   callLogsUnclear: boolean;
 }
 
