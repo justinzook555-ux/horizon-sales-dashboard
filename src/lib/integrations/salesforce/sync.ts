@@ -6,7 +6,7 @@ import { acquireJob, finishRun, getWatermark, loadSalesforceMapping, setWatermar
 import { ApiLimitError, SalesforceClient, soqlDateTime, soqlString, type SalesforceRecord } from "./client";
 import { addDaysToKey, startOfDayInTz } from "@/lib/time/calendar";
 import { blockingReason, enabledSections, type SalesforceMapping } from "./mapping";
-import { fetchAllAfterId } from "@/lib/supabase/paging";
+import { fetchAllAfterId, fetchAllByTime } from "@/lib/supabase/paging";
 import {
   SEQUENCE_SOURCE,
   conversionsFrom,
@@ -94,6 +94,21 @@ export function initialWatermark(now = new Date()): Date {
 
 class OutOfTime extends Error {}
 
+/**
+ * Runs one part of a step, naming that part in any error it raises (e.g.
+ * "Linking messages of converted leads: canceling statement due to statement
+ * timeout"), so the run log says which part failed. Time-limit and API-limit
+ * stops pass through unchanged.
+ */
+export async function inStage<T>(stage: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (e) {
+    if (e instanceof OutOfTime || e instanceof ApiLimitError) throw e;
+    throw new Error(`${stage}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promise<SyncResult> {
   const job = opts.job ?? "scheduled";
   if (!salesforceConfigured()) {
@@ -123,6 +138,7 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
     phones,
     emailsWithoutMessage: 0,
     phonesOff: new Set(),
+    phonesNarrowed: new Map(),
     sequenceOwners: { own: null, lead: null, contact: null },
   };
 
@@ -148,15 +164,21 @@ export async function runSalesforceSync(opts: SalesforceSyncOptions = {}): Promi
       notes.push(`Quote PDFs could not be read, so revised quotes are not up to date (${why}).`);
     }
     let sequencesFailed = false;
+    let messagesRead = false;
     try {
-      await syncSequences(ctx, rules.callDataAvailableFrom);
-      await linkConvertedLeads(ctx);
+      await inStage("Reading sequence messages", () => syncSequences(ctx, rules.callDataAvailableFrom));
+      messagesRead = true;
+      await inStage("Linking messages of converted leads", () => linkConvertedLeads(ctx));
     } catch (e) {
       if (e instanceof OutOfTime || e instanceof ApiLimitError) throw e;
       sequencesFailed = true;
       const why = e instanceof Error ? e.message : String(e);
       run.details = { ...run.details, sequences: { error: why } };
-      notes.push(`Sequence History could not be read, so sequences aren't counted yet (${why}).`);
+      notes.push(
+        messagesRead
+          ? `Sequence messages were read, but linking those of converted leads to their opportunities didn't finish; it continues from where it stopped next run (${why}).`
+          : `Sequence History could not be read, so sequences aren't counted yet (${why}).`,
+      );
     }
     let phonesFailed = false;
     try {
@@ -253,6 +275,8 @@ interface SyncContext {
   emailsWithoutMessage: number;
   /** Objects whose phone fields Salesforce refused this run (read without them). */
   phonesOff: Set<SalesforceObject>;
+  /** Objects read this run with only the phone fields Salesforce could read: the mapping used for each. */
+  phonesNarrowed: Map<SalesforceObject, SalesforceMapping>;
   /** Where a sequence message's lead owner is read (found by syncSequences). */
   sequenceOwners: SequenceOwnerPaths;
 }
@@ -292,9 +316,26 @@ async function syncObject(obj: SalesforceObject, ctx: SyncContext) {
   try {
     await readInto(obj, obj, soql, includeDeleted, ctx);
   } catch (e) {
-    // A phone field the dashboard's Salesforce user can't read must never stop the sync:
-    // read the object again without phone numbers, and say so.
-    if (!PHONE_OBJECTS.includes(obj) || !isFieldError(e) || ctx.phonesOff.has(obj)) throw e;
+    // A phone field the dashboard's Salesforce user can't read must never stop the sync.
+    if (!PHONE_OBJECTS.includes(obj) || !isFieldError(e) || ctx.phonesOff.has(obj) || ctx.phonesNarrowed.has(obj)) throw e;
+    // First, keep the phone fields Salesforce says this user can read and leave out only the others.
+    const kept = await readablePhoneMapping(obj, ctx.m, (name) => ctx.client.describe(name));
+    if (kept) {
+      const note = `Phone numbers for ${obj === "tasks" ? "calls" : obj} were read from ${kept.readable.join(", ")} only: Salesforce couldn't read ${kept.left.join(", ")} (${fieldErrorReason(e)}). Check those phone fields under Connections & data and the Salesforce user's field access.`;
+      ctx.phonesNarrowed.set(obj, kept.mapping);
+      ctx.notes.push(note);
+      try {
+        const narrowed = soqlFor(obj, kept.mapping, mark, ctx.enabled);
+        if (narrowed) await readInto(obj, obj, narrowed, includeDeleted, ctx);
+        return;
+      } catch (e2) {
+        if (!isFieldError(e2)) throw e2;
+        // Still refused (the field at fault isn't one of the phone fields): read without any, as before.
+        ctx.phonesNarrowed.delete(obj);
+        ctx.notes.splice(ctx.notes.indexOf(note), 1);
+      }
+    }
+    // Otherwise read the object again without phone numbers, and say so.
     ctx.phonesOff.add(obj);
     ctx.notes.push(`Phone numbers couldn't be read for ${obj === "tasks" ? "calls" : obj} (${fieldErrorReason(e)}), so those can't be matched by number. Check the phone fields under Connections & data and the Salesforce user's field access.`);
     const retry = soqlFor(obj, withoutPhones(ctx.m), mark, ctx.enabled);
@@ -321,6 +362,84 @@ export function isFieldError(e: unknown): boolean {
   return /INVALID_FIELD|No such column|didn't understand relationship/i.test(e instanceof Error ? e.message : String(e));
 }
 
+/** Where each object's phone fields are, and how to keep only some of them. */
+const PHONE_PATHS: Record<"leads" | "opportunities" | "tasks", { object: string; paths: (m: SalesforceMapping) => string[]; keep: (m: SalesforceMapping, ok: (p: string) => boolean) => SalesforceMapping }> = {
+  leads: {
+    object: "Lead",
+    paths: (m) => m.leads.phoneFields,
+    keep: (m, ok) => ({ ...m, leads: { ...m.leads, phoneFields: m.leads.phoneFields.filter(ok) } }),
+  },
+  opportunities: {
+    object: "Opportunity",
+    paths: (m) => m.opportunities.phoneFields,
+    keep: (m, ok) => ({ ...m, opportunities: { ...m.opportunities, phoneFields: m.opportunities.phoneFields.filter(ok) } }),
+  },
+  tasks: {
+    object: "Task",
+    paths: (m) => [m.calls.toNumberField, m.calls.fromNumberField].filter((p): p is string => !!p),
+    keep: (m, ok) => ({
+      ...m,
+      calls: { ...m.calls, toNumberField: m.calls.toNumberField && ok(m.calls.toNumberField) ? m.calls.toNumberField : null, fromNumberField: m.calls.fromNumberField && ok(m.calls.fromNumberField) ? m.calls.fromNumberField : null },
+    }),
+  },
+};
+
+/**
+ * Which of these field paths on a Salesforce object the objects' descriptions
+ * (which list only the fields this user can read) say can be read: a field
+ * (Phone), or Link.Field through a lookup to one object (Contact.Phone,
+ * checked on Contact). A path through a link to several kinds of object, or
+ * one whose object can't be described, counts as not readable.
+ */
+export async function readablePaths(describe: (name: string) => Promise<ObjectDescribe>, objectName: string, paths: string[]): Promise<{ readable: string[]; left: string[] }> {
+  const described = new Map<string, Promise<ObjectDescribe | null>>();
+  const get = (name: string) => {
+    const k = name.toLowerCase();
+    if (!described.has(k))
+      described.set(
+        k,
+        describe(name).catch((e) => {
+          if (e instanceof ApiLimitError) throw e;
+          return null;
+        }),
+      );
+    return described.get(k)!;
+  };
+  const ok = async (on: string, parts: string[]): Promise<boolean> => {
+    const d = await get(on);
+    if (!d) return false;
+    const [head, ...rest] = parts.map((x) => x.toLowerCase());
+    if (!rest.length) return d.fields.some((f) => f.name.toLowerCase() === head);
+    const link = d.fields.find((f) => f.relationshipName?.toLowerCase() === head);
+    if (!link || link.referenceTo?.length !== 1) return false;
+    return ok(link.referenceTo[0], parts.slice(1));
+  };
+  const readable: string[] = [];
+  const left: string[] = [];
+  for (const p of paths) ((await ok(objectName, p.split("."))) ? readable : left).push(p);
+  return { readable, left };
+}
+
+/**
+ * After Salesforce refused a phone field: the mapping with only the object's
+ * readable phone fields, or null when that can't help (none readable, or
+ * every one readable, so the field at fault is another).
+ */
+export async function readablePhoneMapping(obj: SalesforceObject, m: SalesforceMapping, describe: (name: string) => Promise<ObjectDescribe>) {
+  const where = PHONE_PATHS[obj as keyof typeof PHONE_PATHS];
+  if (!where) return null;
+  let found: { readable: string[]; left: string[] };
+  try {
+    found = await readablePaths(describe, where.object, where.paths(m));
+  } catch (e) {
+    if (e instanceof ApiLimitError) throw e;
+    return null;
+  }
+  if (!found.readable.length || !found.left.length) return null;
+  const readable = new Set(found.readable);
+  return { mapping: where.keep(m, (p) => readable.has(p)), ...found };
+}
+
 /** The mapping with every phone field left out (the sync's fallback). */
 export function withoutPhones(m: SalesforceMapping): SalesforceMapping {
   return {
@@ -338,7 +457,7 @@ export function withoutPhones(m: SalesforceMapping): SalesforceMapping {
  */
 async function readInto(obj: SalesforceObject, state: string, soql: string, includeDeleted: boolean, ctx: SyncContext) {
   const { client, run, deadline, tz, enabled, notes } = ctx;
-  const m = ctx.phonesOff.has(obj) ? withoutPhones(ctx.m) : ctx.m;
+  const m = ctx.phonesOff.has(obj) ? withoutPhones(ctx.m) : (ctx.phonesNarrowed.get(obj) ?? ctx.m);
   let read = 0;
   let written = 0;
   for await (const page of client.queryPages(soql, includeDeleted)) {
@@ -484,19 +603,28 @@ async function convertedLeads(ids: string[]) {
  * saved since the last pass (every converted lead the first time); repeating
  * it changes nothing.
  */
-async function linkConvertedLeads(ctx: SyncContext) {
+export async function linkConvertedLeads(ctx: Pick<SyncContext, "enabled" | "m" | "deadline" | "run">) {
   if (!ctx.enabled.has("sequences") || !ctx.m.sequences.object) return;
   const db = supabaseAdmin();
   const started = Date.now();
   const mark = await getWatermark("salesforce", "sequence_links");
-  const leads = await fetchAllAfterId<Record<string, unknown>>((after, size) => {
-    let q = db.from("sf_leads").select("id, converted_opportunity_id, converted_account_id, converted_contact_id").eq("is_converted", true);
+  // Converted leads saved since the last pass, oldest first. Read in sync-time order (not Id order),
+  // so the database walks its index on converted leads by sync time (sf_leads_converted_synced)
+  // instead of looking through every lead for each page.
+  const leads = await fetchAllByTime<Record<string, unknown>>("synced_at", (step, size) => {
+    let q = db.from("sf_leads").select("id, converted_opportunity_id, converted_account_id, converted_contact_id, synced_at").eq("is_converted", true);
     if (mark) q = q.gte("synced_at", mark.toISOString());
-    if (after) q = q.gt("id", after);
-    return q.order("id").limit(size);
+    if (step && "gte" in step) q = q.gte("synced_at", step.gte);
+    if (step && "gt" in step) q = q.gt("synced_at", step.gt);
+    if (step && "eq" in step) {
+      q = q.eq("synced_at", step.eq);
+      if (step.afterId) q = q.gt("id", step.afterId);
+    }
+    return q.order("synced_at").order("id").limit(size);
   });
+  const syncedAt = new Map(leads.map((r) => [String(r.id), String(r.synced_at)]));
   const conversions = conversionsFrom(leads);
-  const ids = [...conversions.keys()];
+  const ids = [...conversions.keys()].sort((a, b) => (syncedAt.get(a)! < syncedAt.get(b)! ? -1 : syncedAt.get(a)! > syncedAt.get(b)! ? 1 : a < b ? -1 : a > b ? 1 : 0));
   let linked = 0;
   for (let i = 0; i < ids.length; i += 100) {
     const chunk = ids.slice(i, i + 100);
@@ -516,6 +644,10 @@ async function linkConvertedLeads(ctx: SyncContext) {
     });
     const changed = rows.map((r) => linkToConversion(r, conversions)).filter((r) => !needsConversionLink(r));
     if (changed.length) linked += await upsertChunks("activities", changed.map((r) => ({ ...r, synced_at: new Date().toISOString() })));
+    // Progress: every lead saved before the next group's first lead is done, so a run that stops
+    // (time limit or error) continues from there instead of starting over. Repeating a lead changes nothing.
+    const next = ids[i + 100];
+    if (next) await setWatermark("salesforce", "sequence_links", new Date(syncedAt.get(next)!));
     if (Date.now() > ctx.deadline) {
       ctx.run.details = { ...ctx.run.details, sequence_links: { leads: ids.length, linked, stoppedEarly: true } };
       throw new OutOfTime();
@@ -585,8 +717,17 @@ export function manualCallPass(m: SalesforceMapping, enabled: Set<string>, callD
 
 async function backfillPhones(ctx: SyncContext, callDataFrom: string) {
   // If the call phone fields can't be read, the catch-up reads calls without them.
-  const manual = manualCallPass(ctx.phonesOff.has("tasks") ? withoutPhones(ctx.m) : ctx.m, ctx.enabled, callDataFrom, ctx.tz);
-  const phones = phonePasses(ctx.m, ctx.enabled, ctx.phones, callDataFrom, ctx.tz).filter((p) => !ctx.phonesOff.has(p.obj)); // phone fields refused: nothing to fill in
+  const manual = manualCallPass(ctx.phonesOff.has("tasks") ? withoutPhones(ctx.m) : (ctx.phonesNarrowed.get("tasks") ?? ctx.m), ctx.enabled, callDataFrom, ctx.tz);
+  const phones = phonePasses(ctx.m, ctx.enabled, ctx.phones, callDataFrom, ctx.tz)
+    .filter((p) => !ctx.phonesOff.has(p.obj)) // phone fields refused: nothing to fill in
+    .flatMap((p) => {
+      const narrowed = ctx.phonesNarrowed.get(p.obj);
+      if (!narrowed) return [p];
+      // Only some phone fields readable: fill in those under a bookmark of their own, so the full
+      // pass still runs once the others can be read.
+      const q = phonePasses(narrowed, ctx.enabled, ctx.phones, callDataFrom, ctx.tz).find((x) => x.obj === p.obj);
+      return q ? [{ ...q, state: `${q.state}_partial` }] : [];
+    });
   for (const p of manual ? [manual, ...phones] : phones) {
     const mark = await getWatermark("salesforce", p.state);
     if (mark && mark.getTime() >= PASS_DONE.getTime()) continue;
