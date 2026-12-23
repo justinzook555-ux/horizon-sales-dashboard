@@ -543,7 +543,10 @@ stands now, so it can't read 100% while open items remain.
   - A call that rang several phones and was answered nowhere, with no
     voicemail, counts once in the shown figures, as one missed call (the leg
     with the most links of its own, then the lower id). The ranges also
-    count each other leg as a missed call of its own.
+    count each other leg as a missed call of its own. This pick only decides
+    who is asked to check the call: its call-back item counts in nobody's
+    Action items done, and missed calls aren't scored, so being picked never
+    counts against that salesperson (approved by management, 23 Dec 2026).
   - Legs with an outcome the mapping doesn't recognise are kept: nothing
     shows they weren't answered. Logs with no owner count for nobody and
     never remove anyone else's leg.
@@ -636,7 +639,7 @@ stands now, so it can't read 100% while open items remain.
   customers' records (a switchboard, a builder's line, a test number) is
   skipped by phone matching (live rule). The dashboard now also refuses a
   call to such a number, found by the number alone, as proof of a call back.
-  *Proposed; needs management approval.*
+  *Approved by management, 23 Dec 2026.*
 - **Same customer.** Records are one customer when they share a record or
   Salesforce links them: a lead and what it converted into; an opportunity
   and its lead, contact or account (so two opportunities on one account are
