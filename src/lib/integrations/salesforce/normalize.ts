@@ -456,14 +456,36 @@ export function isManualCall(r: SalesforceRecord, m: SalesforceMapping): boolean
   return str(r.TaskSubtype)?.toLowerCase() === "call" && !str(readField(r, m.calls.directionField));
 }
 
-/**
- * A Salesforce Task → an activity row, or null when the task is not
- * something the dashboard measures (or its mapping is not verified yet).
- */
+/** Why a Salesforce Task is not stored as an activity (see convertTask). */
+export type TaskSkipReason =
+  | "no_owner"
+  | "calls_off"
+  | "call_direction_not_mapped"
+  | "no_date"
+  | "emails_off"
+  | "email_without_message"
+  | "not_measured";
+
+export type TaskConversion = { row: Row; skipped?: undefined } | { row: null; skipped: TaskSkipReason };
+
+const keep = (row: Row): TaskConversion => ({ row });
+const skip = (skipped: TaskSkipReason): TaskConversion => ({ row: null, skipped });
+
+/** A Salesforce Task → an activity row, or null when it is left out (convertTask says why). */
 export function taskRow(r: SalesforceRecord, ctx: TaskContext): Row | null {
+  return convertTask(r, ctx).row;
+}
+
+/**
+ * A Salesforce Task → an activity row, or why it is left out: a task the
+ * dashboard doesn't measure, or whose section isn't verified yet. The sync
+ * stores the row; the nightly check uses the reason to tell a task left out
+ * on purpose from one that is missing (reconcile.ts).
+ */
+export function convertTask(r: SalesforceRecord, ctx: TaskContext): TaskConversion {
   const m = ctx.mapping;
   const owner = str(r.OwnerId);
-  if (!owner) return null;
+  if (!owner) return skip("no_owner");
   const subject = str(r.Subject);
   const type = str(r.Type)?.toLowerCase() ?? null;
   const automatedUsers = lower(m.tasks.automatedUserIds);
@@ -491,17 +513,17 @@ export function taskRow(r: SalesforceRecord, ctx: TaskContext): Row | null {
   // 1. Calls: a task with a call direction value.
   const dirRaw = str(readField(r, m.calls.directionField));
   if (dirRaw) {
-    if (!ctx.enabled.has("calls")) return null;
+    if (!ctx.enabled.has("calls")) return skip("calls_off");
     const d = dirRaw.toLowerCase();
     const direction = lower(m.calls.inboundValues).has(d) ? "inbound" : lower(m.calls.outboundValues).has(d) ? "outbound" : null;
-    if (!direction) return null; // e.g. internal calls between employees
+    if (!direction) return skip("call_direction_not_mapped"); // e.g. internal calls between employees
     const occurred = parseSfDate(readField(r, m.calls.occurredAtField), ctx.tz) ?? parseSfDate(r.CreatedDate, ctx.tz);
-    if (!occurred) return null;
+    if (!occurred) return skip("no_date");
     const duration = num(readField(r, m.calls.durationSecondsField));
     const seconds = duration === null ? null : Math.max(0, Math.round(duration));
     // The customer's end of the call: who was dialed, or who called in.
     const numberField = direction === "outbound" ? m.calls.toNumberField : m.calls.fromNumberField;
-    return {
+    return keep({
       ...base,
       source: "salesforce_task",
       kind: "call",
@@ -512,46 +534,46 @@ export function taskRow(r: SalesforceRecord, ctx: TaskContext): Row | null {
       call_key: str(readField(r, m.calls.callKeyField)),
       phone_number: numberField ? normalizePhone(readField(r, numberField)) : null,
       is_automated: byAutomation,
-    };
+    });
   }
 
   const occurred = parseSfDate(r.CreatedDate, ctx.tz);
-  if (!occurred) return null;
+  if (!occurred) return skip("no_date");
 
   // 2. Emails.
   if (str(r.TaskSubtype)?.toLowerCase() === "email") {
-    if (!ctx.enabled.has("emails")) return null;
+    if (!ctx.enabled.has("emails")) return skip("emails_off");
     const info = ctx.emailByActivityId.get(r.Id);
     let kind: "email_inbound" | "email_outbound";
     if (info) kind = info.incoming ? "email_inbound" : "email_outbound";
     else if (m.emails.taskWithoutMessage === "outbound") kind = "email_outbound";
-    else return null;
-    return {
+    else return skip("email_without_message");
+    return keep({
       ...base,
       source: "salesforce_email",
       kind,
       occurred_at: occurred.toISOString(),
       is_automated: byAutomation || isAutomatedEmail(subject, info?.fromAddress ?? null, m),
-    };
+    });
   }
 
   // 3. Manually logged conversations (e.g. in-person visits).
   if (ctx.enabled.has("tasks") && type !== null && lower(m.tasks.conversationTypeValues).has(type)) {
-    return {
+    return keep({
       ...base,
       source: "salesforce_task",
       kind: "conversation",
       occurred_at: occurred.toISOString(),
       is_automated: byAutomation,
-    };
+    });
   }
 
   // 4. A call logged by hand in Salesforce (Log a Call), outside the phone
   //    system: no direction, length or result is recorded. A call the rep
   //    made, of unknown result (16 Dec 2026), dated by loggedCallTime.
   if (isManualCall(r, m)) {
-    if (!ctx.enabled.has("calls")) return null;
-    return {
+    if (!ctx.enabled.has("calls")) return skip("calls_off");
+    return keep({
       ...base,
       source: "salesforce_task",
       kind: "call",
@@ -559,8 +581,8 @@ export function taskRow(r: SalesforceRecord, ctx: TaskContext): Row | null {
       direction: "outbound",
       result: "unknown",
       is_automated: byAutomation,
-    };
+    });
   }
 
-  return null;
+  return skip("not_measured");
 }

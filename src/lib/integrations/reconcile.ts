@@ -12,6 +12,7 @@ import { QUOTE_FILE_ID_PREFIX, SEQUENCE_SOURCE, isKnownProductLine } from "./sal
 import { quickBooksMappingProblems } from "./quickbooks/mapping";
 import { connectionStatus } from "./quickbooks/client";
 import { quoteFilesSoql, type SyncResult } from "./salesforce/sync";
+import { MAX_CHECKED, checkMissingRecords, checkedSentence, summarizeCheck, type CheckedObject, type CheckedSummary } from "./missing-records";
 
 /**
  * Nightly reconciliation and data-quality report.
@@ -20,7 +21,10 @@ import { quoteFilesSoql, type SyncResult } from "./salesforce/sync";
  *    dashboard's copy. Records deleted in Salesforce (including ones purged
  *    from the recycle bin, which the incremental sync cannot see) are
  *    removed; records missing from the dashboard make the next sync re-read
- *    that object from 90 days back.
+ *    that object from 90 days back. Each missing record is first looked up
+ *    again and put through the sync's own rules (missing-records.ts), and
+ *    the report says which were left out on purpose, added after the last
+ *    sync, or truly missing.
  * 2. Measures completeness: call outcome coverage, duplicates, product line
  *    matches, days with no call data, unmatched QuickBooks reps, etc.
  * 3. Saves the result in data_quality_reports (shown in Settings).
@@ -33,12 +37,27 @@ const WINDOW_DAYS = 90;
 export interface QualityReport {
   generatedAt: string;
   checks: DataCompleteness[];
-  salesforce: Record<string, { inSalesforce: number; inDashboard: number; missing: number; removed: number }> | null;
+  salesforce: Record<string, SalesforceComparison> | null;
   unmatchedProductLines: { value: string; count: number }[];
   unmappedQuickBooksReps: { key: string; transactions: number; amount: number }[];
   callGapDays: string[];
   notes: string[];
 }
+
+/** One object's comparison. `checked` and `checkFailed` are absent on reports before 24 Dec 2026 and for quote PDFs. */
+export interface SalesforceComparison {
+  inSalesforce: number;
+  inDashboard: number;
+  /** Salesforce records of the window the dashboard has no copy of, before the one-by-one check. */
+  missing: number;
+  removed: number;
+  /** What the missing records turned out to be (missing-records.ts). */
+  checked?: CheckedSummary;
+  /** Why they couldn't be checked one by one (then all count as missing). */
+  checkFailed?: string;
+}
+
+const CHECKED_OBJECTS: readonly string[] = ["leads", "opportunities", "quotes", "tasks"] satisfies CheckedObject[];
 
 export async function runReconcile(): Promise<SyncResult> {
   if (!(await acquireJob("reconcile"))) return { status: "skipped", message: "Reconciliation is already running.", read: 0, written: 0, busy: true };
@@ -92,6 +111,7 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
   const since = new Date(Date.now() - WINDOW_DAYS * DAY);
   const out: NonNullable<QualityReport["salesforce"]> = {};
   const db = supabaseAdmin();
+  const tz = (await getRepository().getRules()).timezone;
 
   // sf_quotes holds both quote records and quote PDFs (Ids starting 06A):
   // each is compared only with its own kind. A failure reading the PDFs is
@@ -154,6 +174,34 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
       // synced_at tells the dashboard's copy to drop it (see dataset-store.ts).
       await db.from(t.table).update({ is_deleted: true, synced_at: new Date().toISOString() }).in("id", removed.slice(i, i + 200));
     }
+    // Look each missing record up again (read-only) before deciding anything.
+    let checked: CheckedSummary | undefined;
+    let checkFailed: string | undefined;
+    if (missing.length && CHECKED_OBJECTS.includes(t.obj)) {
+      if (missing.length > MAX_CHECKED) checkFailed = `more than ${num(MAX_CHECKED)}, too many to look up one by one`;
+      else {
+        try {
+          const table = t.table;
+          const found = await checkMissingRecords({
+            obj: t.obj as CheckedObject,
+            ids: missing,
+            mapping: m,
+            tz,
+            enabled,
+            bookmark: await getWatermark("salesforce", t.obj),
+            query: (q) => client.queryAll(q),
+            findInDashboard: async (ids) => {
+              const { data, error } = await db.from(table).select("id").in("id", ids);
+              if (error) throw new Error(error.message);
+              return new Set((data ?? []).map((r: Row) => String(r.id)));
+            },
+          });
+          checked = summarizeCheck(found);
+        } catch (e) {
+          checkFailed = e instanceof Error ? e.message : String(e);
+        }
+      }
+    }
     if (missing.length) {
       const rewind = rewoundWatermark(await getWatermark("salesforce", t.obj), since);
       if (rewind) await setWatermark("salesforce", t.obj, rewind);
@@ -162,8 +210,17 @@ async function reconcileSalesforce(m: SalesforceMapping, notes: string[]) {
           ? `${missing.length} ${t.obj} were missing from the dashboard; the next sync re-reads the last ${WINDOW_DAYS} days.`
           : `${missing.length} ${t.obj} are not in the dashboard yet; the import already under way will bring them in.`,
       );
+      if (checked) notes.push(checkedSentence(t.obj, missing.length, checked));
+      if (checkFailed) notes.push(`The ${num(missing.length)} missing ${t.obj} couldn't be checked one by one (${checkFailed}), so all count as missing.`);
     }
-    out[t.obj] = { inSalesforce: sfIds.size, inDashboard: dbIds.size, missing: missing.length, removed: removed.length };
+    out[t.obj] = {
+      inSalesforce: sfIds.size,
+      inDashboard: dbIds.size,
+      missing: missing.length,
+      removed: removed.length,
+      ...(checked ? { checked } : {}),
+      ...(checkFailed ? { checkFailed } : {}),
+    };
   }
   return out;
 }
@@ -307,7 +364,9 @@ async function buildQualityReport(sfMapping: SalesforceMapping, sf: QualityRepor
         label: `Salesforce ${obj === "quote_files" ? "quote PDFs" : obj} (last ${WINDOW_DAYS} days)`,
         value: `${num(v.inDashboard)} of ${num(v.inSalesforce)}`,
         ok: v.missing === 0,
-        detail: `${num(v.missing)} missing (re-read on the next sync), ${num(v.removed)} removed because they were deleted in Salesforce.`,
+        detail:
+          `${num(v.missing)} missing (re-read on the next sync), ${num(v.removed)} removed because they were deleted in Salesforce.` +
+          (v.checked ? ` ${checkedSentence(obj, v.missing, v.checked)}` : v.checkFailed ? ` They couldn't be checked one by one (${v.checkFailed}).` : ""),
       });
     }
   }
